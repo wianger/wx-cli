@@ -30,7 +30,7 @@ npx skills add botiverse/wx-cli -g
 
 安装后 agent 会自动读取 `SKILL.md`，了解如何安装和调用 wx-cli。
 
-源码与发布仓库：[botiverse/wx-cli](https://github.com/botiverse/wx-cli)。
+源码与发布仓库：[wianger/wx-cli](https://github.com/wianger/wx-cli)。
 
 ---
 
@@ -45,27 +45,44 @@ npx skills add botiverse/wx-cli -g
 
 ## 安装
 
-> **当前仓库 [botiverse/wx-cli](https://github.com/botiverse/wx-cli) 为 private。**  
-> 匿名 `curl` / 公开 npm 旧包（`@jackwener/wx-cli@0.3.0`）**拿不到**本仓库最新二进制。  
-> 有仓库读权限时，请用下面的 **源码构建**（推荐）。
+### Windows x64（预编译）
 
-### 从源码构建（推荐）
+登录 GitHub 后，从 [私有 Release](https://github.com/wianger/wx-cli/releases/latest) 下载 `wx-windows-x86_64.exe` 和 `install.ps1`。在下载目录里运行 PowerShell：
+
+```powershell
+.\install.ps1 -BinaryPath .\wx-windows-x86_64.exe
+wx --version
+```
+
+安装器会把 `wx.exe` 放到用户目录并加入 PATH。发布包内置所需的运行库，安装无需 Rust、Visual Studio Build Tools 或 Perl。只想便携运行时，直接执行 `.\wx-windows-x86_64.exe --version` 即可。
+
+已通过 GitHub CLI 登录且有仓库读权限时，可以直接运行 `./install.ps1` 下载并安装最新版本。安装后可使用以下命令：
+
+```powershell
+wx update                                # 从私有 Release 更新（使用已登录的 gh）
+wx update --file .\wx-windows-x86_64.exe  # 使用已下载的发布包
+wx uninstall                             # 删除程序、配置、密钥、缓存和日志
+```
+
+卸载会停止后台服务，清理当前 `wx`、`%LOCALAPPDATA%\wx-cli`、`%USERPROFILE%\.wx-cli` 和 wx-cli 专用 PATH 项。微信原始数据和导出到其他目录的文件会保留。
+
+### 从源码构建
 
 ```bash
-git clone git@github.com:botiverse/wx-cli.git && cd wx-cli
-cargo build --release
+git clone https://github.com/wianger/wx-cli.git && cd wx-cli
+cargo build --release --locked
 # 安装到用户 PATH（覆盖旧版）
 mkdir -p ~/.local/bin
 cp target/release/wx ~/.local/bin/wx
-wx --version   # 应显示当前 Cargo.toml 版本，如 0.6.3
+wx --version
 ```
 
 Windows：
 
 ```powershell
-git clone git@github.com:botiverse/wx-cli.git
+git clone https://github.com/wianger/wx-cli.git
 cd wx-cli
-cargo build --release
+cargo build --release --locked
 # 将 target\release\wx.exe 放到 PATH 目录
 ```
 
@@ -73,7 +90,7 @@ cargo build --release
 
 ```bash
 git pull
-cargo build --release
+cargo build --release --locked
 cp target/release/wx ~/.local/bin/wx
 ```
 
@@ -82,7 +99,7 @@ cp target/release/wx ~/.local/bin/wx
 
 **GitHub Release 预编译包**（仓库 private 时仅协作者可见）
 
-从 [Releases](https://github.com/botiverse/wx-cli/releases) 下载：
+从 [Releases](https://github.com/wianger/wx-cli/releases) 下载：
 
 | 平台 | 文件 |
 |------|------|
@@ -96,18 +113,12 @@ cp target/release/wx ~/.local/bin/wx
 chmod +x wx-macos-arm64 && mv wx-macos-arm64 ~/.local/bin/wx
 ```
 
-**一键脚本**（raw 链接在 private 仓库下对匿名用户 404；有权限时可用 `gh` 下载 release asset）
+**使用 GitHub CLI 下载 macOS 预编译包**
 
 ```bash
-# 需已登录 gh 且对 botiverse/wx-cli 有读权限
-gh release download -R botiverse/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx
+# 需已登录 gh 且对 wianger/wx-cli 有读权限
+gh release download -R wianger/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx
 chmod +x ~/.local/bin/wx
-```
-
-`install.sh` / `install.ps1` 仍维护在仓库内，仓库公开或 raw 可访问后可再启用：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/botiverse/wx-cli/main/install.sh | bash
 ```
 
 **npm**

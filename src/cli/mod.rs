@@ -9,6 +9,8 @@ pub mod favorites;
 pub mod history;
 pub(crate) mod init;
 pub mod key_cmd;
+#[cfg(windows)]
+mod manage_install;
 pub mod media;
 pub mod members;
 pub mod new_messages;
@@ -54,6 +56,16 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 从 Windows 发布包更新当前 wx 可执行文件
+    #[cfg(windows)]
+    Update {
+        /// 使用已下载的 Windows 发布包
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+    },
+    /// 彻底卸载 Windows wx-cli 并删除本机配置、密钥和缓存
+    #[cfg(windows)]
+    Uninstall,
     /// 初始化：检测数据目录并扫描加密密钥
     Init {
         /// 强制重新扫描（与已有有效密钥合并，不会因部分失败而清空）
@@ -453,6 +465,10 @@ fn dispatch(cli: Cli) -> Result<()> {
     let base_with_meta = cli.with_meta;
     let base_debug_source = cli.debug_source;
     match cli.command {
+        #[cfg(windows)]
+        Commands::Update { file } => manage_install::update(file),
+        #[cfg(windows)]
+        Commands::Uninstall => manage_install::uninstall(),
         Commands::Init {
             force,
             hook_seconds,

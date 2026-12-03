@@ -80,6 +80,8 @@ jobs:
           restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-
 
       - name: Build release
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Copy binary (Unix)
@@ -97,6 +99,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path "npm\platforms\${{ matrix.npm_dir }}\bin" | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\wx.exe" "npm\platforms\${{ matrix.npm_dir }}\bin\wx.exe"
 
+      - name: Test Windows binary installation
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: powershell
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'wx-cli-install-test'
+          .\install.ps1 -BinaryPath '${{ matrix.asset }}' -InstallDir $installDir -NoPath
+          $wx = Join-Path $installDir 'wx.exe'
+          & $wx --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstall = Start-Process -FilePath $wx -ArgumentList 'uninstall' -WindowStyle Hidden -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $wx)) {
+            throw 'wx uninstall did not remove the installed executable.'
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
@@ -107,16 +123,32 @@ jobs:
           name: npm-${{ matrix.npm_dir }}
           path: npm/platforms/${{ matrix.npm_dir }}/bin/
 
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+  publish-release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
         with:
-          files: ${{ matrix.asset }}
+          pattern: wx-*
+          path: release-files/
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-files/*
+            install.ps1
+          fail_on_unmatched_files: true
+          overwrite_files: false
 
   publish-npm:
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') && github.repository == 'botiverse/wx-cli'
 
     steps:
       - uses: actions/checkout@v4
