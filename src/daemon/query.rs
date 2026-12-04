@@ -1590,6 +1590,13 @@ impl ChatContext<'_> {
         if let Some(url) = appmsg_url_for_message(raw.local_type, content) {
             msg["url"] = json!(url);
         }
+        if appmsg_type_code(content) == Some(6) {
+            // 之后由 files::locate 换成本地路径
+            msg["file"] = json!({
+                "name": extract_xml_text(content, "title").map(display_text),
+                "size": extract_xml_text(content, "totallen").and_then(|n| n.parse::<u64>().ok()),
+            });
+        }
         if let Some(id) = AttachmentId::for_message(
             type_code(raw.local_type),
             raw.local_id,

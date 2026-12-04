@@ -281,6 +281,14 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         },
     };
 
+    if let Some(account_dir) = db.db_dir().parent() {
+        let file_dir = account_dir.join("msg").join("file");
+        for key in ["messages", "results"] {
+            if let Some(messages) = resp.data.get_mut(key).and_then(|v| v.as_array_mut()) {
+                super::files::locate(messages, &file_dir);
+            }
+        }
+    }
     if let Some(missing) = missing_keys_warning(db.db_dir(), &names_arc.msg_db_keys) {
         if let Some(data) = resp.data.as_object_mut() {
             let warning = data.entry("warning").or_insert_with(|| "".into());

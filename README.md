@@ -292,6 +292,10 @@ V2 image key 提取：
 - **Windows**：扫 `Weixin.exe` 内存匹配 `[A-Za-z0-9]{32|16}` 候选，按 V2 template ciphertext-block 反验
 - **Linux**：上游空白，遇到 V2 .dat 会报 unsupported
 
+### 收到的文件
+
+文件消息的 `file` 是它在本地的完整路径，可以直接打开；`null` 表示本地没有（没下载或已清理）。只看文件用 `wx history "张三" --type file`。
+
 ### 联系人 & 群组
 
 ```bash

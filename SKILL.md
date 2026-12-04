@@ -236,6 +236,10 @@ wx extract <attachment_id> -o voice.wav
 
 图片需要在微信里看过（本地有文件）。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。
 
+### 收到的文件
+
+文件消息的 `file` 是它在本地的完整路径，可以直接打开；`null` 表示本地没有（没下载或已清理）。只看文件用 `wx history "张三" --type file`。
+
 ### 收藏
 
 ```bash
