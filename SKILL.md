@@ -74,7 +74,7 @@ sudo wx init
 3. 若缺分片密钥（`unknown_shards` / 匹配数过低），加长 LLDB hook，并在等待期间点开相关聊天：
 
 ```bash
-sudo wx key extract --hook-seconds 90
+sudo wx init --force --hook-seconds 90
 ```
 
 `wx init` 会：检测数据目录 → 内存扫描 + LLDB hook 取 per-DB 密钥 → 写入 `~/.wx-cli/config.json` 与 `all_keys.json`。
@@ -99,10 +99,9 @@ wx init
 
 ```bash
 wx doctor --json
-wx key list --json
 ```
 
-缺关键分片时**只**推荐：`sudo wx key extract --hook-seconds 90`（等待期间点开相关聊天）。不要循环 `init --force`。
+缺关键分片时**只**推荐：`sudo wx init --force --hook-seconds 90`（等待期间点开相关聊天）。不要反复重试。
 
 ---
 
@@ -171,7 +170,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 其中：
 
-- `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo wx key extract --hook-seconds 90`
+- `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo wx init --force --hook-seconds 90`
 - `status = possibly_stale`：`session.db` 记录的最新时间明显领先于本次查到的最新消息，结果可能漏消息
 - `status = windowed`：这次查询本来就是窗口化/过滤后的局部视图，不应把它当作"全量最新状态"
 - `--with-meta`：额外返回 `per_shard_latest`
@@ -330,7 +329,7 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 
 **是不是必须 ad-hoc 重签微信？**：默认不需要。只有 SSH / 无 GUI 且 attach 失败时才考虑，且有副作用。
 
-**微信重启后密钥失效 / 新分片没 key**：重新运行 `sudo wx key extract --hook-seconds 90`（微信必须正在运行；等待期间点开相关聊天）。
+**微信重启后密钥失效 / 新分片没 key**：重新运行 `sudo wx init --force --hook-seconds 90`（微信必须正在运行；等待期间点开相关聊天）。
 
 **daemon 无响应**：`wx daemon stop` 后重新调用任意命令自动重启。
 

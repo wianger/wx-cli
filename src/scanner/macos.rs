@@ -172,7 +172,7 @@ pub fn scan_keys_with_options(
                 "读取 WeChat 进程内存需要 root 权限，请从本机 Terminal 运行：\n\
                  {}\n\
                  若使用官网 ad-hoc 包，也可不加 sudo：\n\
-                 wx key extract --hook-seconds 60",
+                 wx init --force --hook-seconds 60",
                 crate::config::RECOMMENDED_KEY_EXTRACT
             );
         }

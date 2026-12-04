@@ -147,7 +147,7 @@ chmod +x ~/.local/bin/wx
 sudo wx init
 
 # 若提示缺分片密钥 / meta.unknown_shards 非空：加长 hook，等待期间在微信里点开相关聊天
-sudo wx key extract --hook-seconds 90
+sudo wx init --force --hook-seconds 90
 ```
 
 `wx init` 两阶段取密钥（**都不依赖关 SIP**）：
@@ -186,7 +186,7 @@ wx sessions
 若 `doctor` 提示关键分片缺密钥，或 `meta.unknown_shards` 非空：
 
 ```bash
-sudo wx key extract --hook-seconds 90
+sudo wx init --force --hook-seconds 90
 # 等待期间在微信里打开相关聊天（冷分片可能需触发加载）
 wx doctor
 ```
@@ -200,12 +200,10 @@ wx doctor
 ```bash
 wx doctor                                 # 环境 / 密钥 / 分片检查
 wx doctor --fix --json                   # JSON + 修复建议
-wx key list                               # 已有密钥与缺失覆盖
-wx key extract --hook-seconds 90          # 建议：sudo wx key extract --hook-seconds 90
-wx key set message/message_1.db <64hex>   # 手动写入并校验
+wx init --force                           # 重新提取密钥
 ```
 
-补密钥统一用 **`sudo wx key extract --hook-seconds 90`**（不要用裸的 `wx init --force` 当主路径）。  
+macOS 上补密钥用 `sudo wx init --force --hook-seconds 90`。  
 取钥**不需要关闭 SIP**；需本机 GUI Terminal +（Hardened Runtime 包）sudo。
 
 ### 消息
@@ -242,7 +240,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 `history` / `search` / `sessions` / `unread` / `new-messages` 现在都会附带 `meta`：
 
 - `status`: `ok` / `possibly_stale` / `possibly_stale_unknown_shards` / `windowed`
-- `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo wx key extract --hook-seconds 90`
+- `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo wx init --force --hook-seconds 90`
 - `chat_latest_timestamp` / `chat_latest_db`: 当前命中数据里最新一条消息的时间和分片来源
 - `session_last_timestamp`: `session.db` 里 WeChat 自己记录的最新时间；如果明显领先于 `chat_latest_timestamp`，说明结果可能漏了消息
 
@@ -381,7 +379,7 @@ wx (CLI) ──Unix socket──▶ wx-daemon (后台进程)
 微信 4.x 使用 SQLCipher 4 加密本地数据库（AES-256-CBC + HMAC-SHA512，页级 raw key）。每个 DB 有独立的 32-byte AES key；密钥在微信进程打开 DB 时出现在内存中。
 
 - **首次**：`sudo wx init` — 内存扫描（`x'key+salt'` + salt 邻接）+ 可选 LLDB hook，写入 `~/.wx-cli/all_keys.json`
-- **补齐 / 新分片**：`sudo wx key extract --hook-seconds 90`（与 `init --force` 等价，是产品推荐命令）
+- **补齐 / 新分片**：`sudo wx init --force --hook-seconds 90`
 
 之后 daemon 用 SQLCipher 直接只读打开加密库。
 
@@ -393,7 +391,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 | 问题 | 处理 |
 |------|------|
-| `meta.unknown_shards` / doctor 缺关键分片 | `sudo wx key extract --hook-seconds 90`，等待时打开相关聊天 |
+| `meta.unknown_shards` / doctor 缺关键分片 | `sudo wx init --force --hook-seconds 90`，等待时打开相关聊天 |
 | `wx --version` 偏旧 | `git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |

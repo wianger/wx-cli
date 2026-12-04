@@ -6,7 +6,6 @@ pub mod extract;
 pub mod favorites;
 pub mod history;
 pub(crate) mod init;
-pub mod key_cmd;
 #[cfg(windows)]
 mod manage_install;
 pub mod members;
@@ -301,11 +300,6 @@ enum Commands {
         #[arg(long)]
         fix: bool,
     },
-    /// 密钥管理
-    Key {
-        #[command(subcommand)]
-        action: KeyAction,
-    },
     /// 跨会话时间线（按时间合并多 chat 消息）
     Timeline {
         #[arg(short = 'n', long, default_value = "50")]
@@ -335,29 +329,6 @@ enum Commands {
     },
 }
 
-#[derive(Subcommand)]
-enum KeyAction {
-    /// 扫描进程内存 / LLDB hook 提取密钥（建议 sudo）
-    Extract {
-        #[arg(long)]
-        hook_seconds: Option<u64>,
-    },
-    /// 列出 all_keys.json 中的密钥
-    List {
-        #[arg(long)]
-        json: bool,
-        /// 输出完整 enc_key（默认仅 preview，防误粘贴泄露）
-        #[arg(long)]
-        show_secrets: bool,
-    },
-    /// 手动写入某个 DB 的密钥
-    Set {
-        /// 相对路径，如 message/message_1.db
-        db: String,
-        /// 64 位 hex
-        enc_key: String,
-    },
-}
 
 
 #[derive(Subcommand)]
@@ -520,11 +491,6 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => extract::cmd_extract(attachment_id, output, overwrite, json),
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
         Commands::Doctor { json, fix } => doctor::cmd_doctor(json, fix),
-        Commands::Key { action } => match action {
-            KeyAction::Extract { hook_seconds } => key_cmd::cmd_key_extract(hook_seconds),
-            KeyAction::List { json, show_secrets } => key_cmd::cmd_key_list(json, show_secrets),
-            KeyAction::Set { db, enc_key } => key_cmd::cmd_key_set(&db, &enc_key),
-        },
         Commands::Timeline {
             limit,
             offset,

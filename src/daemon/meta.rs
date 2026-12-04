@@ -65,7 +65,7 @@ pub enum MetaStatus {
     Ok,
     /// `session.db` 的最新时间明显领先于本次消息查询结果，说明数据可能过期或不完整。
     PossiblyStale,
-    /// 最强信号：磁盘上出现 daemon 不认识的新分片，通常必须重跑 key extract（见 `RECOMMENDED_KEY_EXTRACT`）。
+    /// 最强信号：磁盘上出现 daemon 不认识的新分片，通常要重新提取密钥（见 `RECOMMENDED_KEY_EXTRACT`）。
     PossiblyStaleUnknownShards,
     /// 调用方主动传了 `since` / `until` / `offset` 等窗口条件，结果天然是局部视图。
     Windowed,
