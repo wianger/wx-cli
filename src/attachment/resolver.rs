@@ -64,10 +64,9 @@ pub fn lookup_md5_blocking(
     };
 
     // 2) MessageResourceInfo:
-    //    同 chat 内 local_id 会复用，所以先用 create_time 精确命中；
-    //    若资源库里的时间戳跟 message_N.db 不完全对齐，再 fallback 到“同 local_id/type 取最新”
+    //    同 chat 内 local_id 会复用，必须连 create_time 一起匹配，否则会拿到别的消息的图
     //    message_local_type 高 32 bit 是版本/会话 flag，低 32 bit 才是真实类型
-    let packed_exact: Option<Vec<u8>> = conn
+    let packed: Option<Vec<u8>> = conn
         .query_row(
             "SELECT packed_info FROM MessageResourceInfo
              WHERE chat_id = ?1
@@ -80,19 +79,6 @@ pub fn lookup_md5_blocking(
             |row| row.get(0),
         )
         .ok();
-
-    let packed: Option<Vec<u8>> = packed_exact.or_else(|| conn
-        .query_row(
-            "SELECT packed_info FROM MessageResourceInfo
-             WHERE chat_id = ?1
-               AND message_local_id = ?2
-               AND (message_local_type = ?3 OR message_local_type % 4294967296 = ?3)
-             ORDER BY message_create_time DESC
-             LIMIT 1",
-            rusqlite::params![chat_id, local_id, msg_local_type_lo32],
-            |row| row.get(0),
-        )
-        .ok());
 
     let Some(blob) = packed else {
         return Ok(None);
@@ -324,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn lookup_md5_prefers_exact_create_time_over_latest_reuse() {
+    fn lookup_md5_requires_exact_create_time() {
         let dir = tempdir_for_test();
         let db_path = dir.join("message_resource.db");
         let conn = Connection::open(&db_path).unwrap();
@@ -382,6 +368,8 @@ mod tests {
         let new = lookup_md5_blocking(&conn, "room@chatroom", 7, 2000, 3)
             .unwrap()
             .unwrap();
+        let other = lookup_md5_blocking(&conn, "room@chatroom", 7, 1500, 3).unwrap();
+        assert!(other.is_none());
         assert_eq!(old.md5, "11111111111111111111111111111111");
         assert_eq!(new.md5, "22222222222222222222222222222222");
     }

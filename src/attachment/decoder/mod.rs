@@ -32,16 +32,16 @@ pub struct DecodedImage {
 
 /// 由 caller 提供的 V2 image AES key（codex 的 `image_key` 模块负责拿到）。
 /// 缺省时遇到 V2 文件会返回 `Err`，caller 可以拿到具体错误信息再处理。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct V2KeyMaterial<'a> {
     pub aes_key: Option<&'a [u8; 16]>,
     /// XOR key — WeChat 4.x 默认 0x88，可 override
     pub xor_key: u8,
 }
 
-impl<'a> V2KeyMaterial<'a> {
-    pub fn with_aes(key: &'a [u8; 16]) -> Self {
-        Self { aes_key: Some(key), xor_key: 0x88 }
+impl Default for V2KeyMaterial<'_> {
+    fn default() -> Self {
+        Self { aes_key: None, xor_key: 0x88 }
     }
 }
 

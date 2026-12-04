@@ -5492,8 +5492,11 @@ pub async fn q_extract(
         // xor_key 不能硬编码 0x88：实测 macOS 真实账号上是 `uin & 0xff` 派生的（0xa2 等），
         // 所以这里桥接时必须把 provider 的 xor_key 透传给 V2KeyMaterial。
         // 缺 key 时让 decoder 自己抛带诊断的错。
-        let provider = image_key::default_provider();
-        let key_material = if let Some(p) = provider.as_ref() {
+        // 没有 V1/V2 文件头的老格式用不到密钥，不去扫内存。
+        let needs_key = dat_bytes.starts_with(&decoder::V2_MAGIC)
+            || dat_bytes.starts_with(&decoder::V1_MAGIC);
+        let provider = image_key::default_provider().filter(|_| needs_key);
+        let key_material = if let Some(p) = provider {
             // 从 wxchat_base 末段拿 wxid
             let wxid = wxchat_base2
                 .file_name()

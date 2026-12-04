@@ -47,8 +47,15 @@ pub trait ImageKeyProvider {
     }
 }
 
-/// 平台默认实现。
-pub fn default_provider() -> Option<Box<dyn ImageKeyProvider + Send + Sync>> {
+type Provider = Box<dyn ImageKeyProvider + Send + Sync>;
+
+/// 平台默认实现。整个进程共用一个，找到的密钥会记住，不用每张图都重新扫内存。
+pub fn default_provider() -> Option<&'static Provider> {
+    static PROVIDER: std::sync::OnceLock<Option<Provider>> = std::sync::OnceLock::new();
+    PROVIDER.get_or_init(new_provider).as_ref()
+}
+
+fn new_provider() -> Option<Provider> {
     #[cfg(target_os = "macos")]
     {
         return Some(Box::new(macos::MacosImageKeyProvider::from_current_config()));
