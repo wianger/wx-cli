@@ -8,7 +8,7 @@ use crate::scanner::{self, KeyEntry, ScanOptions};
 
 pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     // 查找 config.json
-    let config_path = find_or_create_config_path();
+    let config_path = config::config_path();
 
     // 检查是否已初始化
     if !force && config_path.exists() {
@@ -382,24 +382,4 @@ fn drop_privileges_if_sudo() -> Result<()> {
     }
 
     Ok(())
-}
-
-fn find_or_create_config_path() -> std::path::PathBuf {
-    // 如果当前工作目录或可执行文件目录已有 config.json，沿用它（支持便携模式）
-    if let Ok(cwd) = std::env::current_dir() {
-        let p = cwd.join("config.json");
-        if p.exists() {
-            return p;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let p = dir.join("config.json");
-            if p.exists() {
-                return p;
-            }
-        }
-    }
-    // 默认写入 ~/.wx-cli/config.json（与 load_config 的最终查找路径保持一致）
-    config::cli_dir().join("config.json")
 }

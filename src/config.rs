@@ -34,9 +34,9 @@ pub struct Config {
     pub wechat_process: String,
 }
 
-/// 从当前工作目录 / <exe_dir> / $HOME/.wx-cli 加载配置
+/// 从 <exe_dir> / $HOME/.wx-cli 加载配置
 pub fn load_config() -> Result<Config> {
-    let config_path = find_config_file()?;
+    let config_path = config_path();
     let content = std::fs::read_to_string(&config_path)
         .with_context(|| format!("读取 config.json 失败: {}", config_path.display()))?;
     let raw: serde_json::Value =
@@ -90,57 +90,21 @@ pub fn load_config() -> Result<Config> {
     })
 }
 
-fn find_config_file() -> Result<PathBuf> {
-    let cwd_dir = std::env::current_dir().ok();
+/// config.json 的位置：可执行文件旁已有就用它（便携模式），否则是 ~/.wx-cli/config.json。
+///
+/// 不看当前目录：在别的项目里运行 wx 时，那里的 config.json 与本工具无关。
+pub fn config_path() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(PathBuf::from));
-    let cli_home = cli_home_dir();
-    let home_dir = (cli_home != PathBuf::from("/tmp")).then_some(cli_home.as_path());
-
-    if let Some(path) = find_existing_config_path(cwd_dir.as_deref(), exe_dir.as_deref(), home_dir)
-    {
-        return Ok(path);
-    }
-
-    Ok(default_config_path(
-        cwd_dir.as_deref(),
-        exe_dir.as_deref(),
-        home_dir,
-    ))
+    config_path_in(exe_dir.as_deref(), &cli_dir())
 }
 
-fn find_existing_config_path(
-    cwd_dir: Option<&Path>,
-    exe_dir: Option<&Path>,
-    home_dir: Option<&Path>,
-) -> Option<PathBuf> {
-    let candidates = [
-        cwd_dir.map(config_path_in_dir),
-        exe_dir.map(config_path_in_dir),
-        home_dir.map(home_config_path),
-    ];
-    candidates.into_iter().flatten().find(|path| path.exists())
-}
-
-fn default_config_path(
-    cwd_dir: Option<&Path>,
-    exe_dir: Option<&Path>,
-    home_dir: Option<&Path>,
-) -> PathBuf {
-    cwd_dir
-        .map(config_path_in_dir)
-        .or_else(|| exe_dir.map(config_path_in_dir))
-        .or_else(|| home_dir.map(home_config_path))
-        .unwrap_or_else(|| PathBuf::from("config.json"))
-}
-
-fn config_path_in_dir(dir: &Path) -> PathBuf {
-    dir.join("config.json")
-}
-
-fn home_config_path(home_dir: &Path) -> PathBuf {
-    home_dir.join(".wx-cli").join("config.json")
+fn config_path_in(exe_dir: Option<&Path>, cli_dir: &Path) -> PathBuf {
+    exe_dir
+        .map(|dir| dir.join("config.json"))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| cli_dir.join("config.json"))
 }
 
 pub fn cli_dir() -> PathBuf {
@@ -436,10 +400,7 @@ fn detect_db_dir_impl() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        config_path_in_dir, default_config_path, find_existing_config_path, home_config_path,
-        resolve_cli_home,
-    };
+    use super::{config_path_in, resolve_cli_home};
     #[cfg(target_os = "windows")]
     use super::{known_documents_dir, resolve_windows_data_root};
     use std::fs;
@@ -474,31 +435,15 @@ mod tests {
     }
 
     #[test]
-    fn config_path_prefers_cwd_over_exe_and_home() {
-        let cwd = temp_dir("cwd");
+    fn config_path_prefers_existing_file_next_to_exe() {
         let exe = temp_dir("exe");
         let home = temp_dir("home");
-        fs::write(config_path_in_dir(&cwd), "{}").unwrap();
-        fs::write(config_path_in_dir(&exe), "{}").unwrap();
-        fs::create_dir_all(home.join(".wx-cli")).unwrap();
-        fs::write(home_config_path(&home), "{}").unwrap();
+        assert_eq!(config_path_in(Some(&exe), &home), home.join("config.json"));
+        fs::write(exe.join("config.json"), "{}").unwrap();
+        assert_eq!(config_path_in(Some(&exe), &home), exe.join("config.json"));
 
-        let path = find_existing_config_path(Some(&cwd), Some(&exe), Some(&home)).unwrap();
-        assert_eq!(path, config_path_in_dir(&cwd));
-
-        fs::remove_dir_all(cwd).unwrap();
         fs::remove_dir_all(exe).unwrap();
         fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
-    fn default_config_path_matches_init_write_order() {
-        let cwd = PathBuf::from("/tmp/cwd");
-        let exe = PathBuf::from("/tmp/exe");
-        let home = PathBuf::from("/tmp/home");
-
-        let path = default_config_path(Some(&cwd), Some(&exe), Some(&home));
-        assert_eq!(path, cwd.join("config.json"));
     }
 
     #[cfg(target_os = "windows")]
