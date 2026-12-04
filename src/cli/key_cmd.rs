@@ -8,47 +8,19 @@ use crate::scanner::{self, KeyEntry};
 
 pub fn cmd_key_list(json: bool, show_secrets: bool) -> Result<()> {
     let cfg = config::load_config().context("请先 wx init")?;
-    let content = std::fs::read_to_string(&cfg.keys_file)
-        .with_context(|| format!("读取 {}", cfg.keys_file.display()))?;
-    let v: serde_json::Value = serde_json::from_str(&content)?;
     let mut known = Vec::new();
     let mut rows = Vec::new();
-    if let Some(obj) = v.as_object() {
-        for (k, val) in obj {
-            if k.starts_with('_') {
-                continue;
-            }
-            let enc = val
-                .as_str()
-                .map(|s| s.to_string())
-                .or_else(|| {
-                    val.get("enc_key")
-                        .and_then(|e| e.as_str())
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_default();
-            if enc.is_empty() {
-                continue;
-            }
-            let preview = format!("{}…", &enc[..enc.len().min(12)]);
-            known.push(KeyEntry {
-                db_name: k.replace('\\', "/"),
-                enc_key: enc.clone(),
-                salt: String::new(),
-            });
-            if show_secrets {
-                rows.push(json!({
-                    "db": k,
-                    "enc_key": enc,
-                    "preview": preview,
-                }));
-            } else {
-                rows.push(json!({
-                    "db": k,
-                    "preview": preview,
-                }));
-            }
+    for (db, enc) in config::load_keys(&cfg.keys_file)? {
+        let mut row = json!({ "db": db, "preview": format!("{}…", &enc[..enc.len().min(12)]) });
+        if show_secrets {
+            row["enc_key"] = json!(enc);
         }
+        rows.push(row);
+        known.push(KeyEntry {
+            db_name: db,
+            enc_key: enc,
+            salt: String::new(),
+        });
     }
     rows.sort_by(|a, b| {
         a["db"]

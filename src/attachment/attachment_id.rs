@@ -3,7 +3,6 @@
 //! 编码：`base64url_no_pad(serde_json(payload))`。
 //! 选择 base64url(json) 而不是紧凑 bit-pack：
 //! - phase 1 求稳，不发明二进制协议
-//! - 后面加字段（`resource_md5` / `decoder_hint` 之类）老 CLI 不 break
 //! - debug 直接 base64 -d | jq 看字段
 //!
 //! ⚠️ `local_id` 在同一 chat 内会被 WeChat 复用（实测同 chat 最多 7 条同 local_id），
@@ -23,21 +22,6 @@ pub enum AttachmentKind {
 }
 
 impl AttachmentKind {
-    /// 从 message.local_type 推 attachment kind（只覆盖 phase 1 关心的几种）。
-    /// 高 32 bit 是版本/会话 flag，要先 mask 到低 32 bit。
-    pub fn from_local_type(local_type: i64) -> Option<Self> {
-        let lo = (local_type as u64) & 0xFFFF_FFFF;
-        match lo {
-            3 => Some(AttachmentKind::Image),
-            34 => Some(AttachmentKind::Voice),
-            43 => Some(AttachmentKind::Video),
-            // type=49 是 appmsg，里面 subtype=6 才是文件；这里偏宽松返回 File，
-            // 由 resolver 进一步根据 appmsg subtype 决定是否真的能 extract
-            49 => Some(AttachmentKind::File),
-            _ => None,
-        }
-    }
-
     pub fn as_str(&self) -> &'static str {
         match self {
             AttachmentKind::Image => "image",
@@ -49,12 +33,8 @@ impl AttachmentKind {
 }
 
 /// 附件 ID payload（序列化后 base64url 编码）。
-///
-/// `v` 是版本字段，将来 schema 变了可以走分支兼容。当前 v=1。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentId {
-    /// payload schema version
-    pub v: u32,
     /// 会话 username（同时用于 ChatName2Id 查 chat_id 和拼 attach 路径）
     pub chat: String,
     /// 消息行的 local_id
@@ -79,12 +59,7 @@ impl AttachmentId {
         let bytes = URL_SAFE_NO_PAD
             .decode(s.trim())
             .map_err(|e| anyhow!("attachment_id 不是合法 base64url: {}", e))?;
-        let id: AttachmentId =
-            serde_json::from_slice(&bytes).context("attachment_id payload 非合法 JSON")?;
-        if id.v != 1 {
-            return Err(anyhow!("不支持的 attachment_id 版本 v={}", id.v));
-        }
-        Ok(id)
+        serde_json::from_slice(&bytes).context("attachment_id 内容不合法")
     }
 }
 
@@ -95,7 +70,6 @@ mod tests {
     #[test]
     fn round_trip_minimal() {
         let id = AttachmentId {
-            v: 1,
             chat: "wxid_abc".to_string(),
             local_id: 12345,
             create_time: 1_715_678_901,
@@ -114,7 +88,6 @@ mod tests {
     #[test]
     fn round_trip_with_db_hint() {
         let id = AttachmentId {
-            v: 1,
             chat: "1234@chatroom".to_string(),
             local_id: 42,
             create_time: 1,
@@ -125,29 +98,5 @@ mod tests {
         assert!(!s.contains('=')); // base64url no-pad
         let back = AttachmentId::decode(&s).unwrap();
         assert_eq!(back.db, Some(2));
-    }
-
-    #[test]
-    fn local_type_mask_high_bits() {
-        // monitor_web.py 里 image push 路径：高位带 flag，低 32 bit 是 3
-        let high_flag = (0xDEAD_BEEFu64 << 32) as i64 | 3;
-        assert_eq!(
-            AttachmentKind::from_local_type(high_flag),
-            Some(AttachmentKind::Image)
-        );
-    }
-
-    #[test]
-    fn rejects_unknown_version() {
-        let id = AttachmentId {
-            v: 99,
-            chat: "x".to_string(),
-            local_id: 0,
-            create_time: 0,
-            kind: AttachmentKind::Image,
-            db: None,
-        };
-        let s = id.encode().unwrap();
-        assert!(AttachmentId::decode(&s).is_err());
     }
 }

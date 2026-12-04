@@ -9,8 +9,7 @@ use crate::crypto::sqlcipher;
 /// 从 message/media_*.db 的 VoiceInfo 表按 svr_id 导出 voice_data。
 pub fn cmd_voice_export(svr_id: i64, chat: Option<String>, output: String) -> Result<()> {
     let cfg = config::load_config().context("请先 wx init")?;
-    let keys: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&cfg.keys_file).context("读取密钥失败")?)?;
+    let keys = config::load_keys(&cfg.keys_file)?;
 
     // 候选 media 库
     let mut candidates: Vec<(PathBuf, String)> = Vec::new();
@@ -20,7 +19,7 @@ pub fn cmd_voice_export(svr_id: i64, chat: Option<String>, output: String) -> Re
         "message/media_2.db",
         "message/media_3.db",
     ] {
-        if let Some(key) = key_of(&keys, name) {
+        if let Some(key) = keys.get(name).cloned() {
             let p = cfg.db_dir.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
             if p.exists() {
                 candidates.push((p, key));
@@ -98,14 +97,4 @@ pub fn cmd_voice_export(svr_id: i64, chat: Option<String>, output: String) -> Re
     }
 
     bail!("未在 media_*.db 中找到 svr_id={}", svr_id);
-}
-
-fn key_of(keys: &serde_json::Value, rel: &str) -> Option<String> {
-    let e = keys.get(rel)?;
-    if let Some(s) = e.as_str() {
-        return Some(s.to_string());
-    }
-    e.get("enc_key")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
 }

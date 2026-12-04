@@ -304,7 +304,7 @@ mod tests {
         cipher.encrypt_block(&mut block);
 
         let mut data = Vec::new();
-        data.extend_from_slice(&crate::attachment::decoder::V2_MAGIC);
+        data.extend_from_slice(&crate::attachment::decoder::v2::V2_MAGIC);
         data.extend_from_slice(&0u32.to_le_bytes());
         data.extend_from_slice(&0u32.to_le_bytes());
         data.push(0);

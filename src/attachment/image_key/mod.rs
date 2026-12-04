@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::attachment::decoder::{detect_image_format, V2_MAGIC};
+use crate::attachment::decoder::{detect_image_format, v2::V2_MAGIC};
 
 /// V2 图片真正需要的是两份材料：
 /// - 16 字节 ASCII AES key
@@ -37,14 +37,6 @@ pub struct ImageKeyMaterial {
 /// 实现者负责跨调用缓存（一台机器上同一 wxid 的 image key 在微信不重启时通常稳定）。
 pub trait ImageKeyProvider {
     fn get_key(&self, wxid: &str) -> Result<ImageKeyMaterial>;
-
-    fn get_aes_key(&self, wxid: &str) -> Result<[u8; 16]> {
-        Ok(self.get_key(wxid)?.aes_key)
-    }
-
-    fn get_xor_key(&self, wxid: &str) -> Result<u8> {
-        Ok(self.get_key(wxid)?.xor_key)
-    }
 }
 
 type Provider = Box<dyn ImageKeyProvider + Send + Sync>;

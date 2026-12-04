@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// 产品统一推荐：补齐/重提数据库密钥（含冷分片 hook）。
@@ -143,6 +144,19 @@ fn sudo_user_home_dir() -> Option<PathBuf> {
 
 pub fn sock_path() -> PathBuf {
     cli_dir().join("daemon.sock")
+}
+
+/// 读取 all_keys.json：数据库相对路径 -> 密钥（hex）
+pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
+    #[derive(Deserialize)]
+    struct Entry {
+        enc_key: String,
+    }
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("读取密钥文件失败: {}", path.display()))?;
+    let entries: HashMap<String, Entry> = serde_json::from_str(&content)
+        .with_context(|| format!("密钥文件格式错误: {}", path.display()))?;
+    Ok(entries.into_iter().map(|(db, e)| (db, e.enc_key)).collect())
 }
 
 pub fn log_path() -> PathBuf {

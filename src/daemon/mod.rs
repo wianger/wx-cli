@@ -57,7 +57,6 @@ async fn async_run() -> Result<()> {
     // 确保工作目录存在
     let cli_dir = config::cli_dir();
     tokio::fs::create_dir_all(&cli_dir).await?;
-    remove_leftovers(&cli_dir);
     // 不占住启动时所在的目录（Windows 上会让它删不掉、改不了名）
     std::env::set_current_dir(&cli_dir)?;
 
@@ -73,11 +72,7 @@ async fn async_run() -> Result<()> {
     eprintln!("[daemon] DB_DIR: {}", cfg.db_dir.display());
 
     // 加载密钥
-    let keys_content = tokio::fs::read_to_string(&cfg.keys_file)
-        .await
-        .map_err(|e| anyhow::anyhow!("读取密钥文件 {:?} 失败: {}", cfg.keys_file, e))?;
-    let keys_raw: serde_json::Value = serde_json::from_str(&keys_content)?;
-    let all_keys = extract_keys(&keys_raw);
+    let all_keys = config::load_keys(&cfg.keys_file)?;
     eprintln!("[daemon] 密钥数量: {}", all_keys.len());
     warn_unknown_shards(&cfg.db_dir, &all_keys);
 
@@ -119,14 +114,6 @@ async fn async_run() -> Result<()> {
     Ok(())
 }
 
-/// 删掉旧版本留下的文件，其中 `cache/` 是没有加密的微信数据库副本。
-fn remove_leftovers(cli_dir: &std::path::Path) {
-    let _ = std::fs::remove_dir_all(cli_dir.join("cache"));
-    for name in ["shard-meta.json", "daemon.pid"] {
-        let _ = std::fs::remove_file(cli_dir.join(name));
-    }
-}
-
 /// 磁盘上有加密分片但 all_keys 没有 → 查询结果可能不完整。
 fn warn_unknown_shards(db_dir: &std::path::Path, all_keys: &HashMap<String, String>) {
     let disk = crate::scanner::collect_db_salts(db_dir);
@@ -151,38 +138,6 @@ fn warn_unknown_shards(db_dir: &std::path::Path, all_keys: &HashMap<String, Stri
         missing.join(", "),
         crate::config::RECOMMENDED_KEY_EXTRACT_HINT
     );
-}
-
-/// 从 all_keys.json 提取 rel_key -> enc_key 映射
-///
-/// 兼容两种格式：
-/// - `{ "rel/path.db": { "enc_key": "hex" } }`（Python 版原生格式）
-/// - `{ "rel/path.db": "hex" }`（简化格式）
-pub(crate) fn extract_keys(json: &serde_json::Value) -> HashMap<String, String> {
-    let mut result = HashMap::new();
-    if let Some(obj) = json.as_object() {
-        for (k, v) in obj {
-            if k.starts_with('_') {
-                continue;
-            }
-            let enc_key = if let Some(s) = v.as_str() {
-                s.to_string()
-            } else if let Some(obj2) = v.as_object() {
-                obj2.get("enc_key")
-                    .and_then(|e| e.as_str())
-                    .unwrap_or_default()
-                    .to_string()
-            } else {
-                continue;
-            };
-            if !enc_key.is_empty() {
-                // 统一路径分隔符
-                let rel = k.replace('\\', "/");
-                result.insert(rel, enc_key);
-            }
-        }
-    }
-    result
 }
 
 /// 设置信号处理（Unix: SIGTERM/SIGINT）

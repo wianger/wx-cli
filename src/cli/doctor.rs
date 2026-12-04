@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use serde_json::json;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 #[cfg(not(windows))]
 use std::process::Command;
@@ -169,12 +170,16 @@ fn run_checks() -> Vec<Check> {
 
     // keys + missing shards
     if let Some(ref c) = cfg {
-        let keys_ok = c.keys_file.exists();
-        let (n_keys, known) = if keys_ok {
-            load_known_entries(&c.keys_file)
-        } else {
-            (0, Vec::new())
-        };
+        let keys = config::load_keys(&c.keys_file).unwrap_or_default();
+        let n_keys = keys.len();
+        let known: Vec<_> = keys
+            .iter()
+            .map(|(db, key)| KeyEntry {
+                db_name: db.clone(),
+                enc_key: key.clone(),
+                salt: String::new(),
+            })
+            .collect();
         out.push(Check {
             name: "数据库密钥".into(),
             ok: n_keys > 0,
@@ -251,10 +256,10 @@ fn run_checks() -> Vec<Check> {
         }
 
         // SQLCipher online probe
-        if let Some(session_key) = read_key_for(&c.keys_file, "session/session.db") {
+        if let Some(session_key) = keys.get("session/session.db") {
             let session_path = c.db_dir.join("session/session.db");
             let online =
-                crate::crypto::sqlcipher::open_encrypted_readonly(&session_path, &session_key);
+                crate::crypto::sqlcipher::open_encrypted_readonly(&session_path, session_key);
             out.push(Check {
                 name: "SQLCipher 在线打开".into(),
                 ok: online.is_ok(),
@@ -271,7 +276,7 @@ fn run_checks() -> Vec<Check> {
         }
 
         // FTS key
-        let fts = read_key_for(&c.keys_file, "message/message_fts.db");
+        let fts = keys.get("message/message_fts.db");
         out.push(Check {
             name: "message_fts 密钥".into(),
             ok: fts.is_some(),
@@ -296,36 +301,6 @@ fn run_checks() -> Vec<Check> {
     });
 
     out
-}
-
-fn load_known_entries(keys_path: &Path) -> (usize, Vec<KeyEntry>) {
-    let content = std::fs::read_to_string(keys_path).unwrap_or_default();
-    let v: serde_json::Value = serde_json::from_str(&content).unwrap_or(json!({}));
-    let mut known = Vec::new();
-    if let Some(obj) = v.as_object() {
-        for (k, val) in obj {
-            if k.starts_with('_') {
-                continue;
-            }
-            let enc = val
-                .as_str()
-                .map(|s| s.to_string())
-                .or_else(|| {
-                    val.get("enc_key")
-                        .and_then(|e| e.as_str())
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_default();
-            if enc.len() == 64 {
-                known.push(KeyEntry {
-                    db_name: k.replace('\\', "/"),
-                    enc_key: enc,
-                    salt: String::new(),
-                });
-            }
-        }
-    }
-    (known.len(), known)
 }
 
 fn format_missing_preview(items: &[scanner::MissingDb], max: usize) -> String {
@@ -360,15 +335,3 @@ fn find_wechat_pid() -> Option<u32> {
         .ok()
 }
 
-fn read_key_for(keys_path: &Path, rel: &str) -> Option<String> {
-    let content = std::fs::read_to_string(keys_path).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let entry = v.get(rel)?;
-    if let Some(s) = entry.as_str() {
-        return Some(s.to_string());
-    }
-    entry
-        .get("enc_key")
-        .and_then(|e| e.as_str())
-        .map(|s| s.to_string())
-}

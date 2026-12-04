@@ -5433,7 +5433,6 @@ pub async fn q_attachments(
             .copied()
             .unwrap_or(AttachmentKind::Image); // 理论不会 fallthrough
         let id = AttachmentId {
-            v: 1,
             chat: username.clone(),
             local_id,
             create_time: ts,
@@ -5490,7 +5489,7 @@ pub async fn q_extract(
 ) -> Result<Value> {
     use crate::attachment::{
         attachment_id::AttachmentId,
-        decoder::{self, V2KeyMaterial},
+        decoder,
         image_key, resolver,
     };
 
@@ -5535,47 +5534,11 @@ pub async fn q_extract(
         let dat_bytes = std::fs::read(&resolved.dat_path)
             .with_context(|| format!("读取 .dat 失败：{}", resolved.dat_path.display()))?;
 
-        // V2 image key — 平台相关。`ImageKeyMaterial` 同时给 aes_key + xor_key。
-        // xor_key 不能硬编码 0x88：实测 macOS 真实账号上是 `uin & 0xff` 派生的（0xa2 等），
-        // 所以这里桥接时必须把 provider 的 xor_key 透传给 V2KeyMaterial。
-        // 缺 key 时让 decoder 自己抛带诊断的错。
-        // 没有 V1/V2 文件头的老格式用不到密钥，不去扫内存。
-        let needs_key = dat_bytes.starts_with(&decoder::V2_MAGIC)
-            || dat_bytes.starts_with(&decoder::V1_MAGIC);
-        let provider = image_key::default_provider().filter(|_| needs_key);
-        let key_material = if let Some(p) = provider {
-            // 从 wxchat_base 末段拿 wxid
-            let wxid = wxchat_base2
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_string();
-            if wxid.is_empty() {
-                None
-            } else {
-                match p.get_key(&wxid) {
-                    Ok(km) => Some(km),
-                    Err(e) => {
-                        eprintln!(
-                            "[extract] image key 提取失败 (wxid={}): {} — V2 文件将无法解码",
-                            wxid, e
-                        );
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
-        let v2_key = match key_material.as_ref() {
-            Some(km) => V2KeyMaterial {
-                aes_key: Some(&km.aes_key),
-                xor_key: km.xor_key,
-            },
-            None => V2KeyMaterial::default(),
-        };
-
-        let mut decoded = decoder::dispatch(&dat_bytes, v2_key)?;
+        let provider = image_key::default_provider().context("当前平台不支持提取图片密钥")?;
+        // wxchat_base 末段就是 wxid
+        let wxid = wxchat_base2.file_name().unwrap_or_default().to_string_lossy();
+        let key = provider.get_key(&wxid).context("提取图片密钥失败")?;
+        let mut decoded = decoder::v2::decode(&dat_bytes, &key)?;
         let mut note = None;
         if decoded.format == "hevc" {
             match decoder::wxgf::to_jpg(&decoded.data) {
@@ -5608,7 +5571,6 @@ pub async fn q_extract(
             "output": output_path2.display().to_string(),
             "output_size": decoded.data.len(),
             "format": decoded.format,
-            "decoder": decoded.decoder,
             "note": note,
         }))
     })

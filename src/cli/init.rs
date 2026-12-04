@@ -253,61 +253,25 @@ fn resolve_db_dir(config_path: &Path) -> Result<PathBuf> {
 
 /// 加载已有 all_keys.json，并丢弃无法再解密对应 DB 的条目。
 fn load_existing_entries(keys_path: &Path, db_dir: &Path) -> Result<Vec<KeyEntry>> {
-    if !keys_path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = std::fs::read_to_string(keys_path)?;
-    let value: serde_json::Value = serde_json::from_str(&content)?;
     let mut out = Vec::new();
-    let Some(obj) = value.as_object() else {
-        return Ok(out);
-    };
-    for (db_name, v) in obj {
-        if db_name.starts_with('_') {
-            continue;
-        }
-        let enc_key = if let Some(s) = v.as_str() {
-            s.to_string()
-        } else if let Some(o) = v.as_object() {
-            o.get("enc_key")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string()
-        } else {
-            continue;
-        };
-        if enc_key.len() != 64 {
-            continue;
-        }
-        let db_path = db_dir.join(db_name);
-        if !db_path.exists() {
-            continue;
-        }
+    for (db_name, enc_key) in config::load_keys(keys_path)? {
+        let db_path = db_dir.join(&db_name);
         let Some(key) = scanner::decode_key_hex_pub(&enc_key) else {
             continue;
         };
-        if crate::crypto::validate_raw_key_for_db(&db_path, &key) {
+        if db_path.exists() && crate::crypto::validate_raw_key_for_db(&db_path, &key) {
             let salt = scanner::read_db_salt(&db_path).unwrap_or_default();
-            out.push(KeyEntry {
-                db_name: db_name.replace('\\', "/"),
-                enc_key: enc_key.to_lowercase(),
-                salt,
-            });
+            out.push(KeyEntry { db_name, enc_key, salt });
         }
     }
     Ok(out)
 }
 
-/// 如果当前以 root 身份运行且是通过 sudo 启动的，drop 到调用用户身份，
-/// 并迁移旧版本遗留的 root 属主 `~/.wx-cli/`。
+/// 如果当前以 root 身份运行且是通过 sudo 启动的，drop 到调用用户身份。
 ///
 /// 只影响本进程；daemon（后续 fork）会继承调用用户身份。
 #[cfg(unix)]
 fn drop_privileges_if_sudo() -> Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
-
     // 当前不是 root（用户直接以非 root 跑的 `wx init`）→ 什么都不做
     if unsafe { libc::geteuid() } != 0 {
         return Ok(());
@@ -320,15 +284,6 @@ fn drop_privileges_if_sudo() -> Result<()> {
         // 直接以 root 登陆（非 sudo），没有"调用用户"可还原 → 保持 root
         _ => return Ok(()),
     };
-
-    // 迁移旧版本遗留：如果 ~/.wx-cli/ 已存在且属 root，把它 chown 回调用用户，
-    // 顺便把 raw key 文件的权限也收紧到 0600（旧版默认 0644，世界可读等于泄露）。
-    // 这些必须在 setuid 之前做：chown 需要 root，chmod 也只有属主或 root 能改。
-    let cli_dir = config::cli_dir();
-    if cli_dir.exists() {
-        let _ = chown_recursive(&cli_dir, uid, gid);
-        let _ = tighten_perms(&cli_dir);
-    }
 
     // 设置 umask，让后续 create 出来的文件/目录默认是 0600 / 0700。
     unsafe {
@@ -343,41 +298,6 @@ fn drop_privileges_if_sudo() -> Result<()> {
         if libc::setuid(uid) != 0 {
             anyhow::bail!("setuid({}) 失败: {}", uid, std::io::Error::last_os_error());
         }
-    }
-
-    // chown 递归实现
-    fn chown_recursive(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
-        chown_one(path, uid, gid)?;
-        let md = std::fs::symlink_metadata(path)?;
-        if md.is_dir() {
-            for entry in std::fs::read_dir(path)? {
-                chown_recursive(&entry?.path(), uid, gid)?;
-            }
-        }
-        Ok(())
-    }
-    fn chown_one(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
-        let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL")
-        })?;
-        if unsafe { libc::chown(c.as_ptr(), uid, gid) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    /// 目录收紧到 0700，所有 *.json 文件（含 all_keys.json 这类 raw key）收紧到 0600。
-    fn tighten_perms(cli_dir: &Path) -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(cli_dir, std::fs::Permissions::from_mode(0o700))?;
-        for entry in std::fs::read_dir(cli_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-            }
-        }
-        Ok(())
     }
 
     Ok(())
