@@ -1273,29 +1273,23 @@ async fn resolve_username(db: &DbCache, names: &Names, chat: &str) -> Result<Str
     pick_username(chat, names, &sessions.into_iter().collect())
 }
 
-/// 联系人表里还有上万个同群的陌生人，所以优先看好友和聊天列表 `sessions`。
+/// 只在好友、群聊和聊天列表 `sessions` 里找：完全同名的优先，没有再找名字里包含它的。
+/// （联系人表里还有上万个同群的陌生人，要查他们得用 username。）
 fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> Result<String> {
     let low = chat.to_lowercase();
     let (mut exact, mut partial) = (Vec::new(), Vec::new());
     for (uname, display) in &names.map {
+        let known = names.friends.contains(uname)
+            || uname.contains("@chatroom")
+            || sessions.contains_key(uname);
         let display = display.to_lowercase();
-        if display == low {
+        if known && display == low {
             exact.push(uname);
-        } else if display.contains(&low) {
+        } else if known && display.contains(&low) {
             partial.push(uname);
         }
     }
-    let known = |uname: &&String| names.friends.contains(*uname) || sessions.contains_key(*uname);
-
-    let mut found: Vec<&String> = exact.iter().copied().filter(known).collect();
-    if found.is_empty() {
-        // 同名的陌生人，和名字里包含它的熟人，都可能是要找的人
-        found = partial.iter().copied().filter(known).collect();
-        found.extend(exact);
-    }
-    if found.is_empty() {
-        found = partial;
-    }
+    let mut found = if exact.is_empty() { partial } else { exact };
 
     match found.as_slice() {
         [] => anyhow::bail!("找不到联系人: {}", chat),
@@ -1306,7 +1300,7 @@ fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> 
             for uname in found.iter().take(10) {
                 let last = match sessions.get(*uname) {
                     Some(ts) => format!("最近消息 {}", fmt_time(*ts, "%Y-%m-%d")),
-                    None => "没聊过".into(),
+                    None => "没有聊天".into(),
                 };
                 msg += &format!("\n  {}  {}  {}", names.display(uname), uname, last);
             }
@@ -1340,11 +1334,11 @@ mod pick_username_tests {
         assert_eq!(pick("张伟").unwrap(), "zw1"); // 同名的 zw2 是陌生人
         assert_eq!(pick("韩梅梅").unwrap(), "hmm"); // 好友，没有聊天
         assert_eq!(pick("财务").unwrap(), "zw3");
-        assert_eq!(pick("陌生").unwrap(), "s1");
+        assert_eq!(pick("读书会").unwrap(), "f2"); // 同名的 f1 是陌生人
+        assert!(pick("陌生").unwrap_err().contains("找不到"));
         let err = pick("李雷").unwrap_err();
         assert!(err.contains("li1") && err.contains("li2"), "{err}");
         assert!(pick("张").unwrap_err().contains("2 个"));
-        assert!(pick("读书会").unwrap_err().contains("2 个"));
         assert!(pick("王五").unwrap_err().contains("找不到"));
     }
 }
