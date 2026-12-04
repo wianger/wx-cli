@@ -2,7 +2,6 @@ pub mod biz_articles;
 pub mod contacts;
 pub mod daemon_cmd;
 pub mod doctor;
-pub mod export;
 pub mod extract;
 pub mod favorites;
 pub mod history;
@@ -110,6 +109,9 @@ enum Commands {
         before: Option<String>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
         msg_type: Option<String>,
+        /// 存成文件，不显示在屏幕上
+        #[arg(short = 'o', long)]
+        output: Option<std::path::PathBuf>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -147,26 +149,6 @@ enum Commands {
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
-    },
-    /// 导出聊天记录到文件
-    Export {
-        /// 聊天对象名称
-        chat: String,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
-        /// 最多导出条数
-        #[arg(short = 'n', long, default_value = "500")]
-        limit: usize,
-        /// 输出格式 [markdown|txt|json|yaml]
-        #[arg(short = 'f', long, default_value = "markdown", value_parser = ["markdown", "txt", "json", "yaml"])]
-        format: String,
-        /// 输出文件（默认 stdout）
-        #[arg(short = 'o', long)]
-        output: Option<String>,
     },
     /// 显示有未读消息的会话
     Unread {
@@ -432,6 +414,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             after,
             before,
             msg_type,
+            output,
             json,
         } => history::cmd_history(
             chat,
@@ -442,6 +425,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             after,
             before,
             msg_type,
+            output,
             OutputOpts {
                 json,
                 with_meta: base_with_meta,
@@ -470,29 +454,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
-        Commands::Export {
-            chat,
-            since,
-            until,
-            limit,
-            format,
-            output,
-        } => {
-            let export_json = format == "json";
-            export::cmd_export(
-                chat,
-                since,
-                until,
-                limit,
-                format,
-                output,
-                OutputOpts {
-                    json: export_json,
-                    with_meta: base_with_meta,
-                    debug_source: base_debug_source,
-                },
-            )
-        }
         Commands::Unread {
             limit,
             filter,

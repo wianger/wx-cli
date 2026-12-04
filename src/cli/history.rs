@@ -1,7 +1,7 @@
-use super::output::{emit_warnings, print_response, OutputOpts};
+use super::output::{emit_warnings, print_response, render, resolve, OutputOpts};
 use super::transport;
 use crate::ipc::Request;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 pub fn cmd_history(
     chat: String,
@@ -12,6 +12,7 @@ pub fn cmd_history(
     after: Option<String>,
     before: Option<String>,
     msg_type: Option<String>,
+    output: Option<std::path::PathBuf>,
     opts: OutputOpts,
 ) -> Result<()> {
     let since_ts = since.as_deref().map(parse_time).transpose()?;
@@ -38,7 +39,12 @@ pub fn cmd_history(
     };
     let resp = transport::send(req)?;
     emit_warnings(&resp.data);
-    print_response(&resp.data, &opts)
+    match output {
+        // PowerShell 的 `>` 会弄乱中文，所以自己写文件
+        Some(path) => std::fs::write(&path, render(&resp.data, &resolve(opts.json))?)
+            .with_context(|| format!("写入失败：{}", path.display())),
+        None => print_response(&resp.data, &opts),
+    }
 }
 
 /// 支持 Unix 秒时间戳数字，或与 parse_time 相同的日期字符串。

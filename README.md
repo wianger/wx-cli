@@ -8,7 +8,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#安装)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](https://www.rust-lang.org)
 
-会话 · 聊天记录 · 搜索 · 联系人 · 群成员 · 群昵称 · 收藏 · 导出
+会话 · 聊天记录 · 搜索 · 联系人 · 群成员 · 群昵称 · 收藏
 
 </div>
 
@@ -218,13 +218,14 @@ wx new-messages                                  # 上次检查后的新消息�
 wx watch                                         # 一直运行，有新消息就马上输出（--json 每行一个）
 wx history "张三"                                # 最近 50 条记录
 wx history "张三" -n 2000                        # 拉更多历史消息
+wx history "张三" -n 2000 -o chat.txt            # 存成文件
 wx history "AI群" --since 2026-04-01 --until 2026-04-15
 wx search "关键词"                               # 全库搜索
 wx search "关键词" -n 500                        # 放宽搜索结果条数
 wx search "会议" --in "工作群" --since 2026-01-01
 ```
 
-`history` / `search` / `export` 都支持 `-n` / `--limit` 指定条数。默认值只是为了避免一次性输出过多消息，不是硬上限。
+`history` / `search` 都支持 `-n` / `--limit` 指定条数。默认值只是为了避免一次性输出过多消息，不是硬上限。
 
 会话/消息输出里都带 `chat_type` 字段，取值为 `private` / `group` / `official_account` / `folded`。`official_account` 涵盖公众号、订阅号、服务号及 `mphelper` / `qqsafe` 等系统通知；`folded` 对应微信里的"订阅号折叠"和"折叠群聊"两个聚合入口。
 
@@ -331,14 +332,6 @@ wx members "AI交流群"        # 群成员列表
 wx favorites                          # 全部收藏
 wx favorites --type image             # 按类型筛选（text/image/article/card/video）
 wx favorites --query "关键词"         # 搜索收藏内容
-```
-
-### 导出
-
-```bash
-wx export "张三" --format markdown -o chat.md
-wx export "张三" -n 2000 --format markdown -o chat.md
-wx export "AI群" --since 2026-01-01 --format json
 ```
 
 ### 输出格式

@@ -137,7 +137,7 @@ wx search "关键词" -n 500
 wx search "会议" --in "工作群" --since 2026-01-01
 ```
 
-`history` / `search` / `export` 都支持 `-n` / `--limit` 指定返回条数。默认值只是为了避免一次输出过多，不是硬上限。
+`history` / `search` 都支持 `-n` / `--limit` 指定返回条数。默认值只是为了避免一次输出过多，不是硬上限。
 
 `sessions` / `unread` / `history` / `new-messages` 的输出都带 `chat_type` 字段，agent 可据此分流：
 
@@ -285,17 +285,6 @@ wx favorites --type image
 wx favorites --query "关键词"
 ```
 
-### 导出
-
-```bash
-# 导出为 Markdown（默认）
-wx export "张三" --format markdown -o chat.md
-wx export "张三" -n 2000 --format markdown -o chat.md
-
-# 导出为 JSON
-wx export "AI群" --since 2026-01-01 --format json -o chat.json
-```
-
 ### Daemon 管理
 
 ```bash
@@ -347,4 +336,4 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 
 **找不到聊天**：用 `wx contacts --query` 确认昵称/备注名，或用微信 ID 直接查询。
 
-**为什么只能获取 500 条消息？**：这是默认输出条数，不是硬限制。显式传 `-n` 即可，例如 `wx history "张三" -n 2000` 或 `wx export "张三" -n 2000 -o chat.md`。
+**为什么只能获取 500 条消息？**：这是默认输出条数，不是硬限制。显式传 `-n` 即可，例如 `wx history "张三" -n 2000`，加 `-o chat.txt` 可以存成文件。
