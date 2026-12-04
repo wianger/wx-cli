@@ -1,4 +1,4 @@
-use super::output::{emit_warnings, print_response, OutputOpts};
+use super::output::{emit_warnings, print_response};
 use super::transport;
 use crate::ipc::Request;
 use anyhow::Result;
@@ -41,14 +41,11 @@ fn save_state(new_state: &HashMap<String, i64>) -> Result<()> {
     Ok(())
 }
 
-pub fn cmd_new_messages(limit: usize, opts: OutputOpts) -> Result<()> {
+pub fn cmd_new_messages(limit: usize, json: bool) -> Result<()> {
     let state = load_state();
-    let (with_meta, debug_source) = opts.request_flags();
     let resp = transport::send(Request::NewMessages {
         state,
         limit,
-        with_meta,
-        debug_source,
     })?;
 
     // 保存 daemon 返回的 new_state
@@ -63,5 +60,5 @@ pub fn cmd_new_messages(limit: usize, opts: OutputOpts) -> Result<()> {
     }
 
     emit_warnings(&resp.data);
-    print_response(&resp.data, &opts)
+    print_response(&resp.data, json)
 }

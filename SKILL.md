@@ -71,7 +71,7 @@ cd /path/to/wx-cli && git pull && cargo build --release && cp target/release/wx 
 sudo wx init
 ```
 
-3. 若缺分片密钥（`unknown_shards` / 匹配数过低），加长 LLDB hook，并在等待期间点开相关聊天：
+3. 若缺分片密钥，加长 LLDB hook，并在等待期间点开相关聊天：
 
 ```bash
 sudo wx init --force --hook-seconds 90
@@ -153,28 +153,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 `history` / `search` / `new-messages`在群上下文里同时输出稳定身份三件套：`sender_username`（稳定 wxid，用来区分同名成员）/ `sender_contact_display`（备注 > 昵称 > wxid 兜底）/ `sender_group_nickname`（群名片，等价于 `sender` 的来源，免去再做字符串解析）。当 wxid 解析不到时，这三字段不会输出，避免空字符串污染下游过滤。
 
-`sessions` / `unread` / `history` / `search` / `new-messages` 的 stdout 现在统一是 wrapper：
-
-```json
-{
-  "messages": [...],
-  "meta": {
-    "status": "ok",
-    "unknown_shards": [],
-    "chat_latest_timestamp": 1715750400,
-    "chat_latest_db": "message/message_2.db",
-    "session_last_timestamp": 1715760000
-  }
-}
-```
-
-其中：
-
-- `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo wx init --force --hook-seconds 90`
-- `status = possibly_stale`：`session.db` 记录的最新时间明显领先于本次查到的最新消息，结果可能漏消息
-- `status = windowed`：这次查询本来就是窗口化/过滤后的局部视图，不应把它当作"全量最新状态"
-- `--with-meta`：额外返回 `per_shard_latest`
-- `--debug-source`：在 `--with-meta` 基础上再暴露真实 `shard_paths`
+查询结果里有 `warning` 时，数据可能不完整，按它说的命令处理。
 
 引用消息（appmsg `type=57`）在 `history` / `search` / `new-messages` 输出里会展开为两行：第一行是当前回复，第二行以 `↳` 开头显示被引用原文，例如：
 
@@ -303,8 +282,6 @@ wx sessions --json
 wx new-messages --json
 wx search "关键词" --json | jq '.results[0]'
 wx history "张三" --json -n 50 | jq '.messages[0]'
-wx history "张三" --json | jq '.meta'
-wx history "张三" --json --with-meta | jq '.meta.per_shard_latest'
 ```
 
 CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确名称时，先用 `wx contacts --query` 搜索。

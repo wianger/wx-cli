@@ -21,7 +21,6 @@ pub mod transport;
 pub mod unread;
 pub mod watch;
 
-use self::output::OutputOpts;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -39,12 +38,6 @@ const MSG_TYPE_HELP: &str = "消息类型过滤 [text|image|voice|video|card|sti
 #[derive(Parser)]
 #[command(name = "wx", version = env!("CARGO_PKG_VERSION"), about = "wx — 微信本地数据 CLI")]
 pub struct Cli {
-    /// 返回更重的 freshness/source 元数据（如 per-shard latest、cache modes）
-    #[arg(long, global = true)]
-    with_meta: bool,
-    /// 在 meta 里暴露真实 shard 路径（调试用）
-    #[arg(long, global = true, hide = true)]
-    debug_source: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -93,8 +86,7 @@ enum Commands {
         limit: usize,
         /// 分页偏移（深 offset 慢；优先用 --after 游标）
         #[arg(long, default_value = "0")]
-        offset: usize,
-        /// 起始时间 YYYY-MM-DD
+            /// 起始时间 YYYY-MM-DD
         #[arg(long)]
         since: Option<String>,
         /// 结束时间 YYYY-MM-DD
@@ -305,8 +297,7 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         #[arg(long, default_value = "0")]
-        offset: usize,
-        #[arg(long)]
+            #[arg(long)]
         since: Option<String>,
         #[arg(long)]
         until: Option<String>,
@@ -357,8 +348,6 @@ pub fn run() {
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
-    let base_with_meta = cli.with_meta;
-    let base_debug_source = cli.debug_source;
     match cli.command {
         #[cfg(windows)]
         Commands::Update { file } => manage_install::update(file),
@@ -370,16 +359,11 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => init::cmd_init(force, hook_seconds),
         Commands::Sessions { limit, json } => sessions::cmd_sessions(
             limit,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
+            json,
         ),
         Commands::History {
             chat,
             limit,
-            offset,
             since,
             until,
             after,
@@ -390,18 +374,13 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => history::cmd_history(
             chat,
             limit,
-            offset,
             since,
             until,
             after,
             before,
             msg_type,
             output,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
+            json,
         ),
         Commands::Search {
             keyword,
@@ -418,11 +397,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             since,
             until,
             msg_type,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
+            json,
         ),
         Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
         Commands::Unread {
@@ -432,20 +407,12 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => unread::cmd_unread(
             limit,
             filter,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
+            json,
         ),
         Commands::Members { chat, json } => members::cmd_members(chat, json),
         Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(
             limit,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
+            json,
         ),
         Commands::Favorites {
             limit,
@@ -493,7 +460,6 @@ fn dispatch(cli: Cli) -> Result<()> {
         Commands::Doctor { json, fix } => doctor::cmd_doctor(json, fix),
         Commands::Timeline {
             limit,
-            offset,
             since,
             until,
             after,
@@ -501,16 +467,11 @@ fn dispatch(cli: Cli) -> Result<()> {
             json,
         } => timeline::cmd_timeline(
             limit,
-            offset,
             since,
             until,
             after,
             msg_type,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
+            json,
         ),
         Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
     }

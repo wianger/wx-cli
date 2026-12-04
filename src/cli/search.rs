@@ -1,5 +1,5 @@
 use super::history::{parse_time, parse_time_end};
-use super::output::{emit_warnings, print_response, OutputOpts};
+use super::output::{emit_warnings, print_response};
 use super::transport;
 use crate::ipc::Request;
 use anyhow::Result;
@@ -11,7 +11,7 @@ pub fn cmd_search(
     since: Option<String>,
     until: Option<String>,
     msg_type: Option<String>,
-    opts: OutputOpts,
+    json: bool,
 ) -> Result<()> {
     let since_ts = since.as_deref().map(parse_time).transpose()?;
     let until_ts = until.as_deref().map(parse_time_end).transpose()?;
@@ -20,7 +20,6 @@ pub fn cmd_search(
         None => None,
     };
     let chats_opt = if chats.is_empty() { None } else { Some(chats) };
-    let (with_meta, debug_source) = opts.request_flags();
 
     let req = Request::Search {
         keyword,
@@ -29,11 +28,9 @@ pub fn cmd_search(
         since: since_ts,
         until: until_ts,
         msg_type: type_val,
-        with_meta,
-        debug_source,
     };
 
     let resp = transport::send(req)?;
     emit_warnings(&resp.data);
-    print_response(&resp.data, &opts)
+    print_response(&resp.data, json)
 }

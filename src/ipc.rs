@@ -11,13 +11,10 @@ pub enum Request {
     Shutdown,
     Sessions {
         limit: usize,
-        with_meta: bool,
-        debug_source: bool,
     },
     History {
         chat: String,
         limit: usize,
-        offset: usize,
         since: Option<i64>,
         until: Option<i64>,
         /// 游标：create_time < after_ts（向更旧翻页，传上一页最旧一条的 timestamp）
@@ -25,8 +22,6 @@ pub enum Request {
         /// 游标：create_time > before_ts（向更新翻页）
         before_ts: Option<i64>,
         msg_type: Option<i64>,
-        with_meta: bool,
-        debug_source: bool,
     },
     Search {
         keyword: String,
@@ -35,8 +30,6 @@ pub enum Request {
         since: Option<i64>,
         until: Option<i64>,
         msg_type: Option<i64>,
-        with_meta: bool,
-        debug_source: bool,
     },
     Contacts {
         query: Option<String>,
@@ -46,8 +39,6 @@ pub enum Request {
         limit: usize,
         /// 按会话类型过滤：private / group / official / folded / all，支持多选
         filter: Option<Vec<String>>,
-        with_meta: bool,
-        debug_source: bool,
     },
     Members {
         chat: String,
@@ -57,8 +48,6 @@ pub enum Request {
         /// None 表示首次运行，会返回 new_state 供下次使用
         state: Option<HashMap<String, i64>>,
         limit: usize,
-        with_meta: bool,
-        debug_source: bool,
     },
     Favorites {
         limit: usize,
@@ -113,13 +102,10 @@ pub enum Request {
     /// 跨会话时间线（按时间合并多 chat 消息）
     Timeline {
         limit: usize,
-        offset: usize,
         since: Option<i64>,
         until: Option<i64>,
         after_ts: Option<i64>,
         msg_type: Option<i64>,
-        with_meta: bool,
-        debug_source: bool,
     },
 }
 

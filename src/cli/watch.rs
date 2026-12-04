@@ -56,8 +56,6 @@ fn fetch(progress: Option<Progress>, limit: usize) -> Result<(Vec<Value>, Progre
     let mut data = transport::send(Request::NewMessages {
         state: progress,
         limit,
-        with_meta: false,
-        debug_source: false,
     })?
     .data;
     Ok((

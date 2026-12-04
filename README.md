@@ -38,7 +38,7 @@ npx skills add wianger/wx-cli -g
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
 - **毫秒级响应** — 后台 daemon 直接读取加密数据库，不在磁盘上留解密副本
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
+- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---
@@ -146,7 +146,7 @@ chmod +x ~/.local/bin/wx
 # 必须：本机 GUI Terminal + sudo（系统可能提示授予「开发者工具」权限，请允许）
 sudo wx init
 
-# 若提示缺分片密钥 / meta.unknown_shards 非空：加长 hook，等待期间在微信里点开相关聊天
+# 若提示缺分片密钥 / 结果里有 warning：加长 hook，等待期间在微信里点开相关聊天
 sudo wx init --force --hook-seconds 90
 ```
 
@@ -183,7 +183,7 @@ wx sessions
 
 能看到最近会话且 `wx doctor` 关键项通过即表示正常。daemon 在首次查询时自动启动。
 
-若 `doctor` 提示关键分片缺密钥，或 `meta.unknown_shards` 非空：
+若 `doctor` 提示关键分片缺密钥，或查询结果里有 `warning`：
 
 ```bash
 sudo wx init --force --hook-seconds 90
@@ -237,14 +237,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 解析不到 wxid 时（id2u 没命中且老格式 `wxid_xxx:\n...` 前缀也不存在）这三字段不会输出，避免伪造空字段污染下游过滤。
 
-`history` / `search` / `sessions` / `unread` / `new-messages` 现在都会附带 `meta`：
-
-- `status`: `ok` / `possibly_stale` / `possibly_stale_unknown_shards` / `windowed`
-- `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo wx init --force --hook-seconds 90`
-- `chat_latest_timestamp` / `chat_latest_db`: 当前命中数据里最新一条消息的时间和分片来源
-- `session_last_timestamp`: `session.db` 里 WeChat 自己记录的最新时间；如果明显领先于 `chat_latest_timestamp`，说明结果可能漏了消息
-
-默认情况下，人类用户会在 stderr 看到可执行的 warning；agent / 脚本可直接读 stdout 里的 `meta`。传 `--with-meta` 会额外返回 `per_shard_latest`，传隐藏 flag `--debug-source` 还会带真实 `shard_paths`。
+有消息分片缺密钥，或查到的消息明显比会话列表旧时，结果里会带 `warning`（同时显示在 stderr），说明原因和要运行的命令。
 
 引用消息会在 `history` / `search` / `new-messages` 输出中显示当前回复和被引用原文：
 
@@ -340,8 +333,6 @@ wx favorites --query "关键词"         # 搜索收藏内容
 wx sessions --json
 wx search "关键词" --json | jq '.results[0].content'
 wx new-messages --json
-wx history "张三" --json | jq '.meta'
-wx history "张三" --json --with-meta | jq '.meta.per_shard_latest'
 ```
 
 ### Daemon 管理
@@ -391,7 +382,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 | 问题 | 处理 |
 |------|------|
-| `meta.unknown_shards` / doctor 缺关键分片 | `sudo wx init --force --hook-seconds 90`，等待时打开相关聊天 |
+| 有 `warning` / doctor 缺关键分片 | `sudo wx init --force --hook-seconds 90`，等待时打开相关聊天 |
 | `wx --version` 偏旧 | `git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |

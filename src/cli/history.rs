@@ -1,4 +1,4 @@
-use super::output::{emit_warnings, print_response, render, resolve, OutputOpts};
+use super::output::{emit_warnings, print_response, render, resolve};
 use super::transport;
 use crate::ipc::Request;
 use anyhow::{Context, Result};
@@ -6,14 +6,13 @@ use anyhow::{Context, Result};
 pub fn cmd_history(
     chat: String,
     limit: usize,
-    offset: usize,
     since: Option<String>,
     until: Option<String>,
     after: Option<String>,
     before: Option<String>,
     msg_type: Option<String>,
     output: Option<std::path::PathBuf>,
-    opts: OutputOpts,
+    json: bool,
 ) -> Result<()> {
     let since_ts = since.as_deref().map(parse_time).transpose()?;
     let until_ts = until.as_deref().map(parse_time_end).transpose()?;
@@ -23,27 +22,23 @@ pub fn cmd_history(
         Some(s) => Some(parse_msg_type_required(s)?),
         None => None,
     };
-    let (with_meta, debug_source) = opts.request_flags();
 
     let req = Request::History {
         chat,
         limit,
-        offset,
         since: since_ts,
         until: until_ts,
         after_ts,
         before_ts,
         msg_type: type_val,
-        with_meta,
-        debug_source,
     };
     let resp = transport::send(req)?;
     emit_warnings(&resp.data);
     match output {
         // PowerShell 的 `>` 会弄乱中文，所以自己写文件
-        Some(path) => std::fs::write(&path, render(&resp.data, &resolve(opts.json))?)
+        Some(path) => std::fs::write(&path, render(&resp.data, &resolve(json))?)
             .with_context(|| format!("写入失败：{}", path.display())),
-        None => print_response(&resp.data, &opts),
+        None => print_response(&resp.data, json),
     }
 }
 

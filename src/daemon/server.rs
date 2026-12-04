@@ -144,48 +144,40 @@ async fn handle_connection_windows(
 }
 
 async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>) -> Response {
-    use super::query;
+    use super::{meta::missing_keys_warning, query};
     use crate::ipc::Request::*;
 
     // 共享 Arc，后续 await 期间不持有锁，多个 IPC 请求可以并行
     let names_arc = query::fresh_names(db, names).await;
 
-    match req {
+    let mut resp = match req {
         Ping => Response::ok(serde_json::json!({ "pong": true, "pid": std::process::id() })),
         Shutdown => Response::ok(serde_json::json!({ "stopping": true })),
         Sessions {
             limit,
-            with_meta,
-            debug_source,
-        } => match query::q_sessions(db, &names_arc, limit, with_meta, debug_source).await {
+        } => match query::q_sessions(db, &names_arc, limit).await {
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
         History {
             chat,
             limit,
-            offset,
             since,
             until,
             after_ts,
             before_ts,
             msg_type,
-            with_meta,
-            debug_source,
         } => {
             match query::q_history(
                 db,
                 &names_arc,
                 &chat,
                 limit,
-                offset,
                 since,
                 until,
                 after_ts,
                 before_ts,
                 msg_type,
-                with_meta,
-                debug_source,
             )
             .await
             {
@@ -200,8 +192,6 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             since,
             until,
             msg_type,
-            with_meta,
-            debug_source,
         } => {
             match query::q_search(
                 db,
@@ -212,8 +202,6 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
                 since,
                 until,
                 msg_type,
-                with_meta,
-                debug_source,
             )
             .await
             {
@@ -230,9 +218,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         Unread {
             limit,
             filter,
-            with_meta,
-            debug_source,
-        } => match query::q_unread(db, &names_arc, limit, filter, with_meta, debug_source).await {
+        } => match query::q_unread(db, &names_arc, limit, filter).await {
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
@@ -243,10 +229,8 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         NewMessages {
             state,
             limit,
-            with_meta,
-            debug_source,
         } => {
-            match query::q_new_messages(db, &names_arc, state, limit, with_meta, debug_source).await
+            match query::q_new_messages(db, &names_arc, state, limit).await
             {
                 Ok(v) => Response::ok(v),
                 Err(e) => Response::err(e.to_string()),
@@ -306,25 +290,19 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         }
         Timeline {
             limit,
-            offset,
             since,
             until,
             after_ts,
             msg_type,
-            with_meta,
-            debug_source,
         } => {
             match query::q_timeline(
                 db,
                 &names_arc,
                 limit,
-                offset,
                 since,
                 until,
                 after_ts,
                 msg_type,
-                with_meta,
-                debug_source,
             )
             .await
             {
@@ -353,5 +331,15 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
+    };
+
+    if let Some(missing) = missing_keys_warning(db.db_dir(), &names_arc.msg_db_keys) {
+        if let Some(data) = resp.data.as_object_mut() {
+            let warning = data.entry("warning").or_insert_with(|| "".into());
+            *warning = format!("{}；{}", missing, warning.as_str().unwrap_or(""))
+                .trim_end_matches('；')
+                .into();
+        }
     }
+    resp
 }
