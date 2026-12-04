@@ -179,6 +179,13 @@ pub async fn load_names(db: &Db) -> Result<Names> {
         }
     }
 
+    for (uname, display) in [
+        ("brandsessionholder", "订阅号消息"),
+        ("brandservicesessionholder", "服务号"),
+        ("@placeholder_foldgroup", "折叠的群聊"),
+    ] {
+        map.insert(uname.into(), display.into());
+    }
     // 账号目录名是自己的 wxid 加后缀
     if let Some(dir) = db.db_dir().parent().and_then(|dir| dir.file_name()) {
         map.insert(normalize_wxid(&dir.to_string_lossy()), ME.into());
@@ -436,6 +443,9 @@ async fn history_of(
         "has_more": has_more,
         "messages": all_msgs,
     });
+    if has_more {
+        out["next"] = next_page(&out["messages"], newer);
+    }
     // 会话列表里的时间比查到的最新一条晚很多，多半是漏了数据
     if allow_early_stop {
         let newest = shards.first().map_or(0, |s| s.max_ts);
@@ -581,11 +591,25 @@ async fn history_of_all(
     let mut paged = all;
     paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
 
-    Ok(json!({
+    let mut out = json!({
         "count": paged.len(),
         "has_more": has_more,
         "messages": paged,
-    }))
+    });
+    if has_more {
+        out["next"] = next_page(&out["messages"], false);
+    }
+    Ok(out)
+}
+
+/// 继续翻页要加的参数
+fn next_page(messages: &Value, newer: bool) -> Value {
+    let messages = messages.as_array().map(Vec::as_slice).unwrap_or_default();
+    match (newer, messages.first(), messages.last()) {
+        (false, Some(oldest), _) => json!(format!("--after {}", oldest["timestamp"])),
+        (true, _, Some(newest)) => json!(format!("--before {}", newest["timestamp"])),
+        _ => Value::Null,
+    }
 }
 
 /// 通过 message_fts.db 的 `*_content` 表做关键词搜索（不依赖 MMFtsTokenizer）。
@@ -903,7 +927,7 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
     let mut contacts: Vec<Value> = names
         .map
         .iter()
-        .filter(|(u, _)| chat_type_of(u, names) == "private")
+        .filter(|(u, _)| names.friends.contains(*u) && chat_type_of(u, names) == "private")
         .map(|(u, d)| json!({ "username": u, "display": d }))
         .collect();
 
@@ -3597,17 +3621,20 @@ pub async fn q_favorites(
                     1 => "文本",
                     2 => "图片",
                     5 => "文章",
-                    19 => "名片",
-                    20 => "视频",
+                    3 => "语音",
+                    4 => "视频",
+                    8 => "文件",
+                    14 => "聊天记录",
+                    18 => "笔记",
+                    19 => "小程序",
                     _ => "其他",
                 };
-                // 安全截断（按 Unicode 字符而非字节）
-                let preview: String = content.chars().take(100).collect();
-                let preview = if content.chars().count() > 100 {
-                    format!("{}...", preview)
-                } else {
-                    preview
-                };
+                let preview = ["desc", "pagetitle", "title", "datatitle", "datadesc"]
+                    .iter()
+                    .filter_map(|tag| extract_xml_text(&content, tag).map(display_text))
+                    .find(|text| !text.is_empty())
+                    .map(|text| collapse_text(&text, 100))
+                    .unwrap_or_default();
                 // WeChat 部分版本的 update_time 为毫秒，10位以上判定为毫秒后转秒
                 let ts_secs = if ts > 9_999_999_999 { ts / 1000 } else { ts };
                 let mut item = json!({

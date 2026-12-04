@@ -1,5 +1,6 @@
 //! `wx watch` — 一直运行，有新消息就马上输出，每条一行
 
+use super::output;
 use super::transport;
 use crate::ipc::Request;
 use anyhow::{Context, Result};
@@ -65,16 +66,11 @@ fn fetch(progress: Option<Progress>, limit: usize) -> Result<(Vec<Value>, Progre
 }
 
 fn print_message(msg: &Value, json: bool) -> Result<()> {
-    let text = |key: &str| msg[key].as_str().unwrap_or("").replace('\n', " ");
     let mut out = std::io::stdout().lock();
     if json {
         writeln!(out, "{}", msg)?;
     } else {
-        let sender = match text("sender") {
-            s if s.is_empty() => s,
-            s => format!("{s}: "),
-        };
-        writeln!(out, "{} [{}] {}{}", text("time"), text("chat"), sender, text("content"))?;
+        writeln!(out, "{}", output::message(msg).replace('\n', " "))?;
     }
     out.flush()?;
     Ok(())

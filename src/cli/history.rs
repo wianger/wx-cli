@@ -1,4 +1,4 @@
-use super::output::{emit_warnings, print_response, render, resolve};
+use super::output;
 use super::transport;
 use crate::ipc::Request;
 use anyhow::{Context, Result};
@@ -11,7 +11,7 @@ pub fn cmd_history(
     after: Option<String>,
     before: Option<String>,
     msg_type: Option<String>,
-    output: Option<std::path::PathBuf>,
+    file: Option<std::path::PathBuf>,
     json: bool,
 ) -> Result<()> {
     let since_ts = since.as_deref().map(parse_time).transpose()?;
@@ -33,12 +33,11 @@ pub fn cmd_history(
         msg_type: type_val,
     };
     let resp = transport::send(req)?;
-    emit_warnings(&resp.data);
-    match output {
+    match file {
         // PowerShell 的 `>` 会弄乱中文，所以自己写文件
-        Some(path) => std::fs::write(&path, render(&resp.data, &resolve(json))?)
+        Some(path) => std::fs::write(&path, output::render(&resp.data, json)?)
             .with_context(|| format!("写入失败：{}", path.display())),
-        None => print_response(&resp.data, json),
+        None => output::print(&resp.data, json),
     }
 }
 

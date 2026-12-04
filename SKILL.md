@@ -107,7 +107,7 @@ wx doctor --json
 
 ## 命令速查
 
-所有命令默认输出 YAML，更省 token & 易读；`--json` 可切换为 JSON（方便 `jq` 处理等）。
+默认每条一行纯文本，省 token；要完整字段时加 `--json`。
 
 ### 会话与消息
 

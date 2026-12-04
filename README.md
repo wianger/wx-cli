@@ -322,7 +322,7 @@ wx favorites --query "关键词"         # 搜索收藏内容
 
 ### 输出格式
 
-默认输出 YAML；`--json` 可切换为 JSON。对 agent 而言，`history` / `search` / `sessions` / `new-messages` 的 stdout 现在是 wrapper，而不是裸数组：
+默认每条一行纯文本，方便人和 AI 阅读；程序需要完整字段时加 `--json`：
 
 ```bash
 wx sessions --json

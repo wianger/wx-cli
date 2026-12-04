@@ -76,7 +76,7 @@ enum Commands {
         #[arg(long, value_name = "TYPES", value_delimiter = ',',
               value_parser = ["private", "group", "official_account", "folded"])]
         filter: Vec<String>,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -88,8 +88,7 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         /// 分页偏移（深 offset 慢；优先用 --after 游标）
-        #[arg(long, default_value = "0")]
-            /// 起始时间 YYYY-MM-DD
+        /// 起始时间 YYYY-MM-DD
         #[arg(long)]
         since: Option<String>,
         /// 结束时间 YYYY-MM-DD
@@ -106,7 +105,7 @@ enum Commands {
         /// 存成文件，不显示在屏幕上
         #[arg(short = 'o', long)]
         output: Option<std::path::PathBuf>,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -128,7 +127,7 @@ enum Commands {
         until: Option<String>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
         msg_type: Option<String>,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -140,7 +139,7 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -148,7 +147,7 @@ enum Commands {
     Members {
         /// 群聊名称（支持模糊匹配）
         chat: String,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -157,7 +156,7 @@ enum Commands {
         /// 显示数量上限
         #[arg(short = 'n', long, default_value = "200")]
         limit: usize,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -166,14 +165,14 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 类型过滤 [text|image|article|card|video]
+        /// 类型过滤 [text|image|video|article|file|chat|note]
         #[arg(long = "type", value_name = "TYPE",
-              value_parser = ["text","image","article","card","video"])]
+              value_parser = ["text", "image", "video", "article", "file", "chat", "note"])]
         fav_type: Option<String>,
         /// 内容关键词搜索
         #[arg(short = 'q', long)]
         query: Option<String>,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -194,7 +193,7 @@ enum Commands {
         /// 只看有未读的公众号，每个公众号取最新 1 篇
         #[arg(long)]
         unread: bool,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -217,7 +216,7 @@ enum Commands {
         /// 结束时间 YYYY-MM-DD
         #[arg(long)]
         until: Option<String>,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -231,7 +230,7 @@ enum Commands {
         /// 目标已存在时覆盖
         #[arg(long)]
         overwrite: bool,
-        /// 输出 JSON（默认 YAML）
+        /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
     },
@@ -398,6 +397,15 @@ mod clap_msg_type_wiring_tests {
                 _ => panic!("expected History for --type {ty}"),
             }
         }
+    }
+
+    #[test]
+    fn history_needs_no_options() {
+        let cli = Cli::try_parse_from(["wx", "history"]).unwrap();
+        let super::Commands::History { chat, since, until, after, before, .. } = cli.command else {
+            panic!("expected History");
+        };
+        assert_eq!([chat, since, until, after, before], [const { None }; 5]);
     }
 
     #[test]

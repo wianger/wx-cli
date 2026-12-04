@@ -1,15 +1,17 @@
 use anyhow::Result;
 use crate::ipc::Request;
 use super::transport;
-use super::output::{resolve, print_value};
+use super::output;
 
 fn parse_fav_type(s: &str) -> Option<i64> {
     match s {
         "text"    => Some(1),
         "image"   => Some(2),
         "article" => Some(5),
-        "card"    => Some(19),
-        "video"   => Some(20),
+        "video"   => Some(4),
+        "file"    => Some(8),
+        "chat"    => Some(14),
+        "note"    => Some(18),
         _         => None,
     }
 }
@@ -22,8 +24,5 @@ pub fn cmd_favorites(
 ) -> Result<()> {
     let type_val = fav_type.as_deref().and_then(parse_fav_type);
     let resp = transport::send(Request::Favorites { limit, fav_type: type_val, query })?;
-    let items = resp.data.get("items")
-        .cloned()
-        .unwrap_or(serde_json::Value::Array(vec![]));
-    print_value(&items, &resolve(json))
+    output::print(&resp.data, json)
 }
