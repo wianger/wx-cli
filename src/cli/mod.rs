@@ -16,7 +16,6 @@ pub mod sessions;
 pub mod sns_feed;
 pub mod sns_notifications;
 pub mod sns_search;
-pub mod timeline;
 pub mod transport;
 pub mod watch;
 
@@ -85,8 +84,8 @@ enum Commands {
     },
     /// 查看聊天记录
     History {
-        /// 聊天对象名称（支持模糊匹配）
-        chat: String,
+        /// 好友或群的名字；不写就是所有聊天
+        chat: Option<String>,
         /// 消息数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
@@ -285,23 +284,6 @@ enum Commands {
         #[arg(long)]
         fix: bool,
     },
-    /// 跨会话时间线（按时间合并多 chat 消息）
-    Timeline {
-        #[arg(short = 'n', long, default_value = "50")]
-        limit: usize,
-        #[arg(long, default_value = "0")]
-            #[arg(long)]
-        since: Option<String>,
-        #[arg(long)]
-        until: Option<String>,
-        /// 游标：只返回比该时间更旧的消息
-        #[arg(long)]
-        after: Option<String>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
     /// 一直运行，有新消息就马上输出（每条一行，适合接通知程序）
     Watch {
         /// 检查间隔（毫秒）
@@ -441,21 +423,6 @@ fn dispatch(cli: Cli) -> Result<()> {
         } => extract::cmd_extract(attachment_id, output, overwrite, json),
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
         Commands::Doctor { json, fix } => doctor::cmd_doctor(json, fix),
-        Commands::Timeline {
-            limit,
-            since,
-            until,
-            after,
-            msg_type,
-            json,
-        } => timeline::cmd_timeline(
-            limit,
-            since,
-            until,
-            after,
-            msg_type,
-            json,
-        ),
         Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
     }
 }
@@ -482,7 +449,7 @@ mod clap_msg_type_wiring_tests {
     }
 
     #[test]
-    fn search_and_timeline_accept_appmsg() {
+    fn search_accepts_appmsg() {
         let s = Cli::try_parse_from(["wx", "search", "kw", "--type", "appmsg"])
             .expect("search --type appmsg");
         match s.command {
@@ -490,13 +457,6 @@ mod clap_msg_type_wiring_tests {
                 assert_eq!(msg_type.as_deref(), Some("appmsg"));
             }
             _ => panic!("expected Search"),
-        }
-        let t = Cli::try_parse_from(["wx", "timeline", "--type", "57"]).expect("timeline --type 57");
-        match t.command {
-            super::Commands::Timeline { msg_type, .. } => {
-                assert_eq!(msg_type.as_deref(), Some("57"));
-            }
-            _ => panic!("expected Timeline"),
         }
     }
 

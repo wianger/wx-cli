@@ -4,7 +4,7 @@ use crate::ipc::Request;
 use anyhow::{Context, Result};
 
 pub fn cmd_history(
-    chat: String,
+    chat: Option<String>,
     limit: usize,
     since: Option<String>,
     until: Option<String>,

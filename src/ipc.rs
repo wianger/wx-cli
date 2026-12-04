@@ -16,7 +16,8 @@ pub enum Request {
         filter: Vec<String>,
     },
     History {
-        chat: String,
+        /// None 表示所有聊天
+        chat: Option<String>,
         limit: usize,
         since: Option<i64>,
         until: Option<i64>,
@@ -96,14 +97,6 @@ pub enum Request {
         output: String,
         /// 已存在时是否覆盖
         overwrite: bool,
-    },
-    /// 跨会话时间线（按时间合并多 chat 消息）
-    Timeline {
-        limit: usize,
-        since: Option<i64>,
-        until: Option<i64>,
-        after_ts: Option<i64>,
-        msg_type: Option<i64>,
     },
 }
 

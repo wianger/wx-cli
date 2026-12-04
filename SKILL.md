@@ -126,6 +126,7 @@ wx new-messages
 wx new-messages --json          # JSON 输出，适合 agent 解析
 
 # 聊天记录（支持昵称/备注名）
+wx history --since 2026-04-15   # 不写名字：所有聊天的消息按时间排在一起
 wx history "张三"
 wx history "张三" -n 2000
 wx history "AI群" --since 2026-04-01 --until 2026-04-15 -n 100

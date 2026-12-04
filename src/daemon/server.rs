@@ -173,7 +173,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             match query::q_history(
                 db,
                 &names_arc,
-                &chat,
+                chat.as_deref(),
                 limit,
                 since,
                 until,
@@ -276,28 +276,6 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
                 since,
                 until,
                 user.as_deref(),
-            )
-            .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
-        Timeline {
-            limit,
-            since,
-            until,
-            after_ts,
-            msg_type,
-        } => {
-            match query::q_timeline(
-                db,
-                &names_arc,
-                limit,
-                since,
-                until,
-                after_ts,
-                msg_type,
             )
             .await
             {

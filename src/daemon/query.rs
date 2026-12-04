@@ -280,7 +280,8 @@ pub async fn q_sessions(
 pub async fn q_history(
     db: &Db,
     names: &Names,
-    chat: &str,
+    // None 表示所有聊天
+    chat: Option<&str>,
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
@@ -290,6 +291,12 @@ pub async fn q_history(
     before_ts: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
+    let Some(chat) = chat else {
+        if before_ts.is_some() {
+            anyhow::bail!("--before 要和聊天名一起用");
+        }
+        return history_of_all(db, names, limit, since, until, after_ts, msg_type).await;
+    };
     let username = resolve_username(db, names, chat).await?;
     history_of(
         db, names, &username, limit, since, until, after_ts, before_ts, msg_type,
@@ -333,6 +340,7 @@ async fn history_of(
     }
 
     let mut all_msgs: Vec<Value> = Vec::new();
+    let mut has_more = false;
     let group_nicknames = if is_group {
         load_group_nicknames(db, username)
             .await
@@ -394,28 +402,32 @@ async fn history_of(
                 .min();
             let next_max = shards.get(idx + 1).map(|s| s.max_ts);
             if history_can_early_stop(limit, all_msgs.len(), top_min, next_max) {
+                has_more = next_max.is_some();
                 break;
             }
         }
     }
 
-    let paged = if pages_newer(after_ts, before_ts) {
-        all_msgs.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
-        all_msgs.truncate(whole_seconds_end(&all_msgs, limit));
-        all_msgs
-    } else {
-        all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-        all_msgs.truncate(whole_seconds_end(&all_msgs, limit));
+    let newer = pages_newer(after_ts, before_ts);
+    all_msgs.sort_by_key(|m| {
+        let ts = m["timestamp"].as_i64().unwrap_or(0);
+        if newer { ts } else { -ts }
+    });
+    let page_end = whole_seconds_end(&all_msgs, limit);
+    has_more |= page_end < all_msgs.len();
+    all_msgs.truncate(page_end);
+    if !newer {
         all_msgs.reverse();
-        all_msgs
-    };
+    }
     let mut out = json!({
         "chat": display,
         "username": username,
         "is_group": is_group,
         "chat_type": chat_type,
-        "count": paged.len(),
-        "messages": paged,
+        "count": all_msgs.len(),
+        // 时间范围内还有没显示的：加大 -n，或用 --after 往前翻
+        "has_more": has_more,
+        "messages": all_msgs,
     });
     // 会话列表里的时间比查到的最新一条晚很多，多半是漏了数据
     if allow_early_stop {
@@ -505,8 +517,8 @@ pub(crate) fn timeline_top_needed_min_ts(timestamps: &[i64], needed: usize) -> O
     ts.into_iter().take(needed).min()
 }
 
-/// 跨会话时间线：按时间合并多会话消息（适合日报 / Agent 记忆补全）。
-pub async fn q_timeline(
+/// 所有聊天的消息按时间合在一起。
+async fn history_of_all(
     db: &Db,
     names: &Names,
     limit: usize,
@@ -564,7 +576,6 @@ pub async fn q_timeline(
 
     Ok(json!({
         "count": paged.len(),
-        // 时间范围内还有更旧的消息没显示（加大 -n，或用 --after 往前翻）
         "has_more": has_more,
         "messages": paged,
     }))
@@ -1299,7 +1310,7 @@ mod message_loss_tests {
             let f = &f;
             async move {
                 let v = q_history(
-                    &f.db, &f.names, "a", 2, None, None, after, before, None,
+                    &f.db, &f.names, Some("a"), 2, None, None, after, before, None,
                 )
                 .await;
                 // 窗口里没有消息时返回错误
@@ -1386,7 +1397,7 @@ mod message_loss_tests {
 
     /// 聊天很多、单个群消息也很多时都不能漏；没显示完要说明。
     #[tokio::test]
-    async fn timeline_covers_all_chats_and_messages() {
+    async fn history_without_name_covers_all_chats() {
         let f = Fixture::new("timeline").await;
         let t = 1_700_000_000;
         for i in 0..60 {
@@ -1395,7 +1406,7 @@ mod message_loss_tests {
         for i in 0..100 {
             f.add("busy", t + 100 + i, "y");
         }
-        let run = |limit, after| q_timeline(&f.db, &f.names, limit, Some(t), None, after, None);
+        let run = |limit, after| q_history(&f.db, &f.names, None, limit, Some(t), None, after, None, None);
         let all = run(500, None).await.unwrap();
         assert_eq!((&all["count"], &all["has_more"]), (&json!(160), &json!(false)));
         let page = run(100, None).await.unwrap();

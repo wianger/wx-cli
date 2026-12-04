@@ -215,6 +215,7 @@ wx sessions --unread --filter private,group      # 只看真人未读（过滤�
 wx new-messages                                  # 上次检查后的新消息（增量）
 wx watch                                         # 一直运行，有新消息就马上输出（--json 每行一个）
 wx history "张三"                                # 最近 50 条记录
+wx history --since 2026-04-15                     # 不写名字：所有聊天的消息按时间排在一起
 wx history "张三" -n 2000                        # 拉更多历史消息
 wx history "张三" -n 2000 -o chat.txt            # 存成文件
 wx history "AI群" --since 2026-04-01 --until 2026-04-15
