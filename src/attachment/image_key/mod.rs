@@ -104,7 +104,8 @@ pub(crate) fn xwechat_files_root(db_dir: &Path) -> Option<PathBuf> {
     Some(join_components(&parts[..=idx]))
 }
 
-pub(crate) fn normalize_wxid(raw: &str) -> String {
+/// 账号目录名（`wxid_abc_1a2b`）去掉后缀
+pub fn normalize_wxid(raw: &str) -> String {
     let raw = raw.trim();
     if raw.is_empty() {
         return String::new();

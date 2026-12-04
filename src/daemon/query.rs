@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use super::db::Db;
-use crate::attachment::AttachmentId;
+use crate::attachment::{normalize_wxid, AttachmentId};
 
 /// 静态编译的 Msg 表名正则，避免在热路径中重复编译
 fn msg_table_re() -> &'static Regex {
@@ -134,6 +134,8 @@ async fn session_last_timestamp(db: &Db, username: &str) -> Option<i64> {
 /// 加载联系人缓存（从 contact/contact.db）
 const SESSION_DB: &str = "session/session.db";
 const CONTACT_DB: &str = "contact/contact.db";
+/// 自己的显示名
+const ME: &str = "我";
 
 pub async fn load_names(db: &Db) -> Result<Names> {
     let contact_stamp = db.source_stamp(CONTACT_DB);
@@ -175,6 +177,11 @@ pub async fn load_names(db: &Db) -> Result<Names> {
             verify_flags.insert(uname.clone(), vf);
             map.insert(uname, display);
         }
+    }
+
+    // 账号目录名是自己的 wxid 加后缀
+    if let Some(dir) = db.db_dir().parent().and_then(|dir| dir.file_name()) {
+        map.insert(normalize_wxid(&dir.to_string_lossy()), ME.into());
     }
 
     let md5_to_uname: HashMap<String, String> = map
@@ -1390,6 +1397,8 @@ mod message_loss_tests {
         let now = fresh_names(&f.db, &names).await;
         assert_eq!((now.display("wxid_1"), now.display("wxid_2")), ("明哥".into(), "小红".into()));
         assert_eq!(now.msg_db_keys, [MSG]);
+        let own = f.root.file_name().unwrap().to_str().unwrap();
+        assert_eq!(now.display(own), "我");
         // 没有变化时不重新读
         let again = fresh_names(&f.db, &names).await;
         assert!(std::sync::Arc::ptr_eq(&now, &again));
@@ -1560,6 +1569,18 @@ struct ChatContext<'a> {
 }
 
 impl ChatContext<'_> {
+    /// 自己发的显示「我」；私聊里对方发的显示对方的名字。
+    fn sender(&self, raw: &RawMessage, username: &str) -> String {
+        if matches!(type_code(raw.local_type), 10000 | 10002) {
+            return String::new(); // 系统提示没有发送者
+        }
+        let username = match username {
+            "" if !self.is_group => self.username,
+            _ => username,
+        };
+        sender_display(username, "", self.names, self.group_nicknames)
+    }
+
     fn message(&self, raw: &RawMessage) -> Value {
         let content = raw.content.as_str();
         let sender_username =
@@ -1567,15 +1588,7 @@ impl ChatContext<'_> {
         let mut msg = json!({
             "timestamp": raw.create_time,
             "time": fmt_time(raw.create_time, "%Y-%m-%d %H:%M"),
-            "sender": sender_label(
-                raw.sender_id,
-                content,
-                self.is_group,
-                self.username,
-                self.id2u,
-                self.names,
-                self.group_nicknames,
-            ),
+            "sender": self.sender(raw, &sender_username),
             "content": fmt_content(raw.local_type, content, self.is_group, &sender_username),
             "type": fmt_type(raw.local_type),
         });
@@ -2091,6 +2104,9 @@ fn sender_display(
     if username.is_empty() {
         return String::new();
     }
+    if names.get(username).is_some_and(|name| name == ME) {
+        return ME.into();
+    }
     group_nicknames
         .get(username)
         .filter(|s| !s.is_empty())
@@ -2145,30 +2161,6 @@ fn add_sender_identity(
     row["sender_group_nickname"] = Value::String(
         group_nicknames.get(username).cloned().unwrap_or_default()
     );
-}
-
-fn sender_label(
-    real_sender_id: i64,
-    content: &str,
-    is_group: bool,
-    chat_username: &str,
-    id2u: &HashMap<i64, String>,
-    names: &HashMap<String, String>,
-    group_nicknames: &HashMap<String, String>,
-) -> String {
-    let sender_uname = id2u.get(&real_sender_id).cloned().unwrap_or_default();
-    if is_group {
-        if !sender_uname.is_empty() && sender_uname != chat_username {
-            return sender_display(&sender_uname, "", names, group_nicknames);
-        }
-        return split_group_prefix(content, "")
-            .map(|(sender, _)| sender_display(sender, "", names, group_nicknames))
-            .unwrap_or_default();
-    }
-    if !sender_uname.is_empty() && sender_uname != chat_username {
-        return names.get(&sender_uname).cloned().unwrap_or(sender_uname);
-    }
-    String::new()
 }
 
 /// 读取消息内容列（兼容 TEXT 和 BLOB 两种存储类型）

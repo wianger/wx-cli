@@ -11,6 +11,7 @@ mod resolver;
 mod silk;
 
 pub use attachment_id::{AttachmentId, AttachmentKind};
+pub use image_key::normalize_wxid;
 
 use crate::daemon::db::Db;
 use anyhow::{bail, Context, Result};
