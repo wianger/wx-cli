@@ -52,6 +52,13 @@ pub fn stop_daemon() -> Result<()> {
     bail!("wx-daemon 没有停止（如果刚手动替换过 wx，请直接结束旧的 wx 进程）")
 }
 
+/// 密钥或配置变了：停掉正在运行的 daemon，下次查询会用新的设置启动
+pub fn restart_daemon_later() {
+    if let Err(e) = stop_daemon() {
+        eprintln!("警告: {:#}；停掉之前，查询仍用旧的设置", e);
+    }
+}
+
 /// 启动 daemon 前检查 `~/.wx-cli/` 可写，给出比"超时"更明确的错误。
 ///
 /// 典型坑：旧版本 `sudo wx init` 把目录留成 root 属主，非 root 的 daemon

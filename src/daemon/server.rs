@@ -345,10 +345,6 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
                 Err(e) => Response::err(e.to_string()),
             }
         }
-        ReloadConfig => match reload_config(db, names).await {
-            Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
-        },
         BizArticles {
             limit,
             account,
@@ -399,52 +395,4 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             Err(e) => Response::err(e.to_string()),
         },
     }
-}
-
-/// 重新加载 all_keys.json，并刷新 Names（msg_db_keys / contact 显示名）。
-async fn reload_config(
-    db: &Db,
-    names: &tokio::sync::RwLock<Arc<Names>>,
-) -> Result<serde_json::Value> {
-    use super::{collect_db_keys, extract_keys, is_biz_msg_db_key, is_msg_db_key};
-    use crate::config;
-
-    let cfg = config::load_config()?;
-    let keys_content = tokio::fs::read_to_string(&cfg.keys_file)
-        .await
-        .map_err(|e| anyhow::anyhow!("读取密钥文件 {:?} 失败: {}", cfg.keys_file, e))?;
-    let keys_raw: serde_json::Value = serde_json::from_str(&keys_content)?;
-    let all_keys = extract_keys(&keys_raw);
-    let key_count = all_keys.len();
-    db.replace_keys(all_keys.clone());
-
-    let msg_db_keys = collect_db_keys(&all_keys, is_msg_db_key);
-    let biz_msg_db_keys = collect_db_keys(&all_keys, is_biz_msg_db_key);
-
-    let names_raw = super::query::load_names(db).await.unwrap_or_else(|e| {
-        eprintln!("[server] reload: 加载联系人失败: {}", e);
-        Names::default()
-    });
-    let mut new_names = names_raw;
-    new_names.msg_db_keys = msg_db_keys.clone();
-    new_names.biz_msg_db_keys = biz_msg_db_keys;
-    let contact_count = new_names.map.len();
-    {
-        let mut guard = names.write().await;
-        *guard = Arc::new(new_names);
-    }
-
-    eprintln!(
-        "[server] ReloadConfig: keys={} msg_shards={} contacts={}",
-        key_count,
-        msg_db_keys.len(),
-        contact_count
-    );
-
-    Ok(serde_json::json!({
-        "reloaded": true,
-        "keys": key_count,
-        "msg_shards": msg_db_keys.len(),
-        "contacts": contact_count,
-    }))
 }

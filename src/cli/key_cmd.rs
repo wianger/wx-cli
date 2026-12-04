@@ -169,27 +169,7 @@ pub fn cmd_key_set(db_name: &str, enc_key: &str) -> Result<()> {
     }
     std::fs::write(&cfg.keys_file, serde_json::to_string_pretty(&map)?)?;
     println!("已写入密钥: {} → {}", rel, cfg.keys_file.display());
-    // try hot-reload
-    match super::transport::send(crate::ipc::Request::ReloadConfig) {
-        Ok(resp) if resp.ok => {
-            println!(
-                "已热重载 daemon 配置（keys={}）",
-                resp.data
-                    .get("keys")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0)
-            );
-        }
-        Ok(resp) => {
-            eprintln!(
-                "daemon 热重载失败: {}；请执行 wx daemon stop（下次查询会自动启动）",
-                resp.error.unwrap_or_default()
-            );
-        }
-        Err(e) => {
-            eprintln!("daemon 未运行或无法连接（{}）；下次启动将加载新密钥", e);
-        }
-    }
+    super::transport::restart_daemon_later();
     Ok(())
 }
 

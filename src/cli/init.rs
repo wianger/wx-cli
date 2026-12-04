@@ -184,6 +184,7 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     std::fs::write(&config_path, serde_json::to_string_pretty(&cfg)?)
         .context("写入 config.json 失败")?;
     println!("配置已保存: {}", config_path.display());
+    super::transport::restart_daemon_later();
     println!("初始化完成，可以使用 wx sessions / wx history 等命令了");
 
     #[cfg(target_os = "macos")]

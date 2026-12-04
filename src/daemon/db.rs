@@ -2,23 +2,19 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 
 use crate::crypto::sqlcipher;
 
 /// 微信的加密数据库：每次查询都用 SQLCipher 只读打开原文件，不在磁盘上留解密副本。
 pub struct Db {
     db_dir: PathBuf,
-    /// rel_key -> enc_key(hex)。`RwLock` 以便 `ReloadConfig` 热更新密钥。
-    all_keys: RwLock<HashMap<String, String>>,
+    /// rel_key -> enc_key(hex)
+    all_keys: HashMap<String, String>,
 }
 
 impl Db {
     pub fn new(db_dir: PathBuf, all_keys: HashMap<String, String>) -> Self {
-        Db {
-            db_dir,
-            all_keys: RwLock::new(all_keys),
-        }
+        Db { db_dir, all_keys }
     }
 
     /// 数据库根目录（即 `<wxchat_base>/db_storage`）。
@@ -45,17 +41,7 @@ impl Db {
     }
 
     pub fn key_hex(&self, rel_key: &str) -> Option<String> {
-        self.all_keys
-            .read()
-            .ok()
-            .and_then(|g| g.get(rel_key).cloned())
-    }
-
-    /// 热替换密钥映射（`ReloadConfig` / `wx key set`）。
-    pub fn replace_keys(&self, new_keys: HashMap<String, String>) {
-        if let Ok(mut g) = self.all_keys.write() {
-            *g = new_keys;
-        }
+        self.all_keys.get(rel_key).cloned()
     }
 
     /// 打开查询用连接；没有密钥或文件不存在时返回 None。
