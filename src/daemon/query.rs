@@ -312,14 +312,10 @@ pub async fn q_history(
         return history_of_all(db, names, limit, since, until, after_ts, msg_type).await;
     };
     let username = resolve_username(db, names, chat).await?;
-    history_of(
-        db, names, &username, limit, since, until, after_ts, before_ts, msg_type,
-    )
-    .await?
-    .with_context(|| format!("找不到 {} 的消息记录", names.display(&username)))
+    history_of(db, names, &username, limit, since, until, after_ts, before_ts, msg_type).await
 }
 
-/// 按用户名取一页聊天记录；时间范围内没有消息时返回 None。
+/// 按用户名取一页聊天记录。
 async fn history_of(
     db: &Db,
     names: &Names,
@@ -330,7 +326,7 @@ async fn history_of(
     after_ts: Option<i64>,
     before_ts: Option<i64>,
     msg_type: Option<i64>,
-) -> Result<Option<Value>> {
+) -> Result<Value> {
     let display = names.display(username);
     let chat_type = chat_type_of(username, names);
     let is_group = chat_type == "group";
@@ -349,9 +345,6 @@ async fn history_of(
 
     // 按时间路由分片：避免为「最近 N 条」解密全部 message_*.db
     let shards = find_msg_shards(db, names, username, eff_since, eff_until).await?;
-    if shards.is_empty() {
-        return Ok(None);
-    }
 
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut has_more = false;
@@ -447,7 +440,7 @@ async fn history_of(
         out["next"] = next_page(&out["messages"], newer);
     }
     // 会话列表里的时间比查到的最新一条晚很多，多半是漏了数据
-    if allow_early_stop {
+    if allow_early_stop && !shards.is_empty() {
         let newest = shards.first().map_or(0, |s| s.max_ts);
         let expected = session_last_timestamp(db, username).await.unwrap_or(0);
         if expected - newest > STALE_SECS {
@@ -458,7 +451,7 @@ async fn history_of(
             ));
         }
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
 const STALE_SECS: i64 = 24 * 3600;
@@ -561,7 +554,7 @@ async fn history_of_all(
             db, names, uname, needed, since, until, after_ts, None, msg_type,
         )
         .await?;
-        if let Some(msgs) = hist.as_ref().and_then(|h| h["messages"].as_array()) {
+        if let Some(msgs) = hist["messages"].as_array() {
             let chat_type = chat_type_of(uname, names);
             for m in msgs {
                 let mut row = m.clone();
@@ -1344,8 +1337,7 @@ mod message_loss_tests {
                     &f.db, &f.names, Some("a"), 2, None, None, after, before, None,
                 )
                 .await;
-                // 窗口里没有消息时返回错误
-                v.map(|v| v["messages"].as_array().unwrap().clone()).unwrap_or_default()
+                v.unwrap()["messages"].as_array().unwrap().clone()
             }
         };
         let texts = |m: &[Value]| -> Vec<String> {
