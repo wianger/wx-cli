@@ -188,8 +188,6 @@ pub async fn q_biz_articles(
         .collect();
 
     // 3. 进行数据库查询
-    let since2 = since;
-    let until2 = until;
     let rows: Vec<(String, i64, i64, Vec<u8>, i64)> = tokio::task::spawn_blocking(move || {
         let re = regex::Regex::new(r"^Msg_[0-9a-f]{32}$").unwrap();
         let mut all_rows: Vec<(String, i64, i64, Vec<u8>, i64)> = Vec::new();
@@ -220,13 +218,10 @@ pub async fn q_biz_articles(
                 let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
                 // local_type & 0xFFFFFFFF = 49 是 appmsg（公众号文章）
                 clauses.push("(local_type & 4294967295) = 49".to_string());
-                if let Some(s) = since2 {
+                // 收到的时间不会早于发布时间，先用它缩小范围
+                if let Some(s) = since {
                     clauses.push("create_time >= ?".to_string());
                     params.push(Box::new(s));
-                }
-                if let Some(u) = until2 {
-                    clauses.push("create_time <= ?".to_string());
-                    params.push(Box::new(u));
                 }
                 let where_clause = format!("WHERE {}", clauses.join(" AND "));
 
@@ -270,7 +265,10 @@ pub async fn q_biz_articles(
         articles.extend(items);
     }
 
-    // 5. 按 pub_time DESC 排序
+    // 5. 时间范围按发布时间算，再按 pub_time DESC 排序
+    articles.retain(|a| {
+        since.is_none_or(|since| a.pub_time >= since) && until.is_none_or(|until| a.pub_time <= until)
+    });
     articles.sort_by_key(|a| std::cmp::Reverse(a.pub_time));
 
     // --unread 语义 A：每个公众号只保留最新 1 篇（已按 pub_time 排序，取首条即可）
