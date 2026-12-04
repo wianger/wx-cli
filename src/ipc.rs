@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use crate::daemon::new_messages::Progress;
 
 /// CLI 向 daemon 发送的请求（换行符分隔 JSON）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,9 +43,8 @@ pub enum Request {
         chat: String,
     },
     NewMessages {
-        /// 上次检查时各会话的 last_timestamp 快照（username -> ts）
-        /// None 表示首次运行，会返回 new_state 供下次使用
-        state: Option<HashMap<String, i64>>,
+        /// 上次返回的进度；None 表示第一次
+        progress: Option<Progress>,
         limit: usize,
     },
     Favorites {

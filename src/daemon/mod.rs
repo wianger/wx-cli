@@ -1,6 +1,7 @@
 pub mod db;
 pub mod files;
 pub mod meta;
+pub mod new_messages;
 pub mod query;
 pub mod server;
 

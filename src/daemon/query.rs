@@ -1174,6 +1174,7 @@ mod group_prefix_tests {
 
 #[cfg(test)]
 mod message_loss_tests {
+    use super::super::new_messages::{new_messages, Progress};
     use super::*;
 
     const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
@@ -1225,7 +1226,7 @@ mod message_loss_tests {
             let t = format!("Msg_{:x}", md5::compute(user.as_bytes()));
             self.msg
                 .execute_batch(&format!(
-                    "CREATE TABLE IF NOT EXISTS [{t}](local_id INTEGER PRIMARY KEY,
+                    "CREATE TABLE IF NOT EXISTS [{t}](local_id INTEGER PRIMARY KEY AUTOINCREMENT,
                         local_type INTEGER, create_time INTEGER, real_sender_id INTEGER,
                         message_content TEXT, WCDB_CT_message_content INTEGER);
                      INSERT INTO [{t}](local_type, create_time, real_sender_id,
@@ -1244,12 +1245,12 @@ mod message_loss_tests {
             r.unwrap().len()
         }
 
-        /// 跑一次 new-messages，返回消息内容，并像 CLI 一样保存 new_state。
-        async fn check(&self, state: &mut Option<HashMap<String, i64>>, limit: usize) -> Vec<String> {
-            let v = q_new_messages(&self.db, &self.names, state.take(), limit)
+        /// 跑一次 new-messages，返回消息内容，并像 CLI 一样保存进度。
+        async fn check(&self, progress: &mut Option<Progress>, limit: usize) -> Vec<String> {
+            let v = new_messages(&self.db, &self.names, progress.take(), limit)
                 .await
                 .unwrap();
-            *state = Some(serde_json::from_value(v["new_state"].clone()).unwrap());
+            *progress = Some(serde_json::from_value(v["progress"].clone()).unwrap());
             let msgs = v["messages"].as_array().unwrap();
             msgs.iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
         }
@@ -1290,35 +1291,37 @@ mod message_loss_tests {
         assert_eq!(f.shards("a", 50).await, 1);
     }
 
-    /// 隔了三天再查：期间新出现的会话，24 小时以前的消息也要返回。
+    /// 晚到的消息（同一秒、甚至更早的时间）也要返回；陈年旧消息不算。
     #[tokio::test]
-    async fn new_chat_is_read_from_previous_check() {
-        let f = Fixture::new("newchat").await;
-        let now = chrono::Utc::now().timestamp();
-        let day = 86400;
-        f.add("a", now - 3 * day, "old");
-        let mut state = Some(HashMap::from([("a".to_string(), now - 3 * day)]));
-        f.add("b", now - 2 * day, "b1");
-        f.add("b", now - 60, "b2");
-        assert_eq!(f.check(&mut state, 200).await, ["b1", "b2"]);
-        assert!(f.check(&mut state, 200).await.is_empty());
+    async fn late_messages_are_not_missed() {
+        let f = Fixture::new("late").await;
+        let t = chrono::Utc::now().timestamp();
+        f.add("a", t, "a1");
+        let mut progress = None;
+        assert_eq!(f.check(&mut progress, 200).await, ["a1"]);
+        f.add("a", t, "same second");
+        f.add("a", t - 30, "late");
+        f.add("a", t - 90 * 86400, "synced from phone");
+        f.add("b", t - 60, "new chat");
+        let got = f.check(&mut progress, 200).await;
+        assert_eq!(got, ["new chat", "late", "same second"]);
+        assert!(f.check(&mut progress, 200).await.is_empty());
     }
 
-    /// 超出 limit 的消息（含首次运行、同一秒的多条）要在后面几次补上，不重不漏。
+    /// 超出 limit 的消息要在后面几次补上，不重不漏。
     #[tokio::test]
     async fn truncated_messages_are_returned_later() {
         let f = Fixture::new("limit").await;
         let t = chrono::Utc::now().timestamp() - 1000;
-        f.add("a", t, "a1");
-        f.add("a", t + 1, "a2");
-        f.add("a", t + 1, "a3");
-        f.add("b", t + 2, "b1");
-        f.add("c", t + 3, "c1");
-        let mut state = None;
-        assert_eq!(f.check(&mut state, 2).await, ["a1", "a2", "a3"]);
-        assert_eq!(f.check(&mut state, 1).await, ["b1"]);
-        assert_eq!(f.check(&mut state, 1).await, ["c1"]);
-        assert!(f.check(&mut state, 1).await.is_empty());
+        for (i, user) in ["a", "a", "a", "b", "c"].into_iter().enumerate() {
+            f.add(user, t + i as i64 / 2, &format!("m{i}"));
+        }
+        let (mut progress, mut got) = (None, Vec::new());
+        for _ in 0..3 {
+            got.extend(f.check(&mut progress, 2).await);
+        }
+        assert_eq!(got, ["m0", "m1", "m2", "m3", "m4"]);
+        assert!(f.check(&mut progress, 2).await.is_empty());
     }
 
     /// 按游标向前、向后翻页都要不重不漏，同一秒的消息保持原来的顺序。
@@ -1556,8 +1559,8 @@ fn query_messages_conn(
 }
 
 /// 消息表里的一行，正文已解压。
-struct RawMessage {
-    local_id: i64,
+pub(super) struct RawMessage {
+    pub(super) local_id: i64,
     local_type: i64,
     create_time: i64,
     sender_id: i64,
@@ -1565,7 +1568,7 @@ struct RawMessage {
 }
 
 /// 列的顺序：local_id, local_type, create_time, real_sender_id, message_content, WCDB_CT_message_content
-fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMessage> {
+pub(super) fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMessage> {
     Ok(RawMessage {
         local_id: row.get(0)?,
         local_type: row.get(1)?,
@@ -1576,12 +1579,12 @@ fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMessage> {
 }
 
 /// 把消息整理成输出时需要的会话信息。
-struct ChatContext<'a> {
-    username: &'a str,
-    is_group: bool,
-    id2u: &'a HashMap<i64, String>,
-    names: &'a HashMap<String, String>,
-    group_nicknames: &'a HashMap<String, String>,
+pub(super) struct ChatContext<'a> {
+    pub(super) username: &'a str,
+    pub(super) is_group: bool,
+    pub(super) id2u: &'a HashMap<i64, String>,
+    pub(super) names: &'a HashMap<String, String>,
+    pub(super) group_nicknames: &'a HashMap<String, String>,
 }
 
 impl ChatContext<'_> {
@@ -1597,7 +1600,7 @@ impl ChatContext<'_> {
         sender_display(username, "", self.names, self.group_nicknames)
     }
 
-    fn message(&self, raw: &RawMessage) -> Value {
+    pub(super) fn message(&self, raw: &RawMessage) -> Value {
         let content = raw.content.as_str();
         let sender_username =
             sender_username(raw.sender_id, content, self.is_group, self.username, self.id2u);
@@ -1735,7 +1738,7 @@ fn contains_search_text(haystack: &str, keyword: &str, keyword_lower: &str) -> b
         || (!keyword_lower.is_empty() && haystack.to_lowercase().contains(keyword_lower))
 }
 
-fn load_id2u(conn: &Connection) -> HashMap<i64, String> {
+pub(super) fn load_id2u(conn: &Connection) -> HashMap<i64, String> {
     let mut map = HashMap::new();
     if let Ok(mut stmt) = conn.prepare("SELECT rowid, user_name FROM Name2Id") {
         let _ = stmt
@@ -1768,7 +1771,7 @@ async fn load_group_nicknames(
     .await?
 }
 
-async fn load_group_nickname_maps(
+pub(super) async fn load_group_nickname_maps(
     db: &Db,
     chat_usernames: HashSet<String>,
 ) -> Result<HashMap<String, HashMap<String, String>>> {
@@ -3380,7 +3383,7 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
 }
 
 /// 会话列表里每个会话的 (username, last_timestamp)。
-async fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
+pub(super) async fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
     let conn = db.open_required(SESSION_DB).await?;
 
     tokio::task::spawn_blocking(move || {
@@ -3395,159 +3398,6 @@ async fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
         Ok::<_, anyhow::Error>(rows)
     })
     .await?
-}
-
-/// 查询新消息：以 session.db 的 last_timestamp 作为 inbox 索引，
-/// 只查询 last_timestamp > state[username] 的会话，精确且高效
-pub async fn q_new_messages(
-    db: &Db,
-    names: &Names,
-    state: Option<HashMap<String, i64>>,
-    limit: usize,
-) -> Result<Value> {
-    // 首次运行（state=None）从 24h 前开始，避免把全量历史消息涌入。
-    // 之后才出现的会话（新好友、删除后又来消息）从 state 里最新的时间开始：
-    // 它不晚于上次检查，所以两次检查之间的消息不会漏。
-    let baseline = state
-        .as_ref()
-        .and_then(|m| m.values().max().copied())
-        .unwrap_or_else(|| chrono::Utc::now().timestamp() - 86400);
-    let known = state.clone().unwrap_or_default();
-    let since_of = |uname: &str| known.get(uname).copied().unwrap_or(baseline);
-
-    // 1. 从 session.db 读取所有会话的当前 last_timestamp
-    let all_sessions = session_timestamps(db).await?;
-
-    // 2. 每个会话的检查进度。只有真正返回了消息的会话才会在第 5 步前进；
-    //    state 里有、但已从会话列表消失的会话也保留进度。
-    let mut new_state = known.clone();
-    for (uname, ts) in &all_sessions {
-        // 首次运行且 limit=0：只建立基线（`wx watch` 启动时用），从现在开始算
-        let start = if state.is_none() && limit == 0 { *ts } else { since_of(uname) };
-        new_state.insert(uname.clone(), start);
-    }
-
-    // 3. 找出有新消息的会话
-    let changed: Vec<String> = all_sessions
-        .into_iter()
-        .filter(|(uname, ts)| *ts > new_state[uname])
-        .map(|(uname, _)| uname)
-        .collect();
-
-    if changed.is_empty() {
-        return Ok(json!({
-            "count": 0,
-            "messages": [],
-            "new_state": new_state,
-        }));
-    }
-
-    // 4. 只查询有新消息的会话的消息表
-    // per_table_limit 取 limit*5 防止单表截断，最终由全局 truncate 收尾
-    let per_table_limit = limit.saturating_mul(5).max(200);
-    let mut all_msgs: Vec<Value> = Vec::new();
-
-    for uname in &changed {
-        let since_ts = new_state[uname];
-        // 用 since 做分片时间路由，跳过冷库
-        let since_for_route = Some(since_ts.saturating_add(1));
-        let shards = find_msg_shards(db, names, uname, since_for_route, None).await?;
-        if shards.is_empty() {
-            continue;
-        }
-        let display = names.display(uname);
-        let chat_type = chat_type_of(uname, names);
-        let is_group = chat_type == "group";
-        let group_nicknames = if is_group {
-            load_group_nicknames(db, uname).await.unwrap_or_default()
-        } else {
-            HashMap::new()
-        };
-
-        for shard in &shards {
-            let rel = shard.rel_key.clone();
-            let tname = shard.table.clone();
-            let uname2 = uname.clone();
-            let display2 = display.clone();
-            let names_map = names.map.clone();
-            let group_nicknames2 = group_nicknames.clone();
-            let tname_for_log = tname.clone();
-
-            let Some(conn) = db.open(&rel).await? else {
-                eprintln!("[new-messages] open failed for {}", rel);
-                continue;
-            };
-
-            let msgs: Vec<Value> = match tokio::task::spawn_blocking(move || {
-                let id2u = load_id2u(&conn);
-
-                let sql = format!(
-                    "SELECT local_id, local_type, create_time, real_sender_id,
-                            message_content, WCDB_CT_message_content
-                     FROM [{}] WHERE create_time > ? ORDER BY create_time ASC LIMIT ?",
-                    tname
-                );
-                let rows: Vec<_> = conn
-                    .prepare(&sql)
-                    .and_then(|mut stmt| {
-                        stmt.query_map(
-                            rusqlite::params![since_ts, per_table_limit as i64],
-                            read_message,
-                        )
-                        .map(|it| it.filter_map(|r| r.ok()).collect())
-                    })
-                    .unwrap_or_default();
-
-                let chat = ChatContext {
-                    username: &uname2,
-                    is_group,
-                    id2u: &id2u,
-                    names: &names_map,
-                    group_nicknames: &group_nicknames2,
-                };
-                let result = rows.iter().map(|row| {
-                    let mut msg = chat.message(row);
-                    msg["chat"] = json!(display2);
-                    msg["username"] = json!(uname2);
-                    msg["is_group"] = json!(is_group);
-                    msg["chat_type"] = json!(chat_type);
-                    msg
-                });
-                Ok::<_, anyhow::Error>(result.collect())
-            })
-            .await
-            {
-                Ok(Ok(v)) => v,
-                Ok(Err(e)) => {
-                    eprintln!("[new-messages] skip {}: {}", tname_for_log, e);
-                    continue;
-                }
-                Err(e) => {
-                    eprintln!("[new-messages] task error: {}", e);
-                    continue;
-                }
-            };
-
-            all_msgs.extend(msgs);
-        }
-    }
-
-    all_msgs.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
-    all_msgs.truncate(whole_seconds_end(&all_msgs, limit));
-
-    // 5. 有消息返回的会话前进到返回的最大时间戳；没返回（被 limit 截断、读取失败）的
-    //    保持原进度，下次继续取。
-    for msg in &all_msgs {
-        if let (Some(u), Some(ts)) = (msg["username"].as_str(), msg["timestamp"].as_i64()) {
-            new_state.insert(u.to_string(), ts); // all_msgs 按时间升序，最后一条即最大
-        }
-    }
-
-    Ok(json!({
-        "count": all_msgs.len(),
-        "messages": all_msgs,
-        "new_state": new_state,
-    }))
 }
 
 /// 查询收藏内容（favorite/favorite.db 的 fav_db_item 表）

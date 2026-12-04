@@ -221,12 +221,8 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
-        NewMessages {
-            state,
-            limit,
-        } => {
-            match query::q_new_messages(db, &names_arc, state, limit).await
-            {
+        NewMessages { progress, limit } => {
+            match super::new_messages::new_messages(db, &names_arc, progress, limit).await {
                 Ok(v) => Response::ok(v),
                 Err(e) => Response::err(e.to_string()),
             }
