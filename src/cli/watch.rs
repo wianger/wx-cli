@@ -79,7 +79,7 @@ pub fn cmd_watch(interval_ms: u64, limit: usize, opts: OutputOpts) -> Result<()>
     if state.is_empty() {
         let resp = transport::send(Request::NewMessages {
             state: None,
-            limit,
+            limit: 0, // 只建基线，不取消息
             with_meta: false,
             debug_source: false,
         })?;

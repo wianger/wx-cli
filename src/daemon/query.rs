@@ -1373,81 +1373,160 @@ async fn find_msg_shards(
 }
 
 #[cfg(test)]
-mod find_msg_shards_tests {
+mod message_loss_tests {
     use super::*;
 
     const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-    const REL: &str = "message/message_0.db";
+    const MSG: &str = "message/message_0.db";
+    const SESSION: &str = "session/session.db";
 
-    fn table(username: &str) -> String {
-        format!("Msg_{:x}", md5::compute(username.as_bytes()))
+    /// 模拟运行中的微信：写连接一直开着，新消息只进 WAL（会话表直接写主库）。
+    struct Fixture {
+        root: std::path::PathBuf,
+        msg: Connection,
+        session: Connection,
+        db: DbCache,
+        names: Names,
     }
 
-    /// 回归：同一分片里先查过 A，B 之后写入 WAL 的新消息仍必须能按 since 找到；
-    /// 原先没有的会话表新建后也一样。
-    #[tokio::test]
-    async fn finds_new_messages_after_another_chat_was_queried() {
-        let root = std::env::temp_dir().join(format!(
-            "wx-cli-shards-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let db_dir = root.join("db");
-        std::fs::create_dir_all(db_dir.join("message")).unwrap();
-
-        // 写连接全程保持打开，模拟运行中的微信：新消息只进 WAL
-        let writer = Connection::open(db_dir.join(REL)).unwrap();
-        writer
-            .execute_batch(&format!(
-                "PRAGMA key = \"x'{KEY}'\"; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;"
-            ))
-            .unwrap();
-        let add = |user: &str, ts: i64| {
-            let t = table(user);
-            writer
-                .execute_batch(&format!(
-                    "CREATE TABLE IF NOT EXISTS [{t}](create_time INTEGER);
-                     INSERT INTO [{t}] VALUES ({ts});"
+    impl Fixture {
+        async fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("wx-cli-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let open = |rel: &str, journal: &str| {
+                let path = root.join("db").join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let conn = Connection::open(path).unwrap();
+                conn.execute_batch(&format!(
+                    "PRAGMA key = \"x'{KEY}'\"; PRAGMA journal_mode = {journal};
+                     PRAGMA wal_autocheckpoint = 0;"
                 ))
                 .unwrap();
-        };
-        add("a", 100);
-        add("b", 100);
-
-        let db = DbCache::with_dirs(
-            db_dir,
-            root.join("cache"),
-            root.join("mtimes.json"),
-            HashMap::from([(REL.to_string(), KEY.to_string())]),
-        )
-        .await
-        .unwrap();
-        let names = Names {
-            map: HashMap::new(),
-            md5_to_uname: HashMap::new(),
-            msg_db_keys: vec![REL.to_string()],
-            biz_msg_db_keys: Vec::new(),
-            verify_flags: HashMap::new(),
-        };
-        let mut found = Vec::new();
-        for (user, since) in [("a", 50), ("b", 50), ("c", 50), ("b", 150)] {
-            let (s, _) = find_msg_shards(&db, &names, user, Some(since), None).await.unwrap();
-            found.push(s.len());
-        }
-        assert_eq!(found, [1, 1, 0, 0]);
-
-        add("b", 200);
-        add("c", 200);
-        for user in ["a", "b", "c"] {
-            let (s, _) = find_msg_shards(&db, &names, user, Some(150), None).await.unwrap();
-            assert_eq!(s.len(), usize::from(user != "a"), "chat {user}");
+                conn
+            };
+            let (msg, session) = (open(MSG, "WAL"), open(SESSION, "DELETE"));
+            session
+                .execute_batch(
+                    "CREATE TABLE SessionTable(username TEXT PRIMARY KEY, last_timestamp INTEGER)",
+                )
+                .unwrap();
+            let keys = [MSG, SESSION].map(|k| (k.to_string(), KEY.to_string()));
+            let db = DbCache::with_dirs(
+                root.join("db"),
+                root.join("cache"),
+                root.join("mtimes.json"),
+                HashMap::from(keys),
+            )
+            .await
+            .unwrap();
+            let names = Names {
+                map: HashMap::new(),
+                md5_to_uname: HashMap::new(),
+                msg_db_keys: vec![MSG.to_string()],
+                biz_msg_db_keys: Vec::new(),
+                verify_flags: HashMap::new(),
+            };
+            Self { root, msg, session, db, names }
         }
 
-        drop(writer);
-        let _ = std::fs::remove_dir_all(root);
+        fn add(&self, user: &str, ts: i64, text: &str) {
+            let t = format!("Msg_{:x}", md5::compute(user.as_bytes()));
+            self.msg
+                .execute_batch(&format!(
+                    "CREATE TABLE IF NOT EXISTS [{t}](local_id INTEGER PRIMARY KEY,
+                        local_type INTEGER, create_time INTEGER, real_sender_id INTEGER,
+                        message_content TEXT, WCDB_CT_message_content INTEGER);
+                     INSERT INTO [{t}](local_type, create_time, real_sender_id,
+                        message_content, WCDB_CT_message_content) VALUES (1, {ts}, 0, '{text}', 0);"
+                ))
+                .unwrap();
+            self.session
+                .execute_batch(&format!(
+                    "INSERT OR REPLACE INTO SessionTable VALUES ('{user}', {ts})"
+                ))
+                .unwrap();
+        }
+
+        async fn shards(&self, user: &str, since: i64) -> usize {
+            let r = find_msg_shards(&self.db, &self.names, user, Some(since), None).await;
+            r.unwrap().0.len()
+        }
+
+        /// 跑一次 new-messages，返回消息内容，并像 CLI 一样保存 new_state。
+        async fn check(&self, state: &mut Option<HashMap<String, i64>>, limit: usize) -> Vec<String> {
+            let v = q_new_messages(&self.db, &self.names, state.take(), limit, false, false)
+                .await
+                .unwrap();
+            *state = Some(serde_json::from_value(v["new_state"].clone()).unwrap());
+            let msgs = v["messages"].as_array().unwrap();
+            msgs.iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// 同一分片里先查过 A，B 之后的新消息仍必须能按 since 找到；新建的会话表也一样。
+    #[tokio::test]
+    async fn shard_found_after_another_chat_was_queried() {
+        let f = Fixture::new("shards").await;
+        f.add("a", 100, "");
+        f.add("b", 100, "");
+        assert_eq!(f.shards("a", 50).await, 1);
+        assert_eq!(f.shards("b", 150).await, 0);
+        assert_eq!(f.shards("c", 50).await, 0);
+
+        f.add("b", 200, "");
+        f.add("c", 200, "");
+        assert_eq!(f.shards("a", 150).await, 0);
+        assert_eq!(f.shards("b", 150).await, 1);
+        assert_eq!(f.shards("c", 150).await, 1);
+    }
+
+    /// 隔了三天再查：期间新出现的会话，24 小时以前的消息也要返回。
+    #[tokio::test]
+    async fn new_chat_is_read_from_previous_check() {
+        let f = Fixture::new("newchat").await;
+        let now = chrono::Utc::now().timestamp();
+        let day = 86400;
+        f.add("a", now - 3 * day, "old");
+        let mut state = Some(HashMap::from([("a".to_string(), now - 3 * day)]));
+        f.add("b", now - 2 * day, "b1");
+        f.add("b", now - 60, "b2");
+        assert_eq!(f.check(&mut state, 200).await, ["b1", "b2"]);
+        assert!(f.check(&mut state, 200).await.is_empty());
+    }
+
+    /// 超出 limit 的消息（含首次运行、同一秒的多条）要在后面几次补上，不重不漏。
+    #[tokio::test]
+    async fn truncated_messages_are_returned_later() {
+        let f = Fixture::new("limit").await;
+        let t = chrono::Utc::now().timestamp() - 1000;
+        f.add("a", t, "a1");
+        f.add("a", t + 1, "a2");
+        f.add("a", t + 1, "a3");
+        f.add("b", t + 2, "b1");
+        f.add("c", t + 3, "c1");
+        let mut state = None;
+        assert_eq!(f.check(&mut state, 2).await, ["a1", "a2", "a3"]);
+        assert_eq!(f.check(&mut state, 1).await, ["b1"]);
+        assert_eq!(f.check(&mut state, 1).await, ["c1"]);
+        assert!(f.check(&mut state, 1).await.is_empty());
+    }
+
+    /// `wx watch` 启动时用 limit=0 建基线：旧消息不显示，之后的新消息要显示。
+    #[tokio::test]
+    async fn zero_limit_first_run_only_sets_baseline() {
+        let f = Fixture::new("baseline").await;
+        let t = chrono::Utc::now().timestamp() - 1000;
+        f.add("a", t, "a1");
+        let mut state = None;
+        assert!(f.check(&mut state, 0).await.is_empty());
+        f.add("a", t + 5, "a2");
+        assert_eq!(f.check(&mut state, 10).await, ["a2"]);
     }
 }
 
@@ -3626,9 +3705,15 @@ pub async fn q_new_messages(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    // 首次运行（state=None）或未见过的会话，用 24h 前作为起点，
-    // 避免第一次运行时把全量历史消息涌入
-    let fallback_ts = chrono::Utc::now().timestamp() - 86400;
+    // 首次运行（state=None）从 24h 前开始，避免把全量历史消息涌入。
+    // 之后才出现的会话（新好友、删除后又来消息）从 state 里最新的时间开始：
+    // 它不晚于上次检查，所以两次检查之间的消息不会漏。
+    let baseline = state
+        .as_ref()
+        .and_then(|m| m.values().max().copied())
+        .unwrap_or_else(|| chrono::Utc::now().timestamp() - 86400);
+    let known = state.clone().unwrap_or_default();
+    let since_of = |uname: &str| known.get(uname).copied().unwrap_or(baseline);
 
     // 1. 从 session.db 读取所有会话的当前 last_timestamp
     let session_path = db
@@ -3650,24 +3735,20 @@ pub async fn q_new_messages(
     })
     .await??;
 
-    // 2. 记录 session.db 的当前快照（用于构建 new_state 基础）
-    let session_ts_map: HashMap<String, i64> = all_sessions
-        .iter()
-        .map(|(u, ts)| (u.clone(), *ts))
-        .collect();
+    // 2. 每个会话的检查进度。只有真正返回了消息的会话才会在第 5 步前进；
+    //    state 里有、但已从会话列表消失的会话也保留进度。
+    let mut new_state = known.clone();
+    for (uname, ts) in &all_sessions {
+        // 首次运行且 limit=0：只建立基线（`wx watch` 启动时用），从现在开始算
+        let start = if state.is_none() && limit == 0 { *ts } else { since_of(uname) };
+        new_state.insert(uname.clone(), start);
+    }
 
     // 3. 找出有新消息的会话
-    // 不在 state 中的会话（首次运行或新会话）以 fallback_ts 为基准
-    let changed: Vec<(String, i64)> = all_sessions
+    let changed: Vec<String> = all_sessions
         .into_iter()
-        .filter(|(uname, ts)| {
-            let last_known = state
-                .as_ref()
-                .and_then(|m| m.get(uname))
-                .copied()
-                .unwrap_or(fallback_ts);
-            *ts > last_known
-        })
+        .filter(|(uname, ts)| *ts > new_state[uname])
+        .map(|(uname, _)| uname)
         .collect();
 
     let unknown_shards = current_unknown_shards(db, names);
@@ -3686,7 +3767,7 @@ pub async fn q_new_messages(
         return Ok(json!({
             "count": 0,
             "messages": [],
-            "new_state": session_ts_map,
+            "new_state": new_state,
             "meta": meta,
         }));
     }
@@ -3700,12 +3781,8 @@ pub async fn q_new_messages(
     let mut cache_modes: HashMap<String, String> = HashMap::new();
     let mut shard_paths: HashMap<String, String> = HashMap::new();
 
-    for (uname, _) in &changed {
-        let since_ts = state
-            .as_ref()
-            .and_then(|m| m.get(uname))
-            .copied()
-            .unwrap_or(fallback_ts);
+    for uname in &changed {
+        let since_ts = new_state[uname];
         // 用 since 做分片时间路由，跳过冷库
         let since_for_route = Some(since_ts.saturating_add(1));
         let (shards, _) = find_msg_shards(db, names, uname, since_for_route, None).await?;
@@ -3827,45 +3904,14 @@ pub async fn q_new_messages(
     }
 
     all_msgs.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
-    all_msgs.truncate(limit);
+    truncate_whole_seconds(&mut all_msgs, limit);
 
-    // 5. 重建 new_state，防止全局 limit 截断导致消息永久丢失：
-    //    - 未变化的会话：沿用 session.db 的 last_timestamp（即 session_ts_map）
-    //    - 变化但全被截断（无消息在最终结果中）：
-    //        * 后续调用 (state=Some)：保留旧 since_ts，下次重试拿这部分消息
-    //        * 首次调用 (state=None)：advance 到 session_ts，避免 since_ts 锁死在
-    //          fallback_ts 导致后续每次都回扫 24h。窗口会随调用次数 + 时间累积扩大，
-    //          性能持续衰退。代价：首次 + 被截断会话的老消息看不到，需走 `wx history`。
-    //    - 变化且有消息返回：advance 到该会话在结果中的最大 timestamp（增量 fetch 标准语义）
-    let returned_max_ts: HashMap<String, i64> = {
-        let mut m: HashMap<String, i64> = HashMap::new();
-        for msg in &all_msgs {
-            if let (Some(u), Some(ts)) = (msg["username"].as_str(), msg["timestamp"].as_i64()) {
-                let e = m.entry(u.to_string()).or_insert(0);
-                if ts > *e {
-                    *e = ts;
-                }
-            }
+    // 5. 有消息返回的会话前进到返回的最大时间戳；没返回（被 limit 截断、读取失败）的
+    //    保持原进度，下次继续取。
+    for msg in &all_msgs {
+        if let (Some(u), Some(ts)) = (msg["username"].as_str(), msg["timestamp"].as_i64()) {
+            new_state.insert(u.to_string(), ts); // all_msgs 按时间升序，最后一条即最大
         }
-        m
-    };
-    let mut new_state = session_ts_map;
-    for (uname, _) in &changed {
-        let in_results = returned_max_ts.contains_key(uname);
-        let prev = state.as_ref().and_then(|m| m.get(uname)).copied();
-        let next_ts = match (in_results, prev) {
-            (true, _) => {
-                // 有消息返回：advance 到 returned_max；返回的最大 ts 通常 ≤ session_ts，
-                // 这样下次查 `since > returned_max` 仍能拿到 returned_max..session_ts 的截断尾巴。
-                returned_max_ts[uname]
-            }
-            (false, Some(prev)) => prev, // 后续 + 截断：保持旧 since
-            (false, None) => {
-                // 首次 + 截断：advance 到 session_ts 兜底，避免 since_ts 锁死。
-                new_state.get(uname).copied().unwrap_or(fallback_ts)
-            }
-        };
-        new_state.insert(uname.clone(), next_ts);
     }
 
     let meta = meta_for_global_query(
@@ -3885,6 +3931,21 @@ pub async fn q_new_messages(
         "new_state": new_state,
         "meta": meta,
     }))
+}
+
+/// 把按时间升序的消息截到 `limit` 条，但不拆开同一秒的消息：
+/// 下次查询用 `create_time > 上次的时间戳`，拆开会漏掉同一秒里剩下的。
+fn truncate_whole_seconds(msgs: &mut Vec<Value>, limit: usize) {
+    if msgs.len() <= limit {
+        return;
+    }
+    let Some(last) = limit.checked_sub(1) else {
+        msgs.clear();
+        return;
+    };
+    let cut = msgs[last]["timestamp"].as_i64();
+    let end = msgs.partition_point(|m| m["timestamp"].as_i64() <= cut);
+    msgs.truncate(end);
 }
 
 /// 查询收藏内容（favorite/favorite.db 的 fav_db_item 表）
