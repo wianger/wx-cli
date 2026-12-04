@@ -40,14 +40,10 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// 从 Windows 发布包更新当前 wx 可执行文件
+    /// 下载并安装最新版（需要登录 gh）
     #[cfg(windows)]
-    Update {
-        /// 使用已下载的 Windows 发布包
-        #[arg(long)]
-        file: Option<std::path::PathBuf>,
-    },
-    /// 彻底卸载 Windows wx-cli 并删除本机配置、密钥和缓存
+    Update,
+    /// 卸载 wx，并删除本机的配置、密钥和日志
     #[cfg(windows)]
     Uninstall {
         /// 不询问，直接卸载
@@ -285,7 +281,7 @@ pub fn run() {
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
         #[cfg(windows)]
-        Commands::Update { file } => manage_install::update(file),
+        Commands::Update => manage_install::update(),
         #[cfg(windows)]
         Commands::Uninstall { yes } => manage_install::uninstall(yes),
         Commands::Init {

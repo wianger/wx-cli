@@ -1,81 +1,51 @@
-use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+//! 更新和卸载（仅 Windows）：都交给安装器做
 
-pub(super) fn update(file: Option<PathBuf>) -> Result<()> {
-    let script = concat!(
-        "$ErrorActionPreference = 'Stop'\n$installer = {\n",
-        include_str!("../../install.ps1"),
-        r#"
-}
-$options = @{
-    UpdateExecutable = $env:WX_MANAGE_EXE
-    ParentProcessId = [int]$env:WX_MANAGE_PID
-    CurrentVersion = $env:WX_MANAGE_VERSION
-    NoPath = $true
-}
-if ($env:WX_MANAGE_LOCAL_BINARY) {
-    $options.BinaryPath = $env:WX_MANAGE_LOCAL_BINARY
-}
-& $installer @options
-"#,
-    );
-    let mut command = powershell_helper(script)?;
-    command.env("WX_MANAGE_VERSION", env!("CARGO_PKG_VERSION"));
-    if let Some(file) = file {
-        let file = std::path::absolute(file).context("无法解析更新文件路径")?;
-        ensure!(file.is_file(), "更新文件不存在: {}", file.display());
-        command.env("WX_MANAGE_LOCAL_BINARY", file);
-    } else {
-        command.env_remove("WX_MANAGE_LOCAL_BINARY");
+use anyhow::{ensure, Context, Result};
+use std::process::Command;
+
+const REPO: &str = "wianger/wx-cli";
+const SETUP: &str = "wx-setup.exe";
+
+pub(super) fn update() -> Result<()> {
+    let tag = gh(&["release", "view", "--json", "tagName", "--jq", ".tagName"])?;
+    let current = concat!("v", env!("CARGO_PKG_VERSION"));
+    if tag == current {
+        println!("已是最新版 {}", current);
+        return Ok(());
     }
-    command.spawn().context("无法启动 wx 更新程序")?;
-    println!("已启动更新，结果将输出到当前终端。");
+    let dir = std::env::temp_dir();
+    let target = dir.to_string_lossy();
+    gh(&["release", "download", &tag, "-p", SETUP, "-D", &target, "--clobber"])?;
+    Command::new(dir.join(SETUP)).spawn().context("无法启动安装器")?;
+    println!("已下载 {}，正在安装", tag);
     Ok(())
 }
 
 pub(super) fn uninstall(yes: bool) -> Result<()> {
-    let data_dir = crate::config::cli_dir();
-    ensure!(data_dir.is_absolute(), "无法确定 wx-cli 用户数据目录");
-    if !yes {
-        println!(
-            "将删除 wx 程序和 {}（包括配置和数据库密钥）。确定卸载？[y/N]",
-            data_dir.display()
-        );
-        let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer)?;
-        ensure!(answer.trim().eq_ignore_ascii_case("y"), "已取消，没有删除任何东西");
-    }
-    let mut command = powershell_helper(include_str!("windows_uninstall.ps1"))?;
-    super::transport::stop_daemon().context("卸载前无法停止 wx-daemon")?;
-    command
-        .env("WX_MANAGE_DATA", data_dir)
+    let uninstaller = std::env::current_exe()?.with_file_name("uninstall.exe");
+    ensure!(
+        uninstaller.is_file(),
+        "这个 wx 不是用安装器装的，直接删除 wx.exe 和 {} 即可",
+        crate::config::cli_dir().display()
+    );
+    // 卸载程序会自己询问；/S 是不询问
+    Command::new(uninstaller)
+        .args(yes.then_some("/S"))
         .spawn()
-        .context("无法启动 wx 卸载程序")?;
-    println!("已启动卸载，结果将输出到当前终端。");
+        .context("无法启动卸载程序")?;
     Ok(())
 }
 
-fn powershell_helper(script: &str) -> Result<Command> {
-    let exe = std::env::current_exe().context("无法确定 wx 可执行文件路径")?;
-    let windows_dir = std::env::var_os("SystemRoot").context("无法确定 Windows 系统目录")?;
-    let powershell =
-        PathBuf::from(windows_dir).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    // Wait for wx to exit in the helper before changing the mapped executable.
-    let mut command = Command::new(powershell);
-    command
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-EncodedCommand",
-        ])
-        .arg(STANDARD.encode(utf16))
-        .current_dir(std::env::temp_dir())
-        .env("WX_MANAGE_EXE", exe)
-        .env("WX_MANAGE_PID", std::process::id().to_string())
-        .stdin(Stdio::null());
-    Ok(command)
+fn gh(args: &[&str]) -> Result<String> {
+    let output = Command::new("gh")
+        .args(args)
+        .args(["--repo", REPO])
+        .output()
+        .context("找不到 gh，请先安装 GitHub CLI，或到 Release 页面下载安装器")?;
+    ensure!(
+        output.status.success(),
+        "读取 GitHub Release 失败：{}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }

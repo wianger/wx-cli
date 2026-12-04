@@ -45,26 +45,14 @@ npx skills add wianger/wx-cli -g
 
 ## 安装
 
-### Windows x64（预编译）
+### Windows
 
-登录 GitHub 后，从 [私有 Release](https://github.com/wianger/wx-cli/releases/latest) 下载 `wx-windows-x86_64.exe` 和 `install.ps1`。在下载目录里运行 PowerShell：
-
-```powershell
-.\install.ps1 -BinaryPath .\wx-windows-x86_64.exe
-wx --version
-```
-
-安装器会把 `wx.exe` 放到用户目录并加入 PATH。发布包内置所需的运行库，安装无需 Rust、Visual Studio Build Tools 或 Perl。只想便携运行时，直接执行 `.\wx-windows-x86_64.exe --version` 即可。
-
-已通过 GitHub CLI 登录且有仓库读权限时，可以直接运行 `./install.ps1` 下载并安装最新版本。安装后可使用以下命令：
+从 [Release](https://github.com/wianger/wx-cli/releases/latest) 下载 `wx-setup.exe`，双击安装，然后重新打开终端。安装器没有数字签名，如果 Windows 提示“已保护你的电脑”，点“更多信息”→“仍要运行”。
 
 ```powershell
-wx update                                # 从私有 Release 更新（使用已登录的 gh）
-wx update --file .\wx-windows-x86_64.exe  # 使用已下载的发布包
-wx uninstall                             # 确认后删除程序、配置、密钥和日志（--yes 跳过确认）
+wx update      # 更新到最新版（需要登录 GitHub CLI）；也可以下载新的安装器再双击一次
+wx uninstall   # 卸载，并删除配置、密钥和日志；也可以在 Windows 设置的“应用”里卸载
 ```
-
-卸载会停止后台服务，清理当前 `wx`、`%LOCALAPPDATA%\wx-cli`、`%USERPROFILE%\.wx-cli` 和 wx-cli 专用 PATH 项。微信原始数据和导出到其他目录的文件会保留。
 
 ### 从源码构建
 
@@ -107,7 +95,7 @@ cp target/release/wx ~/.local/bin/wx
 | macOS Intel | `wx-macos-x86_64` |
 | Linux x86_64 | `wx-linux-x86_64` |
 | Linux arm64 | `wx-linux-arm64` |
-| Windows x86_64 | `wx-windows-x86_64.exe` |
+| Windows x86_64 | `wx-setup.exe` |
 
 ```bash
 chmod +x wx-macos-arm64 && mv wx-macos-arm64 ~/.local/bin/wx
