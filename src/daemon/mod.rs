@@ -2,7 +2,6 @@ pub mod cache;
 pub mod meta;
 pub mod query;
 pub mod server;
-pub mod shard_meta;
 
 use anyhow::Result;
 use std::collections::HashMap;

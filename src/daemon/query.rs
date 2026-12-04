@@ -1287,10 +1287,9 @@ fn resolve_username(chat_name: &str, names: &Names) -> Option<String> {
 
 /// 定位 talker 所在消息分片。
 ///
-/// 优化点（对齐 other-wx-cli / 用户反馈）：
-/// 1. 加密源 mtime 降序：优先热分片，避免先解密冷库
-/// 2. `shard-meta.json` **按表** 时间窗过滤：since/until 可跳过不重叠分片
-/// 3. 打开后写回 per-table min/max create_time + Timestamp 表
+/// 每次都打开全部分片读该表当前的时间范围，再按 since/until 过滤。
+/// 不要把时间范围缓存到磁盘：微信先写 WAL，主库 mtime 可能长时间不变，
+/// 过期的范围会让新消息被静默跳过；在线打开一个分片只需几毫秒。
 async fn find_msg_shards(
     db: &DbCache,
     names: &Names,
@@ -1303,33 +1302,10 @@ async fn find_msg_shards(
         return Ok((Vec::new(), 0));
     }
 
-    let mut meta_file = super::shard_meta::load();
-    let ordered = super::shard_meta::sort_rel_keys_by_mtime(db.db_dir(), &names.msg_db_keys);
-
     let mut scanned = 0usize;
     let mut results: Vec<MessageShard> = Vec::new();
-    let mut meta_dirty = false;
 
-    for rel_key in &ordered {
-        let src_path = db
-            .db_dir()
-            .join(rel_key.replace('/', std::path::MAIN_SEPARATOR_STR));
-        let src_mtime = super::shard_meta::source_mtime_ns(&src_path);
-        let entry = meta_file.shards.get(rel_key);
-        if !super::shard_meta::may_overlap(entry, src_mtime, &table_name, since, until) {
-            continue;
-        }
-        if entry
-            .map(|e| e.missing_tables.iter().any(|t| t == &table_name))
-            .unwrap_or(false)
-            && entry
-                .map(|e| e.source_mtime_ns == src_mtime || e.source_mtime_ns == 0)
-                .unwrap_or(false)
-        {
-            // 上次确认该 talker 表不在此分片，且源文件未变
-            continue;
-        }
-
+    for rel_key in &names.msg_db_keys {
         let opened = match db.open_query_conn(rel_key).await? {
             Some(v) => v,
             None => continue,
@@ -1337,7 +1313,7 @@ async fn find_msg_shards(
         scanned += 1;
         let (conn, cache_mode) = opened;
         let tname = table_name.clone();
-        let stats: (bool, Option<i64>, Option<i64>, Option<i64>) =
+        let (min_ts, max_ts): (Option<i64>, Option<i64>) =
             tokio::task::spawn_blocking(move || {
                 let table_exists: bool = conn
                     .query_row(
@@ -1347,7 +1323,7 @@ async fn find_msg_shards(
                     )
                     .is_ok();
                 if !table_exists {
-                    return Ok::<_, anyhow::Error>((false, None, None, None));
+                    return Ok::<_, anyhow::Error>((None, None));
                 }
                 let max_ts: Option<i64> = conn
                     .query_row(
@@ -1365,44 +1341,16 @@ async fn find_msg_shards(
                     )
                     .ok()
                     .flatten();
-                let shard_start: Option<i64> = conn
-                    .query_row("SELECT timestamp FROM Timestamp LIMIT 1", [], |row| {
-                        row.get(0)
-                    })
-                    .ok();
-                Ok((true, min_ts, max_ts, shard_start))
+                Ok((min_ts, max_ts))
             })
             .await??;
 
-        let (exists, min_ts, max_ts, shard_start) = stats;
-        if !exists {
-            let e = meta_file.shards.entry(rel_key.clone()).or_default();
-            if !e.missing_tables.iter().any(|t| t == &table_name) {
-                e.missing_tables.push(table_name.clone());
-            }
-            e.source_mtime_ns = src_mtime;
-            meta_dirty = true;
-            continue;
-        }
-
-        super::shard_meta::record_open(
-            &mut meta_file,
-            rel_key,
-            &src_path,
-            &table_name,
-            min_ts,
-            max_ts,
-            shard_start,
-        );
-        meta_dirty = true;
-
-        // 打开后二次时间窗过滤（meta 可能首次建立）
         if let (Some(s), Some(hi)) = (since, max_ts) {
             if hi < s {
                 continue;
             }
         }
-        if let (Some(u), Some(lo)) = (until, min_ts.or(shard_start)) {
+        if let (Some(u), Some(lo)) = (until, min_ts) {
             if lo > u {
                 continue;
             }
@@ -1411,7 +1359,7 @@ async fn find_msg_shards(
         if let Some(ts) = max_ts {
             results.push(MessageShard {
                 rel_key: rel_key.clone(),
-                path: src_path.clone(),
+                path: db.source_path(rel_key),
                 table: table_name.clone(),
                 max_ts: ts,
                 cache_mode,
@@ -1419,13 +1367,88 @@ async fn find_msg_shards(
         }
     }
 
-    if meta_dirty {
-        super::shard_meta::save(&meta_file);
-    }
-
     // 按最大时间戳降序排列（最新的优先）
     results.sort_by_key(|s| std::cmp::Reverse(s.max_ts));
     Ok((results, scanned))
+}
+
+#[cfg(test)]
+mod find_msg_shards_tests {
+    use super::*;
+
+    const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    const REL: &str = "message/message_0.db";
+
+    fn table(username: &str) -> String {
+        format!("Msg_{:x}", md5::compute(username.as_bytes()))
+    }
+
+    /// 回归：同一分片里先查过 A，B 之后写入 WAL 的新消息仍必须能按 since 找到；
+    /// 原先没有的会话表新建后也一样。
+    #[tokio::test]
+    async fn finds_new_messages_after_another_chat_was_queried() {
+        let root = std::env::temp_dir().join(format!(
+            "wx-cli-shards-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db_dir = root.join("db");
+        std::fs::create_dir_all(db_dir.join("message")).unwrap();
+
+        // 写连接全程保持打开，模拟运行中的微信：新消息只进 WAL
+        let writer = Connection::open(db_dir.join(REL)).unwrap();
+        writer
+            .execute_batch(&format!(
+                "PRAGMA key = \"x'{KEY}'\"; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;"
+            ))
+            .unwrap();
+        let add = |user: &str, ts: i64| {
+            let t = table(user);
+            writer
+                .execute_batch(&format!(
+                    "CREATE TABLE IF NOT EXISTS [{t}](create_time INTEGER);
+                     INSERT INTO [{t}] VALUES ({ts});"
+                ))
+                .unwrap();
+        };
+        add("a", 100);
+        add("b", 100);
+
+        let db = DbCache::with_dirs(
+            db_dir,
+            root.join("cache"),
+            root.join("mtimes.json"),
+            HashMap::from([(REL.to_string(), KEY.to_string())]),
+        )
+        .await
+        .unwrap();
+        let names = Names {
+            map: HashMap::new(),
+            md5_to_uname: HashMap::new(),
+            msg_db_keys: vec![REL.to_string()],
+            biz_msg_db_keys: Vec::new(),
+            verify_flags: HashMap::new(),
+        };
+        let mut found = Vec::new();
+        for (user, since) in [("a", 50), ("b", 50), ("c", 50), ("b", 150)] {
+            let (s, _) = find_msg_shards(&db, &names, user, Some(since), None).await.unwrap();
+            found.push(s.len());
+        }
+        assert_eq!(found, [1, 1, 0, 0]);
+
+        add("b", 200);
+        add("c", 200);
+        for user in ["a", "b", "c"] {
+            let (s, _) = find_msg_shards(&db, &names, user, Some(150), None).await.unwrap();
+            assert_eq!(s.len(), usize::from(user != "a"), "chat {user}");
+        }
+
+        drop(writer);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 #[allow(dead_code)] // tests still open by path
