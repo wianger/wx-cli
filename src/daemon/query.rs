@@ -399,8 +399,31 @@ pub async fn q_history(
 ) -> Result<Value> {
     let username =
         resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
-    let display = names.display(&username);
-    let chat_type = chat_type_of(&username, names);
+    history_of(
+        db, names, &username, limit, offset, since, until, after_ts, before_ts, msg_type,
+        with_meta, debug_source,
+    )
+    .await?
+    .with_context(|| format!("找不到 {} 的消息记录", names.display(&username)))
+}
+
+/// 按用户名取一页聊天记录；时间范围内没有消息时返回 None。
+async fn history_of(
+    db: &DbCache,
+    names: &Names,
+    username: &str,
+    limit: usize,
+    offset: usize,
+    since: Option<i64>,
+    until: Option<i64>,
+    after_ts: Option<i64>,
+    before_ts: Option<i64>,
+    msg_type: Option<i64>,
+    with_meta: bool,
+    debug_source: bool,
+) -> Result<Option<Value>> {
+    let display = names.display(username);
+    let chat_type = chat_type_of(username, names);
     let is_group = chat_type == "group";
 
     // after_ts/before_ts 收紧时间窗，便于分片路由跳过无关库
@@ -416,15 +439,15 @@ pub async fn q_history(
     };
 
     // 按时间路由分片：避免为「最近 N 条」解密全部 message_*.db
-    let (shards, scanned) = find_msg_shards(db, names, &username, eff_since, eff_until).await?;
+    let (shards, scanned) = find_msg_shards(db, names, username, eff_since, eff_until).await?;
     if shards.is_empty() {
-        anyhow::bail!("找不到 {} 的消息记录", display);
+        return Ok(None);
     }
 
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut shard_hits = 0usize;
     let group_nicknames = if is_group {
-        load_group_nicknames(db, &username)
+        load_group_nicknames(db, username)
             .await
             .unwrap_or_default()
     } else {
@@ -440,7 +463,7 @@ pub async fn q_history(
     for (idx, shard) in shards.iter().enumerate() {
         let rel = shard.rel_key.clone();
         let tname = shard.table.clone();
-        let uname = username.clone();
+        let uname = username.to_string();
         let is_group2 = is_group;
         let names_map = names.map.clone();
         let group_nicknames2 = group_nicknames.clone();
@@ -512,7 +535,7 @@ pub async fn q_history(
         || before_ts.is_some()
         || msg_type.is_some();
     let unknown_shards = current_unknown_shards(db, names);
-    let session_ts = session_last_timestamp(db, &username).await;
+    let session_ts = session_last_timestamp(db, username).await;
     let meta = meta_for_shards(
         scanned,
         &shards,
@@ -524,7 +547,7 @@ pub async fn q_history(
         debug_source,
     );
 
-    Ok(json!({
+    Ok(Some(json!({
         "chat": display,
         "username": username,
         "is_group": is_group,
@@ -532,7 +555,7 @@ pub async fn q_history(
         "count": paged.len(),
         "messages": paged,
         "meta": meta,
-    }))
+    })))
 }
 
 /// 同一秒里最多可能有多少条消息（一次最多逐条转发 100 条），取数据时多取这么多。
@@ -583,16 +606,6 @@ pub(crate) fn history_can_early_stop(
     }
 }
 
-/// timeline 最多拉多少会话（按 last_timestamp 降序），避免 200×history。
-pub(crate) fn timeline_session_cap(needed: usize) -> usize {
-    needed.saturating_mul(2).clamp(8, 48)
-}
-
-/// 每个会话最多取几条（history limit）。
-pub(crate) fn timeline_per_chat(needed: usize) -> usize {
-    (needed / 2).clamp(10, 80)
-}
-
 /// 全局堆已满 `needed` 条，且剩余会话的 last_timestamp 都严格小于堆内最旧消息 → 可早停。
 pub(crate) fn timeline_can_early_stop(
     needed: usize,
@@ -636,88 +649,33 @@ pub async fn q_timeline(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    let needed = offset.saturating_add(limit).max(limit);
-    let sess_cap = timeline_session_cap(needed);
-    let per_chat = timeline_per_chat(needed);
+    let needed = offset.saturating_add(limit).max(1);
 
-    // 1) 取最近会话作候选（有 cap，不扫 200）
-    let sess = q_sessions(db, names, sess_cap, false, false).await?;
-    let mut sessions = sess
-        .get("sessions")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    // 热会话优先，便于早停
-    sessions.sort_by_key(|s| {
-        std::cmp::Reverse(s.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0))
-    });
-    if sessions.len() > sess_cap {
-        sessions.truncate(sess_cap);
-    }
+    // 时间范围内可能有消息的会话全部查，最近活跃的在前，便于早停
+    let mut sessions = session_timestamps(db).await?;
+    sessions.retain(|(_, last)| since.map_or(true, |s| *last >= s));
+    sessions.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
 
     let mut all: Vec<Value> = Vec::new();
     let mut sessions_queried = 0usize;
 
-    for (idx, s) in sessions.iter().enumerate() {
-        let uname = s.get("username").and_then(|v| v.as_str()).unwrap_or("");
-        if uname.is_empty() {
-            continue;
-        }
-        let last = s.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0);
-        if let Some(s0) = since {
-            if last > 0 && last < s0 {
-                continue;
-            }
-        }
-        if let Some(u0) = until {
-            // session last 远早于 until 仍可能有消息落在窗内；仅跳过 last 明确晚于 until 之后全无
-            let _ = u0;
-        }
-
+    for (idx, (uname, _)) in sessions.iter().enumerate() {
         sessions_queried += 1;
-        match q_history(
-            db,
-            names,
-            uname,
-            per_chat,
-            0,
-            since,
-            until,
-            after_ts,
-            None,
-            msg_type,
-            false,
-            false,
+        // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
+        let hist = history_of(
+            db, names, uname, needed, 0, since, until, after_ts, None, msg_type, false, false,
         )
-        .await
-        {
-            Ok(hist) => {
-                let chat = hist
-                    .get("chat")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(uname)
-                    .to_string();
-                let is_group = hist
-                    .get("is_group")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                if let Some(msgs) = hist.get("messages").and_then(|m| m.as_array()) {
-                    for m in msgs {
-                        let mut row = m.clone();
-                        if let Some(obj) = row.as_object_mut() {
-                            obj.insert("chat".into(), json!(chat.clone()));
-                            obj.insert("username".into(), json!(uname));
-                            obj.insert("is_group".into(), json!(is_group));
-                            obj.insert(
-                                "chat_type".into(),
-                                json!(chat_type_of(uname, names)),
-                            );
-                        }
-                        all.push(row);
-                    }
-                }
+        .await?;
+        if let Some(msgs) = hist.as_ref().and_then(|h| h["messages"].as_array()) {
+            let chat_type = chat_type_of(uname, names);
+            for m in msgs {
+                let mut row = m.clone();
+                row["chat"] = json!(names.display(uname));
+                row["username"] = json!(uname);
+                row["is_group"] = json!(chat_type == "group");
+                row["chat_type"] = json!(chat_type);
+                all.push(row);
             }
-            Err(_) => continue,
         }
 
         // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
@@ -726,23 +684,21 @@ pub async fn q_timeline(
             .filter_map(|m| m["timestamp"].as_i64())
             .collect();
         let top_min = timeline_top_needed_min_ts(&ts, needed);
-        let remaining_max = sessions
-            .iter()
-            .skip(idx + 1)
-            .filter_map(|s| s.get("timestamp").and_then(|v| v.as_i64()))
-            .max()
-            .unwrap_or(0);
+        let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
         if timeline_can_early_stop(needed, ts.len(), top_min, remaining_max) {
             break;
         }
     }
 
     all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+    let has_more = whole_seconds_end(&all, needed) < all.len() || sessions_queried < sessions.len();
     let mut paged = take_page(all, offset, limit);
     paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
 
     let mut out = json!({
         "count": paged.len(),
+        // 时间范围内还有更旧的消息没显示（加大 -n，或用 --after 往前翻）
+        "has_more": has_more,
         "messages": paged,
     });
     if with_meta || debug_source {
@@ -750,8 +706,6 @@ pub async fn q_timeline(
             "source": "timeline",
             "sessions_considered": sessions.len(),
             "sessions_queried": sessions_queried,
-            "session_cap": sess_cap,
-            "per_chat": per_chat,
         });
     }
     Ok(out)
@@ -1612,6 +1566,26 @@ mod message_loss_tests {
             by_offset.splice(0..0, texts(&page(offset, None, None).await));
         }
         assert_eq!(by_offset, all);
+    }
+
+    /// 聊天很多、单个群消息也很多时都不能漏；没显示完要说明。
+    #[tokio::test]
+    async fn timeline_covers_all_chats_and_messages() {
+        let f = Fixture::new("timeline").await;
+        let t = 1_700_000_000;
+        for i in 0..60 {
+            f.add(&format!("chat{i}"), t + i, "x");
+        }
+        for i in 0..100 {
+            f.add("busy", t + 100 + i, "y");
+        }
+        let run = |limit, after| q_timeline(&f.db, &f.names, limit, 0, Some(t), None, after, None, false, false);
+        let all = run(500, None).await.unwrap();
+        assert_eq!((&all["count"], &all["has_more"]), (&json!(160), &json!(false)));
+        let page = run(100, None).await.unwrap();
+        assert_eq!((&page["count"], &page["has_more"]), (&json!(100), &json!(true)));
+        let rest = run(100, page["messages"][0]["timestamp"].as_i64()).await.unwrap();
+        assert_eq!((&rest["count"], &rest["has_more"]), (&json!(60), &json!(false)));
     }
 
     /// `wx watch` 启动时用 limit=0 建基线：旧消息不显示，之后的新消息要显示。
@@ -2950,8 +2924,7 @@ mod type_fields_tests {
 #[cfg(test)]
 mod timeline_helpers_tests {
     use super::{
-        history_can_early_stop, timeline_can_early_stop, timeline_per_chat, timeline_session_cap,
-        timeline_top_needed_min_ts,
+        history_can_early_stop, timeline_can_early_stop, timeline_top_needed_min_ts,
     };
 
     #[test]
@@ -2964,22 +2937,6 @@ mod timeline_helpers_tests {
         assert!(history_can_early_stop(2, 2, Some(100), None));
         // heap not full → never
         assert!(!history_can_early_stop(3, 2, Some(100), Some(1)));
-    }
-
-    #[test]
-    fn session_cap_bounds_and_scales_with_needed() {
-        assert_eq!(timeline_session_cap(1), 8);
-        assert_eq!(timeline_session_cap(10), 20);
-        assert_eq!(timeline_session_cap(1000), 48);
-        assert!(timeline_session_cap(50) <= 48);
-        assert!(timeline_session_cap(50) >= 8);
-    }
-
-    #[test]
-    fn per_chat_bounds() {
-        assert_eq!(timeline_per_chat(1), 10);
-        assert_eq!(timeline_per_chat(40), 20);
-        assert_eq!(timeline_per_chat(1000), 80);
     }
 
     #[test]
@@ -3806,6 +3763,28 @@ pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value>
     }))
 }
 
+/// 会话列表里每个会话的 (username, last_timestamp)。
+async fn session_timestamps(db: &DbCache) -> Result<Vec<(String, i64)>> {
+    let session_path = db
+        .get("session/session.db")
+        .await?
+        .context("无法解密 session.db")?;
+
+    tokio::task::spawn_blocking(move || {
+        let conn = Connection::open(&session_path)?;
+        let mut stmt = conn.prepare(
+            "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1).unwrap_or(0)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok::<_, anyhow::Error>(rows)
+    })
+    .await?
+}
+
 /// 查询新消息：以 session.db 的 last_timestamp 作为 inbox 索引，
 /// 只查询 last_timestamp > state[username] 的会话，精确且高效
 pub async fn q_new_messages(
@@ -3827,24 +3806,7 @@ pub async fn q_new_messages(
     let since_of = |uname: &str| known.get(uname).copied().unwrap_or(baseline);
 
     // 1. 从 session.db 读取所有会话的当前 last_timestamp
-    let session_path = db
-        .get("session/session.db")
-        .await?
-        .context("无法解密 session.db")?;
-
-    let all_sessions: Vec<(String, i64)> = tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&session_path)?;
-        let mut stmt = conn.prepare(
-            "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
-        )?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1).unwrap_or(0)))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok::<_, anyhow::Error>(rows)
-    })
-    .await??;
+    let all_sessions = session_timestamps(db).await?;
 
     // 2. 每个会话的检查进度。只有真正返回了消息的会话才会在第 5 步前进；
     //    state 里有、但已从会话列表消失的会话也保留进度。
