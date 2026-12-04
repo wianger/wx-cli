@@ -22,7 +22,6 @@ description: "wx-cli — 从本地微信数据库查询聊天记录、联系人�
 
 - macOS（Apple Silicon / Intel）、Linux 或 Windows
 - 微信桌面版 4.x 已安装并**登录**
-- Node.js >= 14（npm 安装）或 curl / 源码构建
 - 首次 `wx init` 需要提升权限（macOS/Linux: `sudo`；Windows: 管理员）
 
 ### macOS 新用户注意（常见误区）
@@ -36,12 +35,12 @@ description: "wx-cli — 从本地微信数据库查询聊天记录、联系人�
 
 ## 安装
 
-源码仓库：[botiverse/wx-cli](https://github.com/botiverse/wx-cli)（当前 **private**）。
+源码仓库：[wianger/wx-cli](https://github.com/wianger/wx-cli)（当前 **private**）。
 
-### 推荐：源码构建（需仓库读权限 + SSH）
+### 推荐：源码构建（需仓库读权限）
 
 ```bash
-git clone git@github.com:botiverse/wx-cli.git && cd wx-cli
+git clone https://github.com/wianger/wx-cli.git && cd wx-cli
 cargo build --release
 mkdir -p ~/.local/bin && cp target/release/wx ~/.local/bin/wx
 wx --version
@@ -55,9 +54,9 @@ cd /path/to/wx-cli && git pull && cargo build --release && cp target/release/wx 
 
 ### 其他
 
-- 有 `gh` 权限时：`gh release download -R botiverse/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx`
-- **不要**依赖公开 npm `@jackwener/wx-cli`（registry 上可能是旧版本）
-- 匿名 curl `install.sh` 在 private 仓库下会 404
+- 有 `gh` 权限时：`gh release download -R wianger/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx`
+- Windows：在仓库目录运行 `./install.ps1`（需已登录 `gh`）；已安装的用 `wx update`
+- **不要**安装 npm 上的 `@jackwener/wx-cli`，那不是这个仓库发布的
 
 ---
 

@@ -19,13 +19,13 @@
 通过 [skills CLI](https://github.com/vercel-labs/skills) 一键安装到 Claude Code、Cursor、Codex 等 agent：
 
 ```bash
-npx skills add botiverse/wx-cli
+npx skills add wianger/wx-cli
 ```
 
 或全局安装：
 
 ```bash
-npx skills add botiverse/wx-cli -g
+npx skills add wianger/wx-cli -g
 ```
 
 安装后 agent 会自动读取 `SKILL.md`，了解如何安装和调用 wx-cli。
@@ -120,10 +120,6 @@ chmod +x wx-macos-arm64 && mv wx-macos-arm64 ~/.local/bin/wx
 gh release download -R wianger/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx
 chmod +x ~/.local/bin/wx
 ```
-
-**npm**
-
-历史包名 `@jackwener/wx-cli` 仍存在于 npm，但公开 registry 上的版本可能严重滞后，**不要**当作当前主安装路径。
 
 </details>
 
