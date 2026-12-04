@@ -261,6 +261,14 @@ wx biz-articles --unread                          # 仅有未读的公众号，�
 wx biz-articles --json | jq '.[].url'             # 下游消费 URL
 ```
 
+读文章正文（用 Edge 或 Chrome 打开网页，不登录微信）：
+
+```bash
+wx read                        # 关注的公众号今天发的文章
+wx read "<文章链接>"           # 读一篇
+wx read -o 文件夹              # 存成 Markdown，存过的跳过
+```
+
 每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time_str`。多图文推送会展开成多行。
 
 ### 图片和语音

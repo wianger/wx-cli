@@ -25,7 +25,8 @@ wx contacts -q "李"                           # 找人
 wx members "AI交流群"                          # 群成员
 wx favorites -q "关键词"                       # 收藏
 wx sns --user "张三"                           # 朋友圈；--notifications 看点赞和评论
-wx biz-articles --unread                      # 公众号新文章
+wx biz-articles --unread                      # 公众号新文章（标题和链接）
+wx read "<文章链接>"                            # 读公众号文章正文；不写链接就是今天的文章
 ```
 
 - 输出每条一行；要完整字段时加 `--json`。更多选项看 `wx <命令> --help`。
@@ -33,6 +34,7 @@ wx biz-articles --unread                      # 公众号新文章
 - 名字对得上多个人或群时会列出候选，改用完整名字或其中的 username。
 - 出现“警告”时数据可能不完整，按它写的做，并告诉用户。
 - 聊天记录很多时加 `-o chat.txt` 存成文件再看。
+- `wx read` 用本机浏览器打开网页，一篇约 5 秒。微信要求验证时，请用户在打开的窗口里完成，不要反复重试。
 - `wx watch` 会一直运行，不要直接调用；看新消息用 `new-messages`。
 
 ## 图片、语音和文件

@@ -1,4 +1,5 @@
 pub mod biz_articles;
+mod read;
 pub mod contacts;
 pub mod daemon_cmd;
 pub mod doctor;
@@ -192,6 +193,17 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// 读公众号文章的正文（用本机浏览器打开网页）
+    Read {
+        /// 文章链接；不写就是关注的公众号今天发的文章
+        url: Option<String>,
+        /// 最多读几篇
+        #[arg(short = 'n', long, default_value = "10")]
+        limit: usize,
+        /// 存成 Markdown 文件，放进这个文件夹（存过的跳过）
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
     /// 看朋友圈，或搜索朋友圈
     Sns {
         /// 正文里的关键词；不写就是最近的朋友圈
@@ -349,6 +361,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             unread,
             json,
         } => biz_articles::cmd_biz_articles(limit, account, since, until, unread, json),
+        Commands::Read { url, limit, output } => read::cmd_read(url, limit, output),
         Commands::Sns {
             keyword,
             user,

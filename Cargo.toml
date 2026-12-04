@@ -1,6 +1,6 @@
 [package]
 name = "wx-cli"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "WeChat 4.x (macOS/Linux) local data CLI — decrypt SQLCipher DBs, query chat history, watch new messages"
 license = "Apache-2.0"
@@ -52,6 +52,9 @@ md5 = "0.8"
 # 正则表达式
 regex = "1"
 roxmltree = "0.21"
+
+# 公众号文章网页转 Markdown
+dom_query = { version = "0.30", features = ["markdown"] }
 
 # IPC Windows named pipe（Unix 直接用 tokio::net::UnixListener）
 [target.'cfg(windows)'.dependencies]

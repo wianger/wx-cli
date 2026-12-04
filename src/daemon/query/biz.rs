@@ -175,49 +175,21 @@ pub async fn q_biz_articles(
         .map(|u| (format!("{:x}", md5::compute(u.as_bytes())), u.clone()))
         .collect();
 
-    // 2. 如果 指定了 --account，找到匹配的 username 列表
-    let account_low = account.as_deref().map(|s| s.to_lowercase());
-    let mut target_usernames: Option<Vec<String>> = account_low.as_ref().map(|low| {
-        biz_usernames
-            .iter()
-            .filter(|u| {
-                let display = names.display(u);
-                display.to_lowercase().contains(low.as_str())
-                    || u.to_lowercase().contains(low.as_str())
-            })
-            .cloned()
-            .collect()
-    });
-
-    // --unread 与 --account 取交集（进一步缩小范围）
-    if let Some(ref unread_set) = unread_usernames {
-        target_usernames = Some(match target_usernames.take() {
-            Some(acc_list) => acc_list
-                .into_iter()
-                .filter(|u| unread_set.contains(u))
-                .collect(),
-            None => unread_set.iter().cloned().collect(),
-        });
-        // 交集为空 → 提前返回
-        if target_usernames
-            .as_ref()
-            .map(|v| v.is_empty())
-            .unwrap_or(false)
-        {
-            return Ok(json!({ "count": 0, "articles": [] }));
-        }
-    }
+    // 2. 只看关注的公众号；--account 和 --unread 再缩小范围
+    let account = account.unwrap_or_default().to_lowercase();
+    let target_hashes: HashSet<String> = biz_usernames
+        .iter()
+        .filter(|u| names.friends.contains(*u))
+        .filter(|u| {
+            names.display(u).to_lowercase().contains(&account) || u.to_lowercase().contains(&account)
+        })
+        .filter(|u| unread_usernames.as_ref().is_none_or(|unread| unread.contains(*u)))
+        .map(|u| format!("{:x}", md5::compute(u.as_bytes())))
+        .collect();
 
     // 3. 进行数据库查询
     let since2 = since;
     let until2 = until;
-    let target_hashes: Option<Vec<String>> = target_usernames.as_ref().map(|unames| {
-        unames
-            .iter()
-            .map(|u| format!("{:x}", md5::compute(u.as_bytes())))
-            .collect()
-    });
-
     let rows: Vec<(String, i64, i64, Vec<u8>, i64)> = tokio::task::spawn_blocking(move || {
         let re = regex::Regex::new(r"^Msg_[0-9a-f]{32}$").unwrap();
         let mut all_rows: Vec<(String, i64, i64, Vec<u8>, i64)> = Vec::new();
@@ -237,11 +209,8 @@ pub async fn q_biz_articles(
                 }
                 let hash = &tname[4..];
 
-                // account 过滤
-                if let Some(ref hashes) = target_hashes {
-                    if !hashes.iter().any(|h| h == hash) {
-                        continue;
-                    }
+                if !target_hashes.contains(hash) {
+                    continue;
                 }
 
                 let username = md5_to_uname.get(hash).cloned().unwrap_or_default();
