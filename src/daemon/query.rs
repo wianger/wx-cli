@@ -1642,6 +1642,35 @@ mod message_loss_tests {
         assert_eq!(by_offset, all);
     }
 
+    /// 较长的正文是 zstd 压缩存放的，按类型搜索时也要找得到。
+    #[tokio::test]
+    async fn typed_search_finds_compressed_text() {
+        let f = Fixture::new("search").await;
+        f.add("a", 100, "plain KEYword");
+        f.add("a", 101, "other");
+        for (ts, text) in [(102, "long keyword"), (103, "nothing")] {
+            f.add("a", ts, "");
+            let data = zstd::encode_all(text.as_bytes(), 0).unwrap();
+            f.msg
+                .execute(
+                    &format!(
+                        "UPDATE [Msg_{:x}] SET message_content = ?, WCDB_CT_message_content = 4
+                         WHERE create_time = {ts}",
+                        md5::compute("a")
+                    ),
+                    [data],
+                )
+                .unwrap();
+        }
+        let v = q_search(
+            &f.db, &f.names, "keyword", Some(vec!["a".into()]), 10, None, None, Some(1), false, false,
+        )
+        .await
+        .unwrap();
+        let texts: Vec<_> = v["results"].as_array().unwrap().iter().map(|m| &m["content"]).collect();
+        assert_eq!(texts, ["long keyword", "plain KEYword"]);
+    }
+
     /// 启动后新加的好友、改过的备注，不重启也要认得。
     #[tokio::test]
     async fn contacts_are_reloaded_after_change() {
@@ -1864,7 +1893,8 @@ fn search_in_table(
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
     if !search_decoded_content {
-        clauses.push("message_content LIKE ? ESCAPE '\\'".to_string());
+        // 压缩过的正文（ct=4）SQL 里看不到，取出来解压后再比对
+        clauses.push("(message_content LIKE ? ESCAPE '\\' OR WCDB_CT_message_content = 4)".into());
         params.push(Box::new(format!("%{}%", escaped_kw)));
     }
     if let Some(s) = since {
@@ -1883,23 +1913,15 @@ fn search_in_table(
     } else {
         format!("WHERE {}", clauses.join(" AND "))
     };
-    let limit_clause = if search_decoded_content {
-        ""
-    } else {
-        " LIMIT ?"
-    };
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
                 message_content, WCDB_CT_message_content
-         FROM [{}] {} ORDER BY create_time DESC{}",
-        table, where_clause, limit_clause
+         FROM [{}] {} ORDER BY create_time DESC",
+        table, where_clause
     );
-    if !search_decoded_content {
-        params.push(Box::new(limit as i64));
-    }
-
     let params_ref: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
     let mut stmt = conn.prepare(&sql)?;
+    // 逐行读取，够数就停，不把整张表读进内存
     let rows = stmt
         .query_map(params_ref.as_slice(), |row| {
             Ok((
@@ -1911,12 +1933,14 @@ fn search_in_table(
                 row.get::<_, i64>(5).unwrap_or(0),
             ))
         })?
-        .filter_map(|r| r.ok())
-        .collect::<Vec<_>>();
+        .filter_map(|r| r.ok());
 
     let mut result = Vec::new();
     for (local_id, local_type, ts, real_sender_id, content_bytes, ct) in rows {
         let content = decompress_message(&content_bytes, ct);
+        if !search_decoded_content && !contains_search_text(&content, keyword, &keyword_lower) {
+            continue;
+        }
         let sender_username = sender_username(real_sender_id, &content, is_group, chat_username, &id2u);
         let sender = sender_label(
             real_sender_id,
@@ -1948,7 +1972,7 @@ fn search_in_table(
             msg["url"] = serde_json::Value::String(u);
         }
         result.push(msg);
-        if search_decoded_content && result.len() >= limit {
+        if result.len() >= limit {
             break;
         }
     }
