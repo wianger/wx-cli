@@ -14,24 +14,12 @@
 //!   ⚠️  msg/attach/... 子树 layout 待我用真实账号验证；上游 docstring 只写了 Windows
 //! - Windows: `<root>\xwechat_files\<wxid>`（root 从 `%APPDATA%\Tencent\xwechat\config\*.ini` 读）
 
-use anyhow::{anyhow, Result};
+use anyhow::{Context, Result};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
 use super::AttachmentId;
-
-/// 单条 attachment 在资源库 + 本地 attach 树下的解析结果。
-#[derive(Debug, Clone)]
-pub struct ResolvedAttachment {
-    pub id: AttachmentId,
-    /// 从 `packed_info` 提取出的资源 MD5（小写 hex）
-    pub md5: String,
-    /// 命中的本地 .dat 路径（按 full > _h > _t 优先级选一个）
-    pub dat_path: PathBuf,
-    /// 文件 size（字节）
-    pub size: u64,
-}
 
 /// 仅 schema lookup（不去找本地 .dat）。
 /// 用于 `wx attachments` 列表时填 `md5` 字段——文件可能根本不在本地。
@@ -210,57 +198,13 @@ fn three_month_candidates(unix_ts: i64) -> Vec<String> {
         .collect()
 }
 
-/// 把 `<wxchat_base>` （即 `db_storage` 父目录）拼成 `<base>/msg/attach`。
-pub fn attach_root_for(wxchat_base: &Path) -> PathBuf {
-    wxchat_base.join("msg").join("attach")
-}
-
-/// 完整流程：用 `attachment_id` 拿 md5 + 找 .dat。失败返回带具体诊断信息的 `Err`。
-///
-/// `conn` 是 `message_resource.db` 的连接；
-/// `attach_root` 由 caller 拼好（`attach_root_for(wxchat_base)`）。
-/// 同步函数 — caller 在 `spawn_blocking` 里跑。
-pub fn resolve_blocking(
-    id: &AttachmentId,
-    conn: &Connection,
-    attach_root: &Path,
-) -> Result<ResolvedAttachment> {
-    let lo32_type: i64 = match id.kind {
-        super::AttachmentKind::Image => 3,
-        super::AttachmentKind::Voice => 34,
-        super::AttachmentKind::Video => 43,
-        super::AttachmentKind::File => 49,
-    };
-
-    let meta = lookup_md5_blocking(
-        conn,
-        &id.chat,
-        id.local_id,
-        id.create_time,
-        lo32_type,
-    )?
-        .ok_or_else(|| {
-            anyhow!(
-                "message_resource.db 中找不到 chat={} local_id={} type={} 的资源行（可能是非附件消息或资源库未同步）",
-                id.chat,
-                id.local_id,
-                lo32_type
-            )
-        })?;
-
-    let dat_path = find_dat_file(attach_root, &id.chat, &meta.md5, id.create_time).ok_or_else(
-        || {
-            anyhow!(
-                "找不到本地 .dat（md5={} chat={} create_time={}）— 微信可能尚未下载该附件，或附件已被清理",
-                meta.md5,
-                id.chat,
-                id.create_time
-            )
-        },
-    )?;
-    let size = std::fs::metadata(&dat_path).map(|m| m.len()).unwrap_or(0);
-
-    Ok(ResolvedAttachment { id: id.clone(), md5: meta.md5, dat_path, size })
+/// 找到图片消息对应的本地 .dat 文件。`base` 是账号目录 `xwechat_files/<wxid>`。
+pub fn find_image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<PathBuf> {
+    let meta = lookup_md5_blocking(conn, &id.chat, id.local_id, id.create_time, 3)?
+        .context("微信的资源库里没有这张图")?;
+    let attach_root = base.join("msg").join("attach");
+    find_dat_file(&attach_root, &id.chat, &meta.md5, id.create_time)
+        .context("本地没有这张图，可能还没在微信里点开过，或已被清理")
 }
 
 #[cfg(test)]

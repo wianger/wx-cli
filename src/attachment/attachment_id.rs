@@ -1,65 +1,66 @@
-//! 不透明附件 ID — 跨 CLI / IPC 的圆 trip 句柄。
-//!
-//! 编码：`base64url_no_pad(serde_json(payload))`。
-//! 选择 base64url(json) 而不是紧凑 bit-pack：
-//! - phase 1 求稳，不发明二进制协议
-//! - debug 直接 base64 -d | jq 看字段
-//!
-//! ⚠️ `local_id` 在同一 chat 内会被 WeChat 复用（实测同 chat 最多 7 条同 local_id），
-//! 所以 `(chat, local_id, create_time)` 三元组才是定位资源行的最小集。
+//! 图片和语音在聊天记录里的编号，如 `image.5123.1764831111.wxid_abc`。
 
-use anyhow::{anyhow, Context, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, Result};
+use std::fmt;
+use std::str::FromStr;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentKind {
     Image,
-    Video,
-    File,
     Voice,
 }
 
-impl AttachmentKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            AttachmentKind::Image => "image",
-            AttachmentKind::Video => "video",
-            AttachmentKind::File => "file",
-            AttachmentKind::Voice => "voice",
-        }
-    }
-}
-
-/// 附件 ID payload（序列化后 base64url 编码）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// 同一个聊天里 local_id 会被微信复用，所以要连 create_time 一起才能确定一条消息。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentId {
-    /// 会话 username（同时用于 ChatName2Id 查 chat_id 和拼 attach 路径）
-    pub chat: String,
-    /// 消息行的 local_id
-    pub local_id: i64,
-    /// 消息行的 create_time（unix 秒）— 用于 disambiguate 同 chat 内 local_id 复用
-    pub create_time: i64,
-    /// 附件类别
     pub kind: AttachmentKind,
-    /// 可选 hint：消息所在 message_N.db 的 N。给定时 resolver 可跳过 shard 扫描；
-    /// 缺省时 resolver 会按 `find_msg_tables` 逻辑全量扫
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub db: Option<u8>,
+    pub local_id: i64,
+    pub create_time: i64,
+    /// 会话 username
+    pub chat: String,
 }
 
 impl AttachmentId {
-    pub fn encode(&self) -> Result<String> {
-        let json = serde_json::to_vec(self).context("序列化 AttachmentId")?;
-        Ok(URL_SAFE_NO_PAD.encode(json))
+    /// 图片和语音消息才有编号。`type_code` 是 local_type 的低 32 位。
+    pub fn for_message(type_code: i64, local_id: i64, create_time: i64, chat: &str) -> Option<Self> {
+        let kind = match type_code {
+            3 => AttachmentKind::Image,
+            34 => AttachmentKind::Voice,
+            _ => return None,
+        };
+        Some(Self { kind, local_id, create_time, chat: chat.to_string() })
     }
+}
 
-    pub fn decode(s: &str) -> Result<Self> {
-        let bytes = URL_SAFE_NO_PAD
-            .decode(s.trim())
-            .map_err(|e| anyhow!("attachment_id 不是合法 base64url: {}", e))?;
-        serde_json::from_slice(&bytes).context("attachment_id 内容不合法")
+impl fmt::Display for AttachmentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self.kind {
+            AttachmentKind::Image => "image",
+            AttachmentKind::Voice => "voice",
+        };
+        write!(f, "{}.{}.{}.{}", kind, self.local_id, self.create_time, self.chat)
+    }
+}
+
+impl FromStr for AttachmentId {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let parse = || {
+            let mut parts = s.trim().splitn(4, '.');
+            let kind = match parts.next()? {
+                "image" => AttachmentKind::Image,
+                "voice" => AttachmentKind::Voice,
+                _ => return None,
+            };
+            Some(Self {
+                kind,
+                local_id: parts.next()?.parse().ok()?,
+                create_time: parts.next()?.parse().ok()?,
+                chat: parts.next()?.to_string(),
+            })
+        };
+        parse().context("编号不对，请原样复制聊天记录里的 attachment_id")
     }
 }
 
@@ -68,35 +69,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_minimal() {
-        let id = AttachmentId {
-            chat: "wxid_abc".to_string(),
-            local_id: 12345,
-            create_time: 1_715_678_901,
-            kind: AttachmentKind::Image,
-            db: None,
-        };
-        let s = id.encode().unwrap();
-        let back = AttachmentId::decode(&s).unwrap();
-        assert_eq!(back.chat, id.chat);
-        assert_eq!(back.local_id, id.local_id);
-        assert_eq!(back.create_time, id.create_time);
-        assert_eq!(back.kind, id.kind);
-        assert_eq!(back.db, id.db);
-    }
-
-    #[test]
-    fn round_trip_with_db_hint() {
-        let id = AttachmentId {
-            chat: "1234@chatroom".to_string(),
-            local_id: 42,
-            create_time: 1,
-            kind: AttachmentKind::Image,
-            db: Some(2),
-        };
-        let s = id.encode().unwrap();
-        assert!(!s.contains('=')); // base64url no-pad
-        let back = AttachmentId::decode(&s).unwrap();
-        assert_eq!(back.db, Some(2));
+    fn round_trip() {
+        let id = AttachmentId::for_message(34, 5, 1_715_678_901, "a.b@chatroom").unwrap();
+        assert_eq!(id.to_string(), "voice.5.1715678901.a.b@chatroom");
+        assert_eq!(id.to_string().parse::<AttachmentId>().unwrap(), id);
+        assert!(AttachmentId::for_message(1, 5, 1, "x").is_none());
+        assert!("image.5.x.y".parse::<AttachmentId>().is_err());
     }
 }

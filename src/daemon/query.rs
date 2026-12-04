@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use super::db::Db;
+use crate::attachment::AttachmentId;
 use super::meta::{derive_status, discover_unknown_shards, Meta};
 
 /// 静态编译的 Msg 表名正则，避免在热路径中重复编译
@@ -1405,9 +1406,9 @@ mod unescape_tests {
 
         let xml = "<msg><appmsg><title>A &amp; B</title><type>57</type><refermsg><type>1</type>\
                    <displayname>C&amp;D</displayname><content>1 &lt; 2</content></refermsg></appmsg></msg>";
-        assert_eq!(fmt_content(1, 49, xml, false, ""), "[引用] A & B\n  ↳ C&D: 1 < 2");
+        assert_eq!(fmt_content(49, xml, false, ""), "[引用] A & B\n  ↳ C&D: 1 < 2");
         let xml = "<msg><appmsg><title><![CDATA[A &amp; B]]></title><type>5</type></appmsg></msg>";
-        assert_eq!(fmt_content(1, 49, xml, false, ""), "[链接] A & B");
+        assert_eq!(fmt_content(49, xml, false, ""), "[链接] A & B");
     }
 }
 
@@ -1417,7 +1418,7 @@ mod group_prefix_tests {
 
     #[test]
     fn only_the_sender_line_is_removed() {
-        let text = |content, is_group, sender| fmt_content(1, 1, content, is_group, sender);
+        let text = |content, is_group, sender| fmt_content(1, content, is_group, sender);
         assert_eq!(text("wxid_a1:\n你好", true, "wxid_a1"), "你好");
         assert_eq!(text("zhangsan:\nTODO:\n买票", true, "zhangsan"), "TODO:\n买票");
         assert_eq!(text("zhangsan:\n你好", true, ""), "你好"); // 发送者未知
@@ -1807,51 +1808,90 @@ fn query_messages_conn(
     let params_ref: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map(params_ref.as_slice(), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                get_content_bytes(row, 4),
-                row.get::<_, i64>(5).unwrap_or(0),
-            ))
-        })?
+        .query_map(params_ref.as_slice(), read_message)?
         .filter_map(|r| r.ok())
         .collect::<Vec<_>>();
 
-    let mut result = Vec::new();
-    for (local_id, local_type, ts, real_sender_id, content_bytes, ct) in rows {
-        let content = decompress_message(&content_bytes, ct);
-        let sender_username = sender_username(real_sender_id, &content, is_group, chat_username, &id2u);
-        let sender = sender_label(
-            real_sender_id,
-            &content,
-            is_group,
-            chat_username,
-            &id2u,
-            names_map,
-            group_nicknames,
-        );
-        let text = fmt_content(local_id, local_type, &content, is_group, &sender_username);
-        let url = appmsg_url_for_message(local_type, &content);
+    let chat = ChatContext {
+        username: chat_username,
+        is_group,
+        id2u: &id2u,
+        names: names_map,
+        group_nicknames,
+    };
+    Ok(rows.into_iter().map(|row| chat.message(&row)).collect())
+}
 
+/// 消息表里的一行，正文已解压。
+struct RawMessage {
+    local_id: i64,
+    local_type: i64,
+    create_time: i64,
+    sender_id: i64,
+    content: String,
+}
+
+/// 列的顺序：local_id, local_type, create_time, real_sender_id, message_content, WCDB_CT_message_content
+fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMessage> {
+    Ok(RawMessage {
+        local_id: row.get(0)?,
+        local_type: row.get(1)?,
+        create_time: row.get(2)?,
+        sender_id: row.get(3)?,
+        content: decompress_message(&get_content_bytes(row, 4), row.get(5).unwrap_or(0)),
+    })
+}
+
+/// 把消息整理成输出时需要的会话信息。
+struct ChatContext<'a> {
+    username: &'a str,
+    is_group: bool,
+    id2u: &'a HashMap<i64, String>,
+    names: &'a HashMap<String, String>,
+    group_nicknames: &'a HashMap<String, String>,
+}
+
+impl ChatContext<'_> {
+    fn message(&self, raw: &RawMessage) -> Value {
+        let content = raw.content.as_str();
+        let sender_username =
+            sender_username(raw.sender_id, content, self.is_group, self.username, self.id2u);
         let mut msg = json!({
-            "timestamp": ts,
-            "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
-            "sender": sender,
-            "content": text,
-            "type": fmt_type(local_type),
-            "local_id": local_id,
+            "timestamp": raw.create_time,
+            "time": fmt_time(raw.create_time, "%Y-%m-%d %H:%M"),
+            "sender": sender_label(
+                raw.sender_id,
+                content,
+                self.is_group,
+                self.username,
+                self.id2u,
+                self.names,
+                self.group_nicknames,
+            ),
+            "content": fmt_content(raw.local_type, content, self.is_group, &sender_username),
+            "type": fmt_type(raw.local_type),
         });
-        attach_type_fields(&mut msg, local_type, &content);
-        add_sender_identity(&mut msg, is_group, &sender_username, names_map, group_nicknames);
-        if let Some(u) = url {
-            msg["url"] = serde_json::Value::String(u);
+        attach_type_fields(&mut msg, raw.local_type, content);
+        add_sender_identity(
+            &mut msg,
+            self.is_group,
+            &sender_username,
+            self.names,
+            self.group_nicknames,
+        );
+        if let Some(url) = appmsg_url_for_message(raw.local_type, content) {
+            msg["url"] = json!(url);
         }
-        result.push(msg);
+        if let Some(id) = AttachmentId::for_message(
+            type_code(raw.local_type),
+            raw.local_id,
+            raw.create_time,
+            self.username,
+        ) {
+            msg["attachment_id"] = json!(id.to_string());
+        }
+        msg
     }
-    Ok(result)
 }
 
 fn search_in_table(
@@ -1908,54 +1948,28 @@ fn search_in_table(
     let mut stmt = conn.prepare(&sql)?;
     // 逐行读取，够数就停，不把整张表读进内存
     let rows = stmt
-        .query_map(params_ref.as_slice(), |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                get_content_bytes(row, 4),
-                row.get::<_, i64>(5).unwrap_or(0),
-            ))
-        })?
+        .query_map(params_ref.as_slice(), read_message)?
         .filter_map(|r| r.ok());
 
+    let chat = ChatContext {
+        username: chat_username,
+        is_group,
+        id2u: &id2u,
+        names: names_map,
+        group_nicknames,
+    };
     let mut result = Vec::new();
-    for (local_id, local_type, ts, real_sender_id, content_bytes, ct) in rows {
-        let content = decompress_message(&content_bytes, ct);
-        if !search_decoded_content && !contains_search_text(&content, keyword, &keyword_lower) {
+    for row in rows {
+        let found = contains_search_text(&row.content, keyword, &keyword_lower);
+        if !found && !search_decoded_content {
             continue;
         }
-        let sender_username = sender_username(real_sender_id, &content, is_group, chat_username, &id2u);
-        let sender = sender_label(
-            real_sender_id,
-            &content,
-            is_group,
-            chat_username,
-            &id2u,
-            names_map,
-            group_nicknames,
-        );
-        let text = fmt_content(local_id, local_type, &content, is_group, &sender_username);
-        if search_decoded_content && !matches_search_text(&content, &text, keyword, &keyword_lower)
-        {
+        let mut msg = chat.message(&row);
+        let shown = msg["content"].as_str().unwrap_or("");
+        if !found && !contains_search_text(shown, keyword, &keyword_lower) {
             continue;
         }
-        let url = appmsg_url_for_message(local_type, &content);
-
-        let mut msg = json!({
-            "timestamp": ts,
-            "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
-            "chat": "",
-            "sender": sender,
-            "content": text,
-            "type": fmt_type(local_type),
-        });
-        attach_type_fields(&mut msg, local_type, &content);
-        add_sender_identity(&mut msg, is_group, &sender_username, names_map, group_nicknames);
-        if let Some(u) = url {
-            msg["url"] = serde_json::Value::String(u);
-        }
+        msg["chat"] = json!("");
         result.push(msg);
         if result.len() >= limit {
             break;
@@ -1971,11 +1985,6 @@ fn push_msg_type_filter(
 ) {
     clauses.push("(local_type & 4294967295) = ?".into());
     params.push(Box::new(msg_type));
-}
-
-fn matches_search_text(raw: &str, formatted: &str, keyword: &str, keyword_lower: &str) -> bool {
-    contains_search_text(raw, keyword, keyword_lower)
-        || contains_search_text(formatted, keyword, keyword_lower)
 }
 
 fn contains_search_text(haystack: &str, keyword: &str, keyword_lower: &str) -> bool {
@@ -2567,7 +2576,6 @@ pub fn attach_type_fields(msg: &mut Value, local_type: i64, content: &str) {
 }
 
 fn fmt_content(
-    local_id: i64,
     local_type: i64,
     content: &str,
     is_group: bool,
@@ -2575,7 +2583,7 @@ fn fmt_content(
 ) -> String {
     let base = (local_type as u64 & 0xFFFFFFFF) as i64;
     match base {
-        3 => return format!("[图片] local_id={}", local_id),
+        3 => return "[图片]".into(),
         34 => return "[语音]".into(),
         43 => return "[视频]".into(),
         47 => return "[表情]".into(),
@@ -3316,64 +3324,6 @@ mod appmsg_tests {
     /// q_attachments 是异步 + 依赖 Db，无法直接 unit-test 整条 pipeline。
     /// 这里锁住 attachment row 复用 `add_sender_identity` 后的最终 JSON 形状：
     /// 两个 group nickname 同为 "同名" 的成员，attachment 行可以通过 sender_username 区分。
-    #[test]
-    fn attachment_row_gets_stable_group_sender_identity_via_helper() {
-        let names: HashMap<String, String> = HashMap::from([
-            ("wxid_alice".to_string(), "Alice Contact".to_string()),
-            ("wxid_bob".to_string(), "Bob Contact".to_string()),
-        ]);
-        let group_nicknames: HashMap<String, String> = HashMap::from([
-            ("wxid_alice".to_string(), "同名".to_string()),
-            ("wxid_bob".to_string(), "同名".to_string()),
-        ]);
-
-        let mut alice_row = json!({
-            "attachment_id": "abc",
-            "kind": "image",
-            "type": "Image",
-            "local_id": 1,
-            "timestamp": 1775146911,
-            "time": "2026-04-30 12:00",
-            "sender": "同名",
-        });
-        add_sender_identity(&mut alice_row, true, "wxid_alice", &names, &group_nicknames);
-        assert_eq!(alice_row["sender"].as_str(), Some("同名"));
-        assert_eq!(alice_row["sender_username"].as_str(), Some("wxid_alice"));
-        assert_eq!(alice_row["sender_contact_display"].as_str(), Some("Alice Contact"));
-        assert_eq!(alice_row["sender_group_nickname"].as_str(), Some("同名"));
-
-        let mut bob_row = json!({
-            "attachment_id": "def",
-            "kind": "image",
-            "type": "Image",
-            "local_id": 2,
-            "timestamp": 1775146922,
-            "time": "2026-04-30 12:00",
-            "sender": "同名",
-        });
-        add_sender_identity(&mut bob_row, true, "wxid_bob", &names, &group_nicknames);
-        assert_eq!(bob_row["sender_username"].as_str(), Some("wxid_bob"));
-        // 同样 sender_group_nickname 都是 "同名"，但 sender_username 能区分
-        assert_ne!(
-            alice_row["sender_username"], bob_row["sender_username"],
-            "sender_username 必须区分两位同名成员"
-        );
-
-        // 非群 chat 不该追加 identity 字段（行为对齐 history/search/new-messages）
-        let mut private_row = json!({"attachment_id": "ghi", "sender": ""});
-        add_sender_identity(&mut private_row, false, "wxid_alice", &names, &group_nicknames);
-        assert!(private_row.get("sender_username").is_none());
-        assert!(private_row.get("sender_contact_display").is_none());
-        assert!(private_row.get("sender_group_nickname").is_none());
-
-        // group 但 sender_username 解析为空（非常老的格式、id2u 没命中、content 也没 wxid_xxx:\n 前缀）：
-        // 不要伪造空字段，整段 identity 也不追加
-        let mut unknown_row = json!({"attachment_id": "jkl", "sender": ""});
-        add_sender_identity(&mut unknown_row, true, "", &names, &group_nicknames);
-        assert!(unknown_row.get("sender_username").is_none());
-        assert!(unknown_row.get("sender_contact_display").is_none());
-        assert!(unknown_row.get("sender_group_nickname").is_none());
-    }
 
     #[test]
     fn search_in_table_filters_appmsg_by_base_type() {
@@ -3996,54 +3946,30 @@ pub async fn q_new_messages(
                 let rows: Vec<_> = conn
                     .prepare(&sql)
                     .and_then(|mut stmt| {
-                        stmt.query_map(rusqlite::params![since_ts, per_table_limit as i64], |row| {
-                            Ok((
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, i64>(1)?,
-                                row.get::<_, i64>(2)?,
-                                row.get::<_, i64>(3)?,
-                                get_content_bytes(row, 4),
-                                row.get::<_, i64>(5).unwrap_or(0),
-                            ))
-                        })
+                        stmt.query_map(
+                            rusqlite::params![since_ts, per_table_limit as i64],
+                            read_message,
+                        )
                         .map(|it| it.filter_map(|r| r.ok()).collect())
                     })
                     .unwrap_or_default();
 
-                let mut result = Vec::new();
-                for (local_id, local_type, ts, real_sender_id, content_bytes, ct) in rows {
-                    let content = decompress_message(&content_bytes, ct);
-                    let sender_username = sender_username(real_sender_id, &content, is_group, &uname2, &id2u);
-                    let sender = sender_label(
-                        real_sender_id,
-                        &content,
-                        is_group,
-                        &uname2,
-                        &id2u,
-                        &names_map,
-                        &group_nicknames2,
-                    );
-                    let text = fmt_content(local_id, local_type, &content, is_group, &sender_username);
-                    let url = appmsg_url_for_message(local_type, &content);
-                    let mut msg = json!({
-                        "chat": display2,
-                        "username": uname2,
-                        "is_group": is_group,
-                        "chat_type": chat_type,
-                        "timestamp": ts,
-                        "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
-                        "sender": sender,
-                        "content": text,
-                        "type": fmt_type(local_type),
-                    });
-                    attach_type_fields(&mut msg, local_type, &content);
-                    add_sender_identity(&mut msg, is_group, &sender_username, &names_map, &group_nicknames2);
-                    if let Some(u) = url {
-                        msg["url"] = serde_json::Value::String(u);
-                    }
-                    result.push(msg);
-                }
-                Ok::<_, anyhow::Error>(result)
+                let chat = ChatContext {
+                    username: &uname2,
+                    is_group,
+                    id2u: &id2u,
+                    names: &names_map,
+                    group_nicknames: &group_nicknames2,
+                };
+                let result = rows.iter().map(|row| {
+                    let mut msg = chat.message(row);
+                    msg["chat"] = json!(display2);
+                    msg["username"] = json!(uname2);
+                    msg["is_group"] = json!(is_group);
+                    msg["chat_type"] = json!(chat_type);
+                    msg
+                });
+                Ok::<_, anyhow::Error>(result.collect())
             })
             .await
             {
@@ -5027,356 +4953,6 @@ pub async fn q_biz_articles(
 
     Ok(json!({ "count": results.len(), "articles": results }))
 }
-
-// ─── 附件（当前先支持图片）查询与提取 ─────────────────────────────────
-//
-// 设计要点：
-// - `q_attachments` 只走 `Msg_<chat_md5>` 表，按 `local_type & 0xFFFFFFFF IN (...)` 过滤
-//   出附件消息行，再编出 `attachment_id`。**不**去翻 `message_resource.db`，因为列出动作
-//   要可枚举几千条；resource lookup 留到 `q_extract` 才做。
-// - `q_extract` 走完整链：`AttachmentId` → `message_resource.db` 查 md5 →
-//   `<wxchat_base>/msg/attach/...` 找 .dat → 按 magic 分发到 v1/v2 decoder → 写盘。
-// - V2 image AES key 通过 `image_key::default_provider()` 拿（codex 后续填实现）。
-//   缺 key 时 V2 解码会返回明确错误，CLI 直接抛给用户。
-
-/// 列出某会话内的附件消息（当前仅 image）。返回每条的 `attachment_id`，
-/// 后续传给 `Extract` 才真正读 message_resource.db + 解密 .dat。
-pub async fn q_attachments(
-    db: &Db,
-    names: &Names,
-    chat: &str,
-    kinds: Option<Vec<String>>,
-    limit: usize,
-    offset: usize,
-    since: Option<i64>,
-    until: Option<i64>,
-    with_meta: bool,
-    debug_source: bool,
-) -> Result<Value> {
-    use crate::attachment::{AttachmentId, AttachmentKind};
-
-    let username = resolve_username(db, names, chat).await?;
-    let display = names.display(&username);
-    let chat_type = chat_type_of(&username, names);
-    let is_group = chat_type == "group";
-
-    // 解析 kinds → 低 32 bit local_type 集合
-    let kind_filters: Vec<(AttachmentKind, i64)> = parse_attachment_kinds(kinds.as_deref())?;
-    if kind_filters.is_empty() {
-        anyhow::bail!("kinds 为空 — 当前至少传一种 image");
-    }
-    let lo32_types: Vec<i64> = kind_filters.iter().map(|(_, t)| *t).collect();
-    // local_type → AttachmentKind 反查（mask 完后定 kind）
-    let type_to_kind: HashMap<i64, AttachmentKind> =
-        kind_filters.iter().map(|(k, t)| (*t, *k)).collect();
-
-    let (shards, scanned) = find_msg_shards(db, names, &username, None, None).await?;
-    if shards.is_empty() {
-        anyhow::bail!("找不到 {} 的消息记录", display);
-    }
-
-    // 群聊需要 sender 显示名
-    let group_nicknames = if is_group {
-        load_group_nicknames(db, &username)
-            .await
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
-    };
-
-    let mut all_rows: Vec<(i64, i64, i64, i64, String, String, i64, i64)> = Vec::new();
-    let mut shard_hits = 0usize;
-    // 元组：(local_id, local_type_lo32, create_time, real_sender_id, sender_label,
-    //        sender_username, ts_for_sort, db_idx)
-    // sender_username 是稳定 wxid，用来让 sender_contact_display / sender_group_nickname
-    // 落在 attachment row 上（消除"两个同名成员的图分不清谁发的"歧义）。
-    for (db_idx, shard) in shards.iter().enumerate() {
-        let rel = shard.rel_key.clone();
-        let tname = shard.table.clone();
-        let uname = username.clone();
-        let is_group2 = is_group;
-        let names_map = names.map.clone();
-        let group_nicknames2 = group_nicknames.clone();
-        let lo32_types2 = lo32_types.clone();
-        let since2 = since;
-        let until2 = until;
-        // per-DB 软上限避免巨群全量加载
-        let per_db_cap = (offset + limit).max(limit) * 2;
-        let db_idx2 = db_idx as i64;
-
-        let Some(conn) = db.open(&rel).await? else {
-            continue;
-        };
-
-        let rows: Vec<(i64, i64, i64, i64, String, String, i64, i64)> =
-            tokio::task::spawn_blocking(move || {
-                let id2u = load_id2u(&conn);
-
-                // local_type 在 DB 里可能带高位 flag，过滤要 mask 低 32 bit
-                let placeholders = lo32_types2
-                    .iter()
-                    .map(|_| "?")
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut clauses: Vec<String> =
-                    vec![format!("(local_type & 4294967295) IN ({})", placeholders)];
-                let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = lo32_types2
-                    .iter()
-                    .map(|t| Box::new(*t) as Box<dyn rusqlite::types::ToSql>)
-                    .collect();
-                if let Some(s) = since2 {
-                    clauses.push("create_time >= ?".into());
-                    params.push(Box::new(s));
-                }
-                if let Some(u) = until2 {
-                    clauses.push("create_time <= ?".into());
-                    params.push(Box::new(u));
-                }
-                let where_clause = format!("WHERE {}", clauses.join(" AND "));
-
-                let sql = format!(
-                    "SELECT local_id, local_type, create_time, real_sender_id,
-                            message_content, WCDB_CT_message_content
-                     FROM [{}] {} ORDER BY create_time DESC LIMIT ?",
-                    tname, where_clause
-                );
-                params.push(Box::new(per_db_cap as i64));
-
-                let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-                    params.iter().map(|p| p.as_ref()).collect();
-                let mut stmt = conn.prepare(&sql)?;
-                let rows: Vec<(i64, i64, i64, i64, String, String, i64, i64)> = stmt
-                    .query_map(params_ref.as_slice(), |row| {
-                        let local_id: i64 = row.get(0)?;
-                        let raw_type: i64 = row.get(1)?;
-                        let lo32 = (raw_type as u64 & 0xFFFFFFFF) as i64;
-                        let ts: i64 = row.get(2)?;
-                        let real_sender_id: i64 = row.get(3)?;
-                        let content_bytes = get_content_bytes(row, 4);
-                        let ct: i64 = row.get::<_, i64>(5).unwrap_or(0);
-                        let content = decompress_message(&content_bytes, ct);
-                        let (sender, sender_uname) = if is_group2 {
-                            (
-                                sender_label(
-                                    real_sender_id,
-                                    &content,
-                                    true,
-                                    &uname,
-                                    &id2u,
-                                    &names_map,
-                                    &group_nicknames2,
-                                ),
-                                sender_username(
-                                    real_sender_id,
-                                    &content,
-                                    true,
-                                    &uname,
-                                    &id2u,
-                                ),
-                            )
-                        } else {
-                            (String::new(), String::new())
-                        };
-                        Ok((local_id, lo32, ts, real_sender_id, sender, sender_uname, ts, db_idx2))
-                    })?
-                    .filter_map(|r| r.ok())
-                    .collect();
-                Ok::<_, anyhow::Error>(rows)
-            })
-            .await??;
-        if !rows.is_empty() {
-            shard_hits += 1;
-        }
-        all_rows.extend(rows);
-    }
-
-    // 全局按 ts DESC 排序后分页（ts_for_sort 在 tuple index 6）
-    all_rows.sort_by_key(|r| std::cmp::Reverse(r.6));
-    let paged: Vec<_> = all_rows.into_iter().skip(offset).take(limit).collect();
-
-    // 翻成 JSON
-    let mut results: Vec<Value> = Vec::with_capacity(paged.len());
-    for (local_id, lo32, ts, _real_sender_id, sender, sender_uname, _ts2, _db_idx) in paged {
-        let kind = type_to_kind
-            .get(&lo32)
-            .copied()
-            .unwrap_or(AttachmentKind::Image); // 理论不会 fallthrough
-        let id = AttachmentId {
-            chat: username.clone(),
-            local_id,
-            create_time: ts,
-            kind,
-            db: None,
-        };
-        let id_str = id.encode()?;
-
-        let mut row = json!({
-            "attachment_id": id_str,
-            "kind": kind.as_str(),
-            "type": fmt_type(lo32),
-            "local_id": local_id,
-            "timestamp": ts,
-            "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
-        });
-        if is_group && !sender.is_empty() {
-            row["sender"] = Value::String(sender);
-        }
-        add_sender_identity(&mut row, is_group, &sender_uname, &names.map, &group_nicknames);
-        results.push(row);
-    }
-    let unknown_shards = current_unknown_shards(db, names);
-    let session_ts = session_last_timestamp(db, &username).await;
-    let meta = meta_for_shards(
-        scanned,
-        &shards,
-        shard_hits,
-        unknown_shards,
-        session_ts,
-        true,
-        with_meta,
-        debug_source,
-    );
-
-    Ok(json!({
-        "chat": display,
-        "username": username,
-        "is_group": is_group,
-        "chat_type": chat_type,
-        "count": results.len(),
-        "attachments": results,
-        "meta": meta,
-    }))
-}
-
-/// 解码 attachment_id → 查 message_resource.db → 找本地 .dat → 解密 → 写盘。
-pub async fn q_extract(
-    db: &Db,
-    _names: &Names,
-    attachment_id: &str,
-    output: &str,
-    overwrite: bool,
-) -> Result<Value> {
-    use crate::attachment::{
-        attachment_id::AttachmentId,
-        decoder,
-        image_key, resolver,
-    };
-
-    let id = AttachmentId::decode(attachment_id)
-        .context("解析 attachment_id 失败（不是合法 base64url(json)？）")?;
-
-    let output_path = std::path::PathBuf::from(output);
-    if output_path.exists() && !overwrite {
-        anyhow::bail!(
-            "目标已存在：{}（加 --overwrite 覆盖）",
-            output_path.display()
-        );
-    }
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .with_context(|| format!("创建输出目录失败：{}", parent.display()))?;
-        }
-    }
-
-    // 1) 拿 message_resource.db
-    let resource_conn = db.open_required("message/message_resource.db").await?;
-
-    // 2) 推 wxchat_base = db_dir.parent()，再拼 attach_root
-    let wxchat_base = db
-        .db_dir()
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("db_dir 没有 parent，无法推断 xwechat_files 根目录"))?
-        .to_path_buf();
-    let attach_root = resolver::attach_root_for(&wxchat_base);
-
-    // 3) blocking pool 跑 resolver + 读盘 + 解码
-    let id_for_task = id.clone();
-    let attach_root2 = attach_root.clone();
-    let wxchat_base2 = wxchat_base.clone();
-    let output_path2 = output_path.clone();
-
-    let report: Value = tokio::task::spawn_blocking(move || -> Result<Value> {
-        let resolved = resolver::resolve_blocking(&id_for_task, &resource_conn, &attach_root2)?;
-
-        let dat_bytes = std::fs::read(&resolved.dat_path)
-            .with_context(|| format!("读取 .dat 失败：{}", resolved.dat_path.display()))?;
-
-        let provider = image_key::default_provider().context("当前平台不支持提取图片密钥")?;
-        // wxchat_base 末段就是 wxid
-        let wxid = wxchat_base2.file_name().unwrap_or_default().to_string_lossy();
-        let key = provider.get_key(&wxid).context("提取图片密钥失败")?;
-        let mut decoded = decoder::v2::decode(&dat_bytes, &key)?;
-        let mut note = None;
-        if decoded.format == "hevc" {
-            match decoder::wxgf::to_jpg(&decoded.data) {
-                Ok(jpg) => {
-                    decoded.data = jpg;
-                    decoded.format = "jpg";
-                }
-                Err(e) => {
-                    note = Some(format!(
-                        "这张图是微信的 wxgf 格式，没能转成 jpg，导出的是原文件，看图软件打不开。{:#}",
-                        e
-                    ))
-                }
-            }
-        }
-
-        // 写盘
-        std::fs::write(&output_path2, &decoded.data)
-            .with_context(|| format!("写出文件失败：{}", output_path2.display()))?;
-
-        // 注意：不要在这里塞 `ok: true`。dispatch 会用 Response::ok(v) 包一层，
-        // Response 的 `data: Value` 字段是 #[serde(flatten)] 写出的，本 payload
-        // 的 `ok` 会和 Response 自带的 `ok` 在线上拼成两个同名 key，CLI 反序列化时
-        // serde_json 直接报 "duplicate field"，业务请求看上去像 daemon 解析失败。
-        Ok(json!({
-            "kind": id_for_task.kind.as_str(),
-            "md5": resolved.md5,
-            "dat_path": resolved.dat_path.display().to_string(),
-            "dat_size": resolved.size,
-            "output": output_path2.display().to_string(),
-            "output_size": decoded.data.len(),
-            "format": decoded.format,
-            "note": note,
-        }))
-    })
-    .await??;
-
-    Ok(report)
-}
-
-/// 解析 `kinds` 参数到 `(AttachmentKind, lo32_local_type)` 列表。
-/// 当前只支持 image；命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
-fn parse_attachment_kinds(
-    kinds: Option<&[String]>,
-) -> Result<Vec<(crate::attachment::AttachmentKind, i64)>> {
-    use crate::attachment::AttachmentKind;
-    let raw = kinds.unwrap_or(&[]);
-    if raw.is_empty() {
-        return Ok(vec![(AttachmentKind::Image, 3)]);
-    }
-    let mut out: Vec<(AttachmentKind, i64)> = Vec::with_capacity(raw.len());
-    let mut seen = HashSet::<&'static str>::new();
-    for k in raw {
-        let (kind, t): (AttachmentKind, i64) = match k.to_ascii_lowercase().as_str() {
-            "image" | "img" => (AttachmentKind::Image, 3),
-            "voice" | "audio" | "video" | "file" => {
-                anyhow::bail!(
-                    "当前只支持 image 提取；video/file/voice 的资源路径与 decoder 还没接通"
-                )
-            }
-            other => anyhow::bail!("未知附件类型：{}（当前仅支持 image）", other),
-        };
-        if seen.insert(kind.as_str()) {
-            out.push((kind, t));
-        }
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod biz_tests {
     use super::*;

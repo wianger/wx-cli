@@ -40,6 +40,11 @@ impl Db {
         (mtime_nanos(&path), mtime_nanos(Path::new(&wal)))
     }
 
+    /// 有密钥的数据库
+    pub fn rel_keys(&self) -> impl Iterator<Item = &String> {
+        self.all_keys.keys()
+    }
+
     pub fn key_hex(&self, rel_key: &str) -> Option<String> {
         self.all_keys.get(rel_key).cloned()
     }

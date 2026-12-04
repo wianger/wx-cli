@@ -152,9 +152,9 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 群聊消息里的 `last_sender`、`sender` 会优先显示群昵称（群名片）。如果本地数据库没有群昵称，再回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` / `attachments`在群上下文里同时输出稳定身份三件套：`sender_username`（稳定 wxid，用来区分同名成员）/ `sender_contact_display`（备注 > 昵称 > wxid 兜底）/ `sender_group_nickname`（群名片，等价于 `sender` 的来源，免去再做字符串解析）。当 wxid 解析不到时，这三字段不会输出，避免空字符串污染下游过滤。
+`history` / `search` / `new-messages`在群上下文里同时输出稳定身份三件套：`sender_username`（稳定 wxid，用来区分同名成员）/ `sender_contact_display`（备注 > 昵称 > wxid 兜底）/ `sender_group_nickname`（群名片，等价于 `sender` 的来源，免去再做字符串解析）。当 wxid 解析不到时，这三字段不会输出，避免空字符串污染下游过滤。
 
-`sessions` / `unread` / `history` / `search` / `new-messages` / `attachments` 的 stdout 现在统一是 wrapper：
+`sessions` / `unread` / `history` / `search` / `new-messages` 的 stdout 现在统一是 wrapper：
 
 ```json
 {
@@ -260,30 +260,17 @@ wx biz-articles --since 2026-05-10 --json | jq '.[].url'
 
 每条返回的字段：`account` / `account_username`（`gh_*`）/ `title` / `url`（`mp.weixin.qq.com` 链接）/ `digest` / `cover_url` / `time` + `timestamp`（文章发布时间）/ `recv_time_str` + `recv_time`（微信接收推送的时间）。多图文推送会展开为多行。
 
-### 附件提取（图片）
+### 图片和语音
 
-聊天里的图片本体在 `xwechat_files/<wxid>/msg/attach/...` 下加密存储（`.dat`），需要按消息所在 `message_resource.db` 的 md5 + 平台相关 image key 才能解码。两步走：
+聊天记录里的图片和语音带有 `attachment_id`，用它导出：
 
 ```bash
-# 1) 先列出图片附件，拿到不透明的 attachment_id
-wx attachments "张三"
-wx attachments "AI群" --kind image -n 100
-wx attachments "AI群" --since 2026-04-01 --until 2026-04-15
-
-# 2) 用 attachment_id 把单个资源解密写到指定路径
-wx extract <attachment_id> -o ~/Desktop/photo.jpg
-wx extract <attachment_id> -o /tmp/x.jpg --overwrite
+wx history "张三" --type image -n 20          # 只看图片（语音用 --type voice）
+wx extract <attachment_id> -o photo.jpg
+wx extract <attachment_id> -o voice.wav
 ```
 
-`attachments` 输出每条带：`attachment_id` / `kind`（当前固定 `image`）/ `type` / `local_id` / `timestamp` / `time`，群聊里另带 `sender` 和稳定身份三件套（同上文）。命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
-
-`extract` 报告里带：`md5` / `dat_path` / `dat_size` / `output` / `output_size` / `format`（实际识别出的图片格式：jpg / png / gif / webp / hevc 等）。
-
-只支持微信 4.x 的 V2 图片格式。
-
-V2 image key 提取（macOS / Windows 自动；Linux 暂不支持）：
-- macOS：`kvcomm` cache（`key_<uin>_*.statistic` 文件名取 uin → `md5(str(uin) + wxid)[:16]`）+ brute-force fallback；`xor_key = uin & 0xff`
-- Windows：扫 `Weixin.exe` 内存匹配 `[A-Za-z0-9]{32|16}` 候选，按 V2 template ciphertext-block 反验
+图片需要在微信里看过（本地有文件）。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。
 
 ### 收藏
 

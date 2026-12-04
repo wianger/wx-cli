@@ -1,4 +1,3 @@
-pub mod attachments;
 pub mod biz_articles;
 pub mod contacts;
 pub mod daemon_cmd;
@@ -11,7 +10,6 @@ pub(crate) mod init;
 pub mod key_cmd;
 #[cfg(windows)]
 mod manage_install;
-pub mod media;
 pub mod members;
 pub mod new_messages;
 pub mod output;
@@ -293,35 +291,11 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 列出某会话的图片附件，返回不透明 attachment_id
-    Attachments {
-        /// 会话名称（联系人显示名 / wxid / @chatroom username 都可以）
-        chat: String,
-        /// 类型（当前仅支持 image）
-        #[arg(long = "kind", value_name = "KIND",
-              value_parser = ["image", "img"])]
-        kinds: Vec<String>,
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
-        limit: usize,
-        /// 分页偏移
-        #[arg(long, default_value = "0")]
-        offset: usize,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 把单个 attachment_id 对应的资源解密写到指定文件路径
+    /// 导出聊天里的图片或语音（语音存成 wav）
     Extract {
-        /// 由 `wx attachments` 输出的不透明 ID（base64url 字符串）
+        /// 聊天记录里图片或语音的 attachment_id
         attachment_id: String,
-        /// 输出文件路径（绝对或相对当前工作目录均可；扩展名建议保留为 .jpg 等）
+        /// 输出文件，如 a.jpg、a.wav
         #[arg(short = 'o', long)]
         output: String,
         /// 目标已存在时覆盖
@@ -377,11 +351,6 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 媒体工具（语音等）
-    Media {
-        #[command(subcommand)]
-        action: MediaAction,
-    },
 }
 
 #[derive(Subcommand)]
@@ -408,20 +377,6 @@ enum KeyAction {
     },
 }
 
-#[derive(Subcommand)]
-enum MediaAction {
-    /// 按 svr_id 从 message/media_0.db 导出语音 silk 原始数据
-    Voice {
-        /// 消息 server id / svr_id
-        svr_id: i64,
-        /// 可选 chat username（加速定位）
-        #[arg(long)]
-        chat: Option<String>,
-        /// 输出路径（.silk）
-        #[arg(short = 'o', long)]
-        output: String,
-    },
-}
 
 #[derive(Subcommand)]
 pub enum DaemonCommands {
@@ -596,27 +551,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             unread,
             json,
         } => biz_articles::cmd_biz_articles(limit, account, since, until, unread, json),
-        Commands::Attachments {
-            chat,
-            kinds,
-            limit,
-            offset,
-            since,
-            until,
-            json,
-        } => attachments::cmd_attachments(
-            chat,
-            kinds,
-            limit,
-            offset,
-            since,
-            until,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
-        ),
         Commands::Extract {
             attachment_id,
             output,
@@ -652,13 +586,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             },
         ),
         Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
-        Commands::Media { action } => match action {
-            MediaAction::Voice {
-                svr_id,
-                chat,
-                output,
-            } => media::cmd_voice_export(svr_id, chat, output),
-        },
     }
 }
 

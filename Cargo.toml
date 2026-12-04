@@ -50,15 +50,13 @@ dirs = "5"
 # MD5 (联系人表名 Msg_<md5>)
 md5 = "0.7"
 
-# 附件 ID 编码（base64url）
-base64 = "0.22"
-
 # 正则表达式
 regex = "1"
 roxmltree = "0.20"
 
 # IPC Windows named pipe（Unix 直接用 tokio::net::UnixListener）
 [target.'cfg(windows)'.dependencies]
+base64 = "0.22"
 interprocess = { version = "2", features = ["tokio"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -74,6 +72,9 @@ windows = { version = "0.58", features = [
     "Win32_System_Com",
     "Win32_UI_Shell",
 ] }
+
+[build-dependencies]
+cc = "1"
 
 [profile.release]
 opt-level = 3

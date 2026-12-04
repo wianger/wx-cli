@@ -345,39 +345,11 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
                 Err(e) => Response::err(e.to_string()),
             }
         }
-        Attachments {
-            chat,
-            kinds,
-            limit,
-            offset,
-            since,
-            until,
-            with_meta,
-            debug_source,
-        } => {
-            match query::q_attachments(
-                db,
-                &names_arc,
-                &chat,
-                kinds,
-                limit,
-                offset,
-                since,
-                until,
-                with_meta,
-                debug_source,
-            )
-            .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
         Extract {
             attachment_id,
             output,
             overwrite,
-        } => match query::q_extract(db, &names_arc, &attachment_id, &output, overwrite).await {
+        } => match crate::attachment::extract(db, &attachment_id, &output, overwrite).await {
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },

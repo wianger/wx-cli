@@ -1342,6 +1342,7 @@ dependencies = [
  "anyhow",
  "base64",
  "cbc",
+ "cc",
  "chrono",
  "clap",
  "dirs",

@@ -101,19 +101,6 @@ pub enum Request {
         until: Option<i64>,
         user: Option<String>,
     },
-    /// 列出某个会话里的图片附件
-    /// 输出每条带 `attachment_id`（不透明 base64url 句柄），传给 `Extract` 时取回本体
-    Attachments {
-        chat: String,
-        /// 类型过滤：当前仅支持 image
-        kinds: Option<Vec<String>>,
-        limit: usize,
-        offset: usize,
-        since: Option<i64>,
-        until: Option<i64>,
-        with_meta: bool,
-        debug_source: bool,
-    },
     /// 提取（解密）单个附件的本体到指定路径
     Extract {
         /// `Attachments` 返回的不透明 ID

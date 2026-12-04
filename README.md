@@ -38,7 +38,7 @@ npx skills add wianger/wx-cli -g
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
 - **毫秒级响应** — 后台 daemon 直接读取加密数据库，不在磁盘上留解密副本
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `attachments` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
+- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---
@@ -230,7 +230,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 群聊里的 `last_sender` 和 `sender` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` / `attachments`，在群聊上下文里还会附带稳定身份三件套：
+`history` / `search` / `new-messages`，在群聊上下文里还会附带稳定身份三件套：
 
 - `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
 - `sender_contact_display`：通讯录里的显示名（备注 > 昵称 > wxid 兜底）
@@ -238,7 +238,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 解析不到 wxid 时（id2u 没命中且老格式 `wxid_xxx:\n...` 前缀也不存在）这三字段不会输出，避免伪造空字段污染下游过滤。
 
-`history` / `search` / `sessions` / `unread` / `new-messages` / `attachments` 现在都会附带 `meta`：
+`history` / `search` / `sessions` / `unread` / `new-messages` 现在都会附带 `meta`：
 
 - `status`: `ok` / `possibly_stale` / `possibly_stale_unknown_shards` / `windowed`
 - `unknown_shards`: 磁盘上存在、但 daemon 当前没有 key 的 `message_N.db` 分片；非空时应先跑 `sudo wx key extract --hook-seconds 90`
@@ -292,26 +292,17 @@ wx biz-articles --json | jq '.[].url'             # 下游消费 URL
 
 每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time_str`。多图文推送会展开成多行。
 
-### 附件提取（图片）
+### 图片和语音
 
-聊天里的附件本体存在 `xwechat_files/<wxid>/msg/attach/...` 下的 `.dat` 文件，需要按消息所在 `message_resource.db` 的 md5 + 平台相关 image key 解码才能拿到原图。
+聊天记录里的图片和语音带有 `attachment_id`，用它导出：
 
 ```bash
-# 1) 列出会话里的图片附件，先拿到不透明的 attachment_id
-wx attachments "张三"
-wx attachments "AI群" --kind image -n 100
-wx attachments "AI群" --since 2026-04-01 --until 2026-04-15
-
-# 2) 把单个 attachment_id 解密写出去（扩展名建议保留 .jpg / .mp4 等）
-wx extract <attachment_id> -o ~/Desktop/photo.jpg
-wx extract <attachment_id> -o /tmp/x.jpg --overwrite
+wx history "张三" --type image -n 20          # 只看图片（语音用 --type voice）
+wx extract <attachment_id> -o photo.jpg
+wx extract <attachment_id> -o voice.wav
 ```
 
-`attachments` 输出每条带：`attachment_id` / `kind` / `type` / `local_id` / `timestamp` / `time`，群聊里还有 `sender` 以及稳定身份三件套 `sender_username` / `sender_contact_display` / `sender_group_nickname`（语义同 `history` / `search` / `new-messages`：`sender_username` 是 wxid，用于两个同名成员之间的稳定区分；解析不到 wxid 时这三字段不输出）。当前 `kind` 固定为 `image`；命令名保留成 `attachments` 是为了后续扩到其他附件类型时不 break CLI。
-
-`extract` 输出报告里带：`md5` / `dat_path` / `dat_size` / `output` / `output_size` / `format`（实际识别出的图片格式：jpg / png / gif / webp / hevc 等）。
-
-只支持微信 4.x 的 V2 图片格式。
+图片需要在微信里看过（本地有文件）。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。
 
 V2 image key 提取：
 - **macOS**：`kvcomm` cache（`key_<uin>_*.statistic` 文件名取 uin → `md5(str(uin) + wxid)[:16]`）+ brute-force fallback（`md5(str(uin))[:4] == wxid_suffix` 枚举 2^24）；xor_key = `uin & 0xff`，**不是硬编码 0x88**
@@ -352,7 +343,7 @@ wx export "AI群" --since 2026-01-01 --format json
 
 ### 输出格式
 
-默认输出 YAML；`--json` 可切换为 JSON。对 agent 而言，`history` / `search` / `sessions` / `new-messages` / `attachments` 的 stdout 现在是 wrapper，而不是裸数组：
+默认输出 YAML；`--json` 可切换为 JSON。对 agent 而言，`history` / `search` / `sessions` / `new-messages` 的 stdout 现在是 wrapper，而不是裸数组：
 
 ```bash
 wx sessions --json
