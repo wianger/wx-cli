@@ -18,7 +18,6 @@ pub mod sns_notifications;
 pub mod sns_search;
 pub mod timeline;
 pub mod transport;
-pub mod unread;
 pub mod watch;
 
 use anyhow::Result;
@@ -73,6 +72,13 @@ enum Commands {
         /// 会话数量
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
+        /// 只看有未读消息的
+        #[arg(long)]
+        unread: bool,
+        /// 只看这些类型，逗号分隔，如 --filter private,group
+        #[arg(long, value_name = "TYPES", value_delimiter = ',',
+              value_parser = ["private", "group", "official_account", "folded"])]
+        filter: Vec<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -137,19 +143,6 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 显示有未读消息的会话
-    Unread {
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "20")]
-        limit: usize,
-        /// 按会话类型过滤，逗号分隔。示例：--filter private,group 只看真人的未读
-        #[arg(long, value_name = "TYPES", value_delimiter = ',',
-              value_parser = ["all", "private", "group", "official", "folded"])]
-        filter: Vec<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -357,10 +350,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             force,
             hook_seconds,
         } => init::cmd_init(force, hook_seconds),
-        Commands::Sessions { limit, json } => sessions::cmd_sessions(
-            limit,
-            json,
-        ),
+        Commands::Sessions { limit, unread, filter, json } => {
+            sessions::cmd_sessions(limit, unread, filter, json)
+        }
         Commands::History {
             chat,
             limit,
@@ -400,15 +392,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             json,
         ),
         Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
-        Commands::Unread {
-            limit,
-            filter,
-            json,
-        } => unread::cmd_unread(
-            limit,
-            filter,
-            json,
-        ),
         Commands::Members { chat, json } => members::cmd_members(chat, json),
         Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(
             limit,

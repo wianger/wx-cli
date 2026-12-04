@@ -155,7 +155,9 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         Shutdown => Response::ok(serde_json::json!({ "stopping": true })),
         Sessions {
             limit,
-        } => match query::q_sessions(db, &names_arc, limit).await {
+            unread,
+            filter,
+        } => match query::q_sessions(db, &names_arc, limit, unread, &filter).await {
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
@@ -215,13 +217,6 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
                 Err(e) => Response::err(e.to_string()),
             }
         }
-        Unread {
-            limit,
-            filter,
-        } => match query::q_unread(db, &names_arc, limit, filter).await {
-            Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
-        },
         Members { chat } => match query::q_members(db, &names_arc, &chat).await {
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),

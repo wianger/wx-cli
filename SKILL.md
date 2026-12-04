@@ -116,10 +116,10 @@ wx doctor --json
 wx sessions
 
 # 有未读消息的会话
-wx unread
+wx sessions --unread
 
 # 只看真人（私聊 + 群聊）的未读，过滤公众号与折叠入口
-wx unread --filter private,group
+wx sessions --unread --filter private,group
 
 # 上次检查后的新消息（增量）
 wx new-messages
@@ -138,7 +138,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 `history` / `search` 都支持 `-n` / `--limit` 指定返回条数。默认值只是为了避免一次输出过多，不是硬上限。
 
-`sessions` / `unread` / `history` / `new-messages` 的输出都带 `chat_type` 字段，agent 可据此分流：
+`sessions` / `history` / `new-messages` 的输出都带 `chat_type` 字段，agent 可据此分流：
 
 | 取值 | 含义 | username 特征 |
 |------|------|--------------|
@@ -147,7 +147,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 | `official_account` | 公众号 / 订阅号 / 服务号 / 系统通知 | `gh_*`、`biz_*`、`mphelper`、`qqsafe`、`@opencustomerservicemsg` |
 | `folded` | 折叠入口（订阅号折叠、折叠群聊的聚合条目） | `brandsessionholder`、`@placeholder_foldgroup` |
 
-`wx unread --filter` 支持 `private` / `group` / `official` / `folded` / `all`，逗号分隔多选。默认 `all`。
+`--filter` 支持 `private` / `group` / `official_account` / `folded`，逗号分隔多选，默认全部。
 
 群聊消息里的 `last_sender`、`sender` 会优先显示群昵称（群名片）。如果本地数据库没有群昵称，再回退到联系人备注、微信昵称或 username。
 

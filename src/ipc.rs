@@ -11,6 +11,9 @@ pub enum Request {
     Shutdown,
     Sessions {
         limit: usize,
+        unread: bool,
+        /// 会话类型（见 chat_type_of），空表示全部
+        filter: Vec<String>,
     },
     History {
         chat: String,
@@ -34,11 +37,6 @@ pub enum Request {
     Contacts {
         query: Option<String>,
         limit: usize,
-    },
-    Unread {
-        limit: usize,
-        /// 按会话类型过滤：private / group / official / folded / all，支持多选
-        filter: Option<Vec<String>>,
     },
     Members {
         chat: String,

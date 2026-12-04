@@ -210,8 +210,8 @@ macOS 上补密钥用 `sudo wx init --force --hook-seconds 90`。
 
 ```bash
 wx sessions                                      # 最近 20 个会话
-wx unread                                        # 有未读消息的会话
-wx unread --filter private,group                 # 只看真人未读（过滤公众号/折叠入口）
+wx sessions --unread                             # 有未读消息的会话
+wx sessions --unread --filter private,group      # 只看真人未读（过滤公众号/折叠入口）
 wx new-messages                                  # 上次检查后的新消息（增量）
 wx watch                                         # 一直运行，有新消息就马上输出（--json 每行一个）
 wx history "张三"                                # 最近 50 条记录
