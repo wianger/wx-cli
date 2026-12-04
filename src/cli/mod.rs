@@ -87,7 +87,6 @@ enum Commands {
         /// 消息数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 分页偏移（深 offset 慢；优先用 --after 游标）
         /// 起始时间 YYYY-MM-DD
         #[arg(long)]
         since: Option<String>,
