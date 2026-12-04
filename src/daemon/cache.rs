@@ -188,6 +188,12 @@ impl DbCache {
         )
     }
 
+    /// 加密源（主库, WAL）的 mtime，用来判断内容有没有变。
+    pub fn source_stamp(&self, rel_key: &str) -> (u64, u64) {
+        let path = self.source_path(rel_key);
+        (mtime_nanos(&path), mtime_nanos(&wal_path_for(&path)))
+    }
+
     pub fn key_hex(&self, rel_key: &str) -> Option<String> {
         self.all_keys
             .read()

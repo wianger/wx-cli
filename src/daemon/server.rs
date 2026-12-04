@@ -137,13 +137,8 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
     use super::query;
     use crate::ipc::Request::*;
 
-    // 取 guard → O(1) clone Arc → 立即 drop 锁。后续 await 期间不持有锁，
-    // 多个并发 IPC 请求可以真正并行。Names 本身不可变（由 daemon 启动时
-    // 一次性构建），共享 Arc 即可。
-    let names_arc: Arc<Names> = {
-        let guard = names.read().await;
-        Arc::clone(&*guard)
-    };
+    // 共享 Arc，后续 await 期间不持有锁，多个 IPC 请求可以并行
+    let names_arc = query::fresh_names(db, names).await;
 
     match req {
         Ping => Response::ok(serde_json::json!({ "pong": true })),
@@ -417,13 +412,7 @@ async fn reload_config(
 
     let names_raw = super::query::load_names(db).await.unwrap_or_else(|e| {
         eprintln!("[server] reload: 加载联系人失败: {}", e);
-        Names {
-            map: Default::default(),
-            md5_to_uname: Default::default(),
-            msg_db_keys: Vec::new(),
-            biz_msg_db_keys: Vec::new(),
-            verify_flags: Default::default(),
-        }
+        Names::default()
     });
     let mut new_names = names_raw;
     new_names.msg_db_keys = msg_db_keys.clone();

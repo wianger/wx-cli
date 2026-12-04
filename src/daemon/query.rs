@@ -47,7 +47,7 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
 }
 
 /// 联系人名称缓存
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Names {
     /// username -> display_name
     pub map: HashMap<String, String>,
@@ -59,6 +59,10 @@ pub struct Names {
     pub biz_msg_db_keys: Vec<String>,
     /// username -> contact.verify_flag（0=真人，非 0 通常为公众号/服务号/认证账号）
     pub verify_flags: HashMap<String, i64>,
+    /// 通讯录里的好友和关注的公众号；联系人表的其余部分多是同群的陌生人
+    pub friends: HashSet<String>,
+    /// 读取时 contact.db 的 mtime，变了就要重新读
+    pub contact_stamp: (u64, u64),
 }
 
 #[derive(Debug, Clone)]
@@ -225,31 +229,35 @@ async fn session_last_timestamp(db: &DbCache, username: &str) -> Option<i64> {
 }
 
 /// 加载联系人缓存（从 contact/contact.db）
+const CONTACT_DB: &str = "contact/contact.db";
+
 pub async fn load_names(db: &DbCache) -> Result<Names> {
-    let path = db.get("contact/contact.db").await?;
+    let contact_stamp = db.source_stamp(CONTACT_DB);
     let mut map = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();
-    if let Some(p) = path {
-        let p2 = p.clone();
-        let rows: Vec<(String, String, String, i64)> = tokio::task::spawn_blocking(move || {
-            let conn = Connection::open(&p2).context("打开 contact.db 失败")?;
-            let mut stmt =
-                conn.prepare("SELECT username, nick_name, remark, verify_flag FROM contact")?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1).unwrap_or_default(),
-                        row.get::<_, String>(2).unwrap_or_default(),
-                        row.get::<_, i64>(3).unwrap_or(0),
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok::<_, anyhow::Error>(rows)
-        })
-        .await??;
+    let mut friends = HashSet::new();
+    if let Some((conn, _)) = db.open_query_conn(CONTACT_DB).await? {
+        let rows: Vec<(String, String, String, i64, i64)> =
+            tokio::task::spawn_blocking(move || {
+                let mut stmt = conn.prepare(
+                    "SELECT username, nick_name, remark, verify_flag, flag FROM contact",
+                )?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1).unwrap_or_default(),
+                            row.get::<_, String>(2).unwrap_or_default(),
+                            row.get::<_, i64>(3).unwrap_or(0),
+                            row.get::<_, i64>(4).unwrap_or(0),
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok::<_, anyhow::Error>(rows)
+            })
+            .await??;
 
-        for (uname, nick, remark, vf) in rows {
+        for (uname, nick, remark, vf, flag) in rows {
             let display = if !remark.is_empty() {
                 remark
             } else if !nick.is_empty() {
@@ -257,6 +265,9 @@ pub async fn load_names(db: &DbCache) -> Result<Names> {
             } else {
                 uname.clone()
             };
+            if flag & 1 != 0 {
+                friends.insert(uname.clone());
+            }
             verify_flags.insert(uname.clone(), vf);
             map.insert(uname, display);
         }
@@ -273,6 +284,8 @@ pub async fn load_names(db: &DbCache) -> Result<Names> {
         msg_db_keys: Vec::new(),
         biz_msg_db_keys: Vec::new(),
         verify_flags,
+        friends,
+        contact_stamp,
     })
 }
 
@@ -1227,24 +1240,44 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
 
 // ─── 内部辅助函数 ────────────────────────────────────────────────────────────
 
+/// 当前的联系人；contact.db 有变化（新好友、改备注）时先重新读取。
+pub async fn fresh_names(
+    db: &DbCache,
+    names: &tokio::sync::RwLock<Arc<Names>>,
+) -> Arc<Names> {
+    let current = Arc::clone(&*names.read().await);
+    if current.contact_stamp == db.source_stamp(CONTACT_DB) {
+        return current;
+    }
+    match load_names(db).await {
+        Ok(mut new) => {
+            let mut guard = names.write().await;
+            new.msg_db_keys = guard.msg_db_keys.clone();
+            new.biz_msg_db_keys = guard.biz_msg_db_keys.clone();
+            *guard = Arc::new(new);
+            Arc::clone(&*guard)
+        }
+        Err(e) => {
+            eprintln!("[daemon] 重新加载联系人失败，沿用旧的: {:#}", e);
+            current
+        }
+    }
+}
+
 /// 把用户输入的聊天名（或 username）换成 username；找不到、对得上多个时报错。
 async fn resolve_username(db: &DbCache, names: &Names, chat: &str) -> Result<String> {
     if names.map.contains_key(chat) || chat.contains("@chatroom") || chat.starts_with("wxid_") {
         return Ok(chat.to_string());
     }
     let sessions = session_timestamps(db).await.unwrap_or_default();
-    pick_username(chat, &names.map, &sessions.into_iter().collect())
+    pick_username(chat, names, &sessions.into_iter().collect())
 }
 
-/// 联系人表里还有上万个没聊过的人（同群成员等），所以优先看聊天列表 `sessions`。
-fn pick_username(
-    chat: &str,
-    names: &HashMap<String, String>,
-    sessions: &HashMap<String, i64>,
-) -> Result<String> {
+/// 联系人表里还有上万个同群的陌生人，所以优先看好友和聊天列表 `sessions`。
+fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> Result<String> {
     let low = chat.to_lowercase();
     let (mut exact, mut partial) = (Vec::new(), Vec::new());
-    for (uname, display) in names {
+    for (uname, display) in &names.map {
         let display = display.to_lowercase();
         if display == low {
             exact.push(uname);
@@ -1252,12 +1285,12 @@ fn pick_username(
             partial.push(uname);
         }
     }
-    let chatted = |uname: &&String| sessions.contains_key(*uname);
+    let known = |uname: &&String| names.friends.contains(*uname) || sessions.contains_key(*uname);
 
-    let mut found: Vec<&String> = exact.iter().copied().filter(chatted).collect();
+    let mut found: Vec<&String> = exact.iter().copied().filter(known).collect();
     if found.is_empty() {
-        // 没聊过的同名者，和聊过的、名字里包含它的，都可能是要找的人
-        found = partial.iter().copied().filter(chatted).collect();
+        // 同名的陌生人，和名字里包含它的熟人，都可能是要找的人
+        found = partial.iter().copied().filter(known).collect();
         found.extend(exact);
     }
     if found.is_empty() {
@@ -1269,13 +1302,13 @@ fn pick_username(
         [one] => Ok(one.to_string()),
         _ => {
             found.sort_by_key(|u| (std::cmp::Reverse(sessions.get(*u)), u.as_str()));
-            let mut msg = format!("“{}”对得上 {} 个聊天，请改用完整名字或 username：", chat, found.len());
+            let mut msg = format!("“{}”对得上 {} 个，请改用完整名字或 username：", chat, found.len());
             for uname in found.iter().take(10) {
                 let last = match sessions.get(*uname) {
                     Some(ts) => format!("最近消息 {}", fmt_time(*ts, "%Y-%m-%d")),
                     None => "没聊过".into(),
                 };
-                msg += &format!("\n  {}  {}  {}", names[*uname], uname, last);
+                msg += &format!("\n  {}  {}  {}", names.display(uname), uname, last);
             }
             if found.len() > 10 {
                 msg += "\n  …";
@@ -1290,24 +1323,28 @@ mod pick_username_tests {
     use super::*;
 
     #[test]
-    fn prefers_chats_and_refuses_to_guess() {
-        let names: HashMap<String, String> = [
+    fn prefers_friends_and_chats_and_refuses_to_guess() {
+        let map = [
             ("zw1", "张伟"), ("zw2", "张伟"), ("zw3", "张伟（财务）"),
-            ("li1", "李雷"), ("li2", "李雷"),
+            ("li1", "李雷"), ("li2", "李雷"), ("hmm", "韩梅梅"), ("h2", "韩梅梅"),
             ("f1", "读书会"), ("f2", "读书会筹备"), ("s1", "陌生人甲"),
-        ]
-        .map(|(u, d)| (u.to_string(), d.to_string()))
-        .into();
-        let sessions = ["zw1", "zw3", "li1", "li2", "f2"].map(|u| (u.to_string(), 1)).into();
+        ];
+        let names = Names {
+            map: map.map(|(u, d)| (u.to_string(), d.to_string())).into(),
+            friends: ["hmm", "li2"].map(String::from).into(),
+            ..Default::default()
+        };
+        let sessions = ["zw1", "zw3", "li1", "f2"].map(|u| (u.to_string(), 1)).into();
         let pick = |chat| pick_username(chat, &names, &sessions).map_err(|e| e.to_string());
 
-        assert_eq!(pick("张伟").unwrap(), "zw1"); // 同名的 zw2 没聊过
+        assert_eq!(pick("张伟").unwrap(), "zw1"); // 同名的 zw2 是陌生人
+        assert_eq!(pick("韩梅梅").unwrap(), "hmm"); // 好友，没有聊天
         assert_eq!(pick("财务").unwrap(), "zw3");
         assert_eq!(pick("陌生").unwrap(), "s1");
         let err = pick("李雷").unwrap_err();
         assert!(err.contains("li1") && err.contains("li2"), "{err}");
         assert!(pick("张").unwrap_err().contains("2 个"));
-        assert!(pick("读书会").unwrap_err().contains("2 个")); // 同名的没聊过，聊过的只是包含
+        assert!(pick("读书会").unwrap_err().contains("2 个"));
         assert!(pick("王五").unwrap_err().contains("找不到"));
     }
 }
@@ -1430,6 +1467,7 @@ mod message_loss_tests {
         root: std::path::PathBuf,
         msg: Connection,
         session: Connection,
+        contact: Connection,
         db: DbCache,
         names: Names,
     }
@@ -1450,12 +1488,13 @@ mod message_loss_tests {
                 conn
             };
             let (msg, session) = (open(MSG, "WAL"), open(SESSION, "DELETE"));
+            let contact = open(CONTACT_DB, "WAL");
             session
                 .execute_batch(
                     "CREATE TABLE SessionTable(username TEXT PRIMARY KEY, last_timestamp INTEGER)",
                 )
                 .unwrap();
-            let keys = [MSG, SESSION].map(|k| (k.to_string(), KEY.to_string()));
+            let keys = [MSG, SESSION, CONTACT_DB].map(|k| (k.to_string(), KEY.to_string()));
             let db = DbCache::with_dirs(
                 root.join("db"),
                 root.join("cache"),
@@ -1466,12 +1505,10 @@ mod message_loss_tests {
             .unwrap();
             let names = Names {
                 map: HashMap::from([("a".to_string(), "a".to_string())]),
-                md5_to_uname: HashMap::new(),
                 msg_db_keys: vec![MSG.to_string()],
-                biz_msg_db_keys: Vec::new(),
-                verify_flags: HashMap::new(),
+                ..Default::default()
             };
-            Self { root, msg, session, db, names }
+            Self { root, msg, session, contact, db, names }
         }
 
         fn add(&self, user: &str, ts: i64, text: &str) {
@@ -1609,6 +1646,32 @@ mod message_loss_tests {
             by_offset.splice(0..0, texts(&page(offset, None, None).await));
         }
         assert_eq!(by_offset, all);
+    }
+
+    /// 启动后新加的好友、改过的备注，不重启也要认得。
+    #[tokio::test]
+    async fn contacts_are_reloaded_after_change() {
+        let f = Fixture::new("contacts").await;
+        let names = tokio::sync::RwLock::new(std::sync::Arc::new(f.names.clone()));
+        f.contact
+            .execute_batch(
+                "CREATE TABLE contact(username, nick_name, remark, verify_flag, flag);
+                 INSERT INTO contact VALUES ('wxid_1', '小明', '', 0, 1);",
+            )
+            .unwrap();
+        assert_eq!(fresh_names(&f.db, &names).await.display("wxid_1"), "小明");
+        f.contact
+            .execute_batch(
+                "UPDATE contact SET remark = '明哥';
+                 INSERT INTO contact VALUES ('wxid_2', '小红', '', 0, 1);",
+            )
+            .unwrap();
+        let now = fresh_names(&f.db, &names).await;
+        assert_eq!((now.display("wxid_1"), now.display("wxid_2")), ("明哥".into(), "小红".into()));
+        assert_eq!(now.msg_db_keys, [MSG]);
+        // 没有变化时不重新读
+        let again = fresh_names(&f.db, &names).await;
+        assert!(std::sync::Arc::ptr_eq(&now, &again));
     }
 
     /// 聊天很多、单个群消息也很多时都不能漏；没显示完要说明。
