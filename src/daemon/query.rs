@@ -4019,7 +4019,7 @@ pub async fn q_sns_feed(
     // 真正作者只在 XML <username> 里。SQL 层 `user_name = ?` 会把这部分提前漏掉，
     // 让 parse_post_xml 的 fallback 失效。所以扫全表 → parse → 用 ParsedPost.author_username 过滤。
     // (createTime 也不是列，本来就要扫全表 parse XML 才能正确按时间排序。)
-    let parsed: Vec<ParsedPost> = tokio::task::spawn_blocking(move || {
+    let (parsed, newest): (Vec<ParsedPost>, i64) = tokio::task::spawn_blocking(move || {
         let sql = "SELECT tid, user_name, content FROM SnsTimeLine ORDER BY tid DESC";
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], |row| Ok((
@@ -4030,6 +4030,7 @@ pub async fn q_sns_feed(
 
         let mut scanned = 0usize;
         let mut out: Vec<ParsedPost> = Vec::new();
+        let mut newest = 0;
         for row in rows {
             scanned += 1;
             if scanned > SNS_MAX_SCAN {
@@ -4041,6 +4042,7 @@ pub async fn q_sns_feed(
             }
             let (tid, uname, content) = row?;
             let p = parse_post_xml(tid, &uname, &content);
+            newest = newest.max(p.create_time);
             if let Some(u) = user_uname.as_ref() { if &p.author_username != u { continue; } }
             if !p.content.to_lowercase().contains(&keyword) { continue; }
             if let Some(s) = since { if p.create_time < s { continue; } }
@@ -4051,7 +4053,7 @@ pub async fn q_sns_feed(
         // 所以要先收齐全部匹配的、按 create_time 排序，再 truncate —— 否则会丢帖。
         out.sort_by_key(|p| std::cmp::Reverse(p.create_time));
         out.truncate(limit);
-        Ok::<_, anyhow::Error>(out)
+        Ok::<_, anyhow::Error>((out, newest))
     }).await??;
 
     let posts: Vec<Value> = parsed
@@ -4059,7 +4061,16 @@ pub async fn q_sns_feed(
         .map(|p| post_to_value(p, names))
         .collect();
     let total = posts.len();
-    Ok(json!({ "posts": posts, "total": total }))
+    // 微信只在打开朋友圈时下载，所以要说明本地的有多新
+    let newest_time = fmt_time(newest, "%Y-%m-%d %H:%M");
+    let mut out = json!({ "latest_local_post": newest_time, "posts": posts, "total": total });
+    if chrono::Utc::now().timestamp() - newest > STALE_SECS {
+        out["warning"] = json!(format!(
+            "本地最新的朋友圈是 {} 的，想看更新的要先在电脑微信里打开朋友圈翻一翻",
+            newest_time
+        ));
+    }
+    Ok(out)
 }
 
 // ─── 公众号文章查询 ───────────────────────────────────────────────────────────
