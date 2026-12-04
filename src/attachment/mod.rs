@@ -14,6 +14,7 @@
 pub mod attachment_id;
 pub mod decoder;
 pub mod resolver;
+#[cfg_attr(target_os = "linux", allow(dead_code))] // Linux 上还不支持提取图片密钥
 pub mod image_key;
 
 pub use attachment_id::{AttachmentId, AttachmentKind};

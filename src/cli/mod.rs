@@ -20,7 +20,6 @@ pub mod sessions;
 pub mod sns_feed;
 pub mod sns_notifications;
 pub mod sns_search;
-pub mod stats;
 pub mod timeline;
 pub mod transport;
 pub mod unread;
@@ -197,20 +196,6 @@ enum Commands {
         /// 显示数量上限
         #[arg(short = 'n', long, default_value = "200")]
         limit: usize,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 聊天统计分析
-    Stats {
-        /// 聊天对象名称（支持模糊匹配）
-        chat: String,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -569,21 +554,6 @@ fn dispatch(cli: Cli) -> Result<()> {
         Commands::Members { chat, json } => members::cmd_members(chat, json),
         Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(
             limit,
-            OutputOpts {
-                json,
-                with_meta: base_with_meta,
-                debug_source: base_debug_source,
-            },
-        ),
-        Commands::Stats {
-            chat,
-            since,
-            until,
-            json,
-        } => stats::cmd_stats(
-            chat,
-            since,
-            until,
             OutputOpts {
                 json,
                 with_meta: base_with_meta,

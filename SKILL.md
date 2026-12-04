@@ -139,7 +139,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 `history` / `search` / `export` 都支持 `-n` / `--limit` 指定返回条数。默认值只是为了避免一次输出过多，不是硬上限。
 
-`sessions` / `unread` / `history` / `new-messages` / `stats` 的输出都带 `chat_type` 字段，agent 可据此分流：
+`sessions` / `unread` / `history` / `new-messages` 的输出都带 `chat_type` 字段，agent 可据此分流：
 
 | 取值 | 含义 | username 特征 |
 |------|------|--------------|
@@ -150,11 +150,11 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 `wx unread --filter` 支持 `private` / `group` / `official` / `folded` / `all`，逗号分隔多选。默认 `all`。
 
-群聊消息里的 `last_sender`、`sender` 和 `stats.top_senders` 会优先显示群昵称（群名片）。如果本地数据库没有群昵称，再回退到联系人备注、微信昵称或 username。
+群聊消息里的 `last_sender`、`sender` 会优先显示群昵称（群名片）。如果本地数据库没有群昵称，再回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` / `attachments` 和 `stats.top_senders` 在群上下文里同时输出稳定身份三件套：`sender_username`（稳定 wxid，用来区分同名成员）/ `sender_contact_display`（备注 > 昵称 > wxid 兜底）/ `sender_group_nickname`（群名片，等价于 `sender` 的来源，免去再做字符串解析）。当 wxid 解析不到时，这三字段不会输出，避免空字符串污染下游过滤。
+`history` / `search` / `new-messages` / `attachments`在群上下文里同时输出稳定身份三件套：`sender_username`（稳定 wxid，用来区分同名成员）/ `sender_contact_display`（备注 > 昵称 > wxid 兜底）/ `sender_group_nickname`（群名片，等价于 `sender` 的来源，免去再做字符串解析）。当 wxid 解析不到时，这三字段不会输出，避免空字符串污染下游过滤。
 
-`sessions` / `unread` / `history` / `search` / `new-messages` / `stats` / `attachments` 的 stdout 现在统一是 wrapper：
+`sessions` / `unread` / `history` / `search` / `new-messages` / `attachments` 的 stdout 现在统一是 wrapper：
 
 ```json
 {
@@ -285,7 +285,7 @@ V2 image key 提取（macOS / Windows 自动；Linux 暂不支持）：
 - macOS：`kvcomm` cache（`key_<uin>_*.statistic` 文件名取 uin → `md5(str(uin) + wxid)[:16]`）+ brute-force fallback；`xor_key = uin & 0xff`
 - Windows：扫 `Weixin.exe` 内存匹配 `[A-Za-z0-9]{32|16}` 候选，按 V2 template ciphertext-block 反验
 
-### 收藏与统计
+### 收藏
 
 ```bash
 # 全部收藏
@@ -296,10 +296,6 @@ wx favorites --type image
 
 # 搜索收藏内容
 wx favorites --query "关键词"
-
-# 聊天统计（发言人、消息类型、活跃时段）
-wx stats "AI群"
-wx stats "AI群" --since 2026-01-01
 ```
 
 ### 导出

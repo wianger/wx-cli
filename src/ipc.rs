@@ -60,13 +60,6 @@ pub enum Request {
         with_meta: bool,
         debug_source: bool,
     },
-    Stats {
-        chat: String,
-        since: Option<i64>,
-        until: Option<i64>,
-        with_meta: bool,
-        debug_source: bool,
-    },
     Favorites {
         limit: usize,
         /// 类型过滤：1=文本,2=图片,5=文章,19=名片,20=视频
