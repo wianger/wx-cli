@@ -8,19 +8,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS,
-};
 use windows::Win32::System::Memory::{
     VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READWRITE,
     PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOCACHE, PAGE_NOACCESS, PAGE_READWRITE,
     PAGE_WRITECOMBINE, PAGE_WRITECOPY,
 };
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 
 use crate::config;
+use crate::scanner::windows::scan_wechat_processes;
 
 use super::{
     ascii_alnum_candidates, attach_root_for_db_dir, configured_db_dir_for_wxid,
@@ -76,53 +73,16 @@ fn derive_key_for_paths(attach_dir: &std::path::Path) -> Result<ImageKeyMaterial
         .map(|(key, _, _)| key)
         .unwrap_or(0x88);
 
-    let pid = find_wechat_pid().context("找不到 Weixin.exe 进程，请确认微信正在运行")?;
-    let process = unsafe {
-        OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid)
-            .context("OpenProcess 失败，请以管理员权限运行")?
-    };
-
-    let aes_key = scan_memory_for_key(process, &templates);
-    unsafe {
-        let _ = CloseHandle(process);
-    }
+    let aes_key = scan_wechat_processes(|process| scan_memory_for_key(process, &templates))?
+        .context("微信进程内存里没有找到可验证的 V2 AES key")?;
 
     Ok(ImageKeyMaterial {
-        aes_key: aes_key?,
+        aes_key,
         xor_key,
     })
 }
 
-fn find_wechat_pid() -> Option<u32> {
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()? };
-    let mut entry = PROCESSENTRY32 {
-        dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32,
-        ..Default::default()
-    };
-
-    unsafe {
-        if Process32First(snapshot, &mut entry).is_err() {
-            let _ = CloseHandle(snapshot);
-            return None;
-        }
-        loop {
-            let name =
-                std::ffi::CStr::from_ptr(entry.szExeFile.as_ptr() as *const i8).to_string_lossy();
-            if name.eq_ignore_ascii_case("Weixin.exe") {
-                let pid = entry.th32ProcessID;
-                let _ = CloseHandle(snapshot);
-                return Some(pid);
-            }
-            if Process32Next(snapshot, &mut entry).is_err() {
-                break;
-            }
-        }
-        let _ = CloseHandle(snapshot);
-    }
-    None
-}
-
-fn scan_memory_for_key(process: HANDLE, templates: &[[u8; 16]]) -> Result<[u8; 16]> {
+fn scan_memory_for_key(process: HANDLE, templates: &[[u8; 16]]) -> Option<[u8; 16]> {
     let mut seen = HashSet::<[u8; 16]>::new();
     let mut address = 0usize;
 
@@ -143,8 +103,8 @@ fn scan_memory_for_key(process: HANDLE, templates: &[[u8; 16]]) -> Result<[u8; 1
         let base = mbi.BaseAddress as usize;
         let size = mbi.RegionSize;
         if mbi.State == MEM_COMMIT && is_candidate_page(mbi.Protect.0) && size <= MAX_REGION_SIZE {
-            if let Some(aes_key) = scan_region(process, base, size, templates, &mut seen)? {
-                return Ok(aes_key);
+            if let Some(aes_key) = scan_region(process, base, size, templates, &mut seen) {
+                return Some(aes_key);
             }
         }
 
@@ -154,7 +114,7 @@ fn scan_memory_for_key(process: HANDLE, templates: &[[u8; 16]]) -> Result<[u8; 1
         }
     }
 
-    bail!("Windows 进程内存里没有找到可验证的 V2 AES key")
+    None
 }
 
 fn scan_region(
@@ -163,7 +123,7 @@ fn scan_region(
     size: usize,
     templates: &[[u8; 16]],
     seen: &mut HashSet<[u8; 16]>,
-) -> Result<Option<[u8; 16]>> {
+) -> Option<[u8; 16]> {
     let overlap = 31usize;
     let mut offset = 0usize;
 
@@ -187,7 +147,7 @@ fn scan_region(
         if ok && bytes_read > 0 {
             buf.truncate(bytes_read);
             if let Some(key) = scan_candidate_buffer(&buf, templates, seen) {
-                return Ok(Some(key));
+                return Some(key);
             }
         }
 
@@ -198,7 +158,7 @@ fn scan_region(
         };
     }
 
-    Ok(None)
+    None
 }
 
 fn scan_candidate_buffer(

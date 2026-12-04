@@ -5,7 +5,7 @@
 /// - OpenProcess: 获取进程句柄（需要 PROCESS_VM_READ | PROCESS_QUERY_INFORMATION）
 /// - VirtualQueryEx: 枚举内存区域
 /// - ReadProcessMemory: 读取内存内容
-use anyhow::{Context, Result};
+use anyhow::{bail, Result};
 use std::path::Path;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
@@ -24,60 +24,76 @@ use super::{
 
 const CHUNK_SIZE: usize = 2 * 1024 * 1024;
 
-/// 查找 Weixin.exe 进程 PID
-pub(crate) fn find_wechat_pid() -> Option<u32> {
-    // SAFETY: CreateToolhelp32Snapshot 标准 Windows API
-    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()? };
-
-    let mut entry = PROCESSENTRY32 {
-        dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32,
-        ..Default::default()
-    };
-
-    // SAFETY: Process32First/Process32Next 标准快照遍历
+/// 所有 Weixin.exe 进程的 PID（主进程、子进程、多开的账号都叫这个名字）
+pub(crate) fn find_wechat_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
+    // SAFETY: 标准的进程快照遍历
     unsafe {
-        if Process32First(snap, &mut entry).is_err() {
-            let _ = CloseHandle(snap);
-            return None;
-        }
-        loop {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32 {
+            dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut next = Process32First(snap, &mut entry);
+        while next.is_ok() {
             let name =
                 std::ffi::CStr::from_ptr(entry.szExeFile.as_ptr() as *const i8).to_string_lossy();
             if name.eq_ignore_ascii_case("Weixin.exe") {
-                let pid = entry.th32ProcessID;
-                let _ = CloseHandle(snap);
-                return Some(pid);
+                pids.push(entry.th32ProcessID);
             }
-            if Process32Next(snap, &mut entry).is_err() {
-                break;
-            }
+            next = Process32Next(snap, &mut entry);
         }
         let _ = CloseHandle(snap);
     }
-    None
+    pids
+}
+
+/// 依次打开每个微信进程交给 `scan`，直到它返回 Some；一个都打不开时报错。
+pub(crate) fn scan_wechat_processes<T>(
+    mut scan: impl FnMut(HANDLE) -> Option<T>,
+) -> Result<Option<T>> {
+    let pids = find_wechat_pids();
+    if pids.is_empty() {
+        bail!("找不到 Weixin.exe 进程，请确认微信正在运行");
+    }
+    let mut opened = false;
+    for pid in pids {
+        // SAFETY: 只请求读取权限，用完即关闭
+        let process =
+            unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid) };
+        let Ok(process) = process else {
+            continue;
+        };
+        opened = true;
+        let found = scan(process);
+        unsafe {
+            let _ = CloseHandle(process);
+        }
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    if !opened {
+        bail!("OpenProcess 失败，请以管理员权限运行");
+    }
+    Ok(None)
 }
 
 pub fn scan_keys(db_dir: &Path) -> Result<Vec<KeyEntry>> {
-    let pid = find_wechat_pid().context("找不到 Weixin.exe 进程，请确认微信正在运行")?;
-    eprintln!("WeChat PID: {}", pid);
-
-    // SAFETY: OpenProcess 请求读取权限
-    let process = unsafe {
-        OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid)
-            .context("OpenProcess 失败，请以管理员权限运行")?
-    };
-
     let db_salts = collect_db_salts(db_dir);
     eprintln!("找到 {} 个加密数据库", db_salts.len());
 
     eprintln!("扫描进程内存...");
-    let raw_keys = scan_memory(process)?;
-    eprintln!("找到 {} 个候选密钥", raw_keys.len());
-
-    // SAFETY: 关闭进程句柄
-    unsafe {
-        let _ = CloseHandle(process);
-    }
+    let mut raw_keys = Vec::new();
+    let mut processes = 0;
+    scan_wechat_processes(|process| {
+        processes += 1;
+        scan_memory(process, &mut raw_keys);
+        None::<()>
+    })?;
+    eprintln!("扫描了 {} 个微信进程，找到 {} 个候选密钥", processes, raw_keys.len());
 
     let entries = match_raw_keys(db_dir, &raw_keys, &db_salts);
     eprintln!(
@@ -89,8 +105,7 @@ pub fn scan_keys(db_dir: &Path) -> Result<Vec<KeyEntry>> {
     Ok(entries)
 }
 
-fn scan_memory(process: HANDLE) -> Result<Vec<(String, String)>> {
-    let mut results: Vec<(String, String)> = Vec::new();
+fn scan_memory(process: HANDLE, results: &mut Vec<(String, String)>) {
     let mut addr: usize = 0;
 
     loop {
@@ -114,7 +129,7 @@ fn scan_memory(process: HANDLE) -> Result<Vec<(String, String)>> {
         // 只扫描已提交的可读可写页面（含 WRITECOPY / EXECUTE_*WRITE*；见
         // `is_writable_readable_page`，从 old-main #54 捞回）。
         if mbi.State == MEM_COMMIT && is_writable_readable_page(mbi.Protect.0) {
-            scan_region(process, base, region_size, &mut results);
+            scan_region(process, base, region_size, results);
         }
 
         addr = base.saturating_add(region_size);
@@ -122,8 +137,6 @@ fn scan_memory(process: HANDLE) -> Result<Vec<(String, String)>> {
             break; // overflow
         }
     }
-
-    Ok(results)
 }
 
 fn scan_region(process: HANDLE, base: usize, size: usize, results: &mut Vec<(String, String)>) {

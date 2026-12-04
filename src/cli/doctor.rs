@@ -342,7 +342,9 @@ fn format_missing_preview(items: &[scanner::MissingDb], max: usize) -> String {
 }
 
 #[cfg(windows)]
-use crate::scanner::windows::find_wechat_pid;
+fn find_wechat_pid() -> Option<u32> {
+    crate::scanner::windows::find_wechat_pids().first().copied()
+}
 
 #[cfg(not(windows))]
 fn find_wechat_pid() -> Option<u32> {
