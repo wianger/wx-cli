@@ -108,7 +108,7 @@ jobs:
           $wx = Join-Path $installDir 'wx.exe'
           & $wx --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $uninstall = Start-Process -FilePath $wx -ArgumentList 'uninstall' -WindowStyle Hidden -Wait -PassThru
+          $uninstall = Start-Process -FilePath $wx -ArgumentList 'uninstall', '--yes' -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $wx)) {
             throw 'wx uninstall did not remove the installed executable.'
           }
