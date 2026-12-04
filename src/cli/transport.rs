@@ -165,6 +165,7 @@ fn start_daemon() -> Result<()> {
             .and_then(|f| f.try_clone().map(|g| (f, g)))
             .map(|(f, g)| (std::process::Stdio::from(f), std::process::Stdio::from(g)))
             .unwrap_or_else(|_| (std::process::Stdio::null(), std::process::Stdio::null()));
+        disinherit_std_handles();
         let child = std::process::Command::new(&exe)
             .env("WX_DAEMON_MODE", "1")
             .stdin(std::process::Stdio::null())
@@ -191,6 +192,26 @@ fn start_daemon() -> Result<()> {
         STARTUP_TIMEOUT_SECS,
         config::log_path().display()
     )
+}
+
+/// Windows 启动子进程时会把所有可继承句柄都传下去，包括调用方接在本进程 stdout 上的管道。
+/// daemon 长期运行，管道就一直不关，读取 `wx` 输出的脚本会永远等不到 EOF。
+#[cfg(windows)]
+fn disinherit_std_handles() {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{
+        SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT,
+    };
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: 只修改本进程标准句柄的继承标志；句柄无效时调用失败，忽略即可。
+        let _ = unsafe {
+            SetHandleInformation(HANDLE(handle), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))
+        };
+    }
 }
 
 fn write_pid_file(pid: u32, exe: &Path) -> Result<()> {
