@@ -5575,7 +5575,22 @@ pub async fn q_extract(
             None => V2KeyMaterial::default(),
         };
 
-        let decoded = decoder::dispatch(&dat_bytes, v2_key)?;
+        let mut decoded = decoder::dispatch(&dat_bytes, v2_key)?;
+        let mut note = None;
+        if decoded.format == "hevc" {
+            match decoder::wxgf::to_jpg(&decoded.data) {
+                Ok(jpg) => {
+                    decoded.data = jpg;
+                    decoded.format = "jpg";
+                }
+                Err(e) => {
+                    note = Some(format!(
+                        "这张图是微信的 wxgf 格式，没能转成 jpg，导出的是原文件，看图软件打不开。{:#}",
+                        e
+                    ))
+                }
+            }
+        }
 
         // 写盘
         std::fs::write(&output_path2, &decoded.data)
@@ -5594,6 +5609,7 @@ pub async fn q_extract(
             "output_size": decoded.data.len(),
             "format": decoded.format,
             "decoder": decoded.decoder,
+            "note": note,
         }))
     })
     .await??;
