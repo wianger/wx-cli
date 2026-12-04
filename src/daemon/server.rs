@@ -239,50 +239,6 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             Ok(v) => Response::ok(v),
             Err(e) => Response::err(e.to_string()),
         },
-        SnsNotifications {
-            limit,
-            since,
-            until,
-            include_read,
-        } => {
-            match query::q_sns_notifications(db, &names_arc, limit, since, until, include_read)
-                .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
-        SnsFeed {
-            limit,
-            since,
-            until,
-            user,
-        } => match query::q_sns_feed(db, &names_arc, limit, since, until, user.as_deref()).await {
-            Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
-        },
-        SnsSearch {
-            keyword,
-            limit,
-            since,
-            until,
-            user,
-        } => {
-            match query::q_sns_search(
-                db,
-                &names_arc,
-                &keyword,
-                limit,
-                since,
-                until,
-                user.as_deref(),
-            )
-            .await
-            {
-                Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
-            }
-        }
         BizArticles {
             limit,
             account,
@@ -292,6 +248,25 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         } => {
             match query::q_biz_articles(db, &names_arc, limit, account, since, until, unread).await
             {
+                Ok(v) => Response::ok(v),
+                Err(e) => Response::err(e.to_string()),
+            }
+        }
+        Sns {
+            keyword,
+            user,
+            notifications,
+            limit,
+            since,
+            until,
+        } => {
+            let result = if notifications {
+                query::q_sns_notifications(db, &names_arc, limit, since, until).await
+            } else {
+                let (keyword, user) = (keyword.as_deref(), user.as_deref());
+                query::q_sns_feed(db, &names_arc, keyword, limit, since, until, user).await
+            };
+            match result {
                 Ok(v) => Response::ok(v),
                 Err(e) => Response::err(e.to_string()),
             }

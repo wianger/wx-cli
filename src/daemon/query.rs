@@ -3648,7 +3648,6 @@ pub async fn q_sns_notifications(
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
-    include_read: bool,
 ) -> Result<Value> {
     let conn = db.open_required("sns/sns.db").await?;
 
@@ -3656,9 +3655,6 @@ pub async fn q_sns_notifications(
     let rows: Vec<Row> = tokio::task::spawn_blocking(move || {
         let mut clauses: Vec<&str> = Vec::new();
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-        if !include_read {
-            clauses.push("is_unread = 1");
-        }
         if let Some(s) = since {
             clauses.push("create_time >= ?");
             params.push(Box::new(s));
@@ -4004,6 +4000,7 @@ fn post_to_value(p: ParsedPost, names: &Names) -> Value {
 pub async fn q_sns_feed(
     db: &Db,
     names: &Names,
+    keyword: Option<&str>,
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
@@ -4016,6 +4013,8 @@ pub async fn q_sns_feed(
         Some(q) => Some(resolve_username(db, names, q).await?),
         None => None,
     };
+
+    let keyword = keyword.unwrap_or("").to_lowercase();
 
     // user 过滤不在 SQL 层做：SnsTimeLine.user_name 列对部分（转发）帖子是空，
     // 真正作者只在 XML <username> 里。SQL 层 `user_name = ?` 会把这部分提前漏掉，
@@ -4036,7 +4035,7 @@ pub async fn q_sns_feed(
             scanned += 1;
             if scanned > SNS_MAX_SCAN {
                 eprintln!(
-                    "[sns_feed] scan 超过硬上限 {}，结果可能不完整。建议加 --user / --since 缩小范围。",
+                    "[sns] scan 超过硬上限 {}，结果可能不完整。建议加 --user / --since 缩小范围。",
                     SNS_MAX_SCAN
                 );
                 break;
@@ -4044,6 +4043,7 @@ pub async fn q_sns_feed(
             let (tid, uname, content) = row?;
             let p = parse_post_xml(tid, &uname, &content);
             if let Some(u) = user_uname.as_ref() { if &p.author_username != u { continue; } }
+            if !p.content.to_lowercase().contains(&keyword) { continue; }
             if let Some(s) = since { if p.create_time < s { continue; } }
             if let Some(u) = until { if p.create_time > u { continue; } }
             out.push(p);
@@ -4061,78 +4061,6 @@ pub async fn q_sns_feed(
         .collect();
     let total = posts.len();
     Ok(json!({ "posts": posts, "total": total }))
-}
-
-/// 搜索朋友圈全文：在 contentDesc（正文）里匹配 keyword，可叠加时间 / 作者过滤。
-pub async fn q_sns_search(
-    db: &Db,
-    names: &Names,
-    keyword: &str,
-    limit: usize,
-    since: Option<i64>,
-    until: Option<i64>,
-    user: Option<&str>,
-) -> Result<Value> {
-    if keyword.trim().is_empty() {
-        anyhow::bail!("搜索关键词不能为空");
-    }
-    let conn = db.open_required("sns/sns.db").await?;
-
-    let limit = limit.min(SNS_MAX_LIMIT);
-    let user_uname = match user {
-        Some(q) => Some(resolve_username(db, names, q).await?),
-        None => None,
-    };
-
-    // SQL LIKE 在 content 上粗筛 keyword（这步省掉绝大多数行的 XML parse 开销）。
-    // user 不在 SQL 层过滤，原因同 q_sns_feed：SnsTimeLine.user_name 列对部分（转发）
-    // 帖子为空，真实作者只在 XML <username> 里。
-    let like_pattern = format!("%{}%", escape_like_pattern(keyword));
-    let keyword_owned = keyword.to_string();
-
-    let parsed: Vec<ParsedPost> = tokio::task::spawn_blocking(move || {
-        let sql = "SELECT tid, user_name, content FROM SnsTimeLine \
-                   WHERE content LIKE ? ESCAPE '\\' ORDER BY tid DESC";
-        let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map([&like_pattern], |row| Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1).unwrap_or_default(),
-            row.get::<_, String>(2).unwrap_or_default(),
-        )))?;
-
-        let needle = keyword_owned.to_lowercase();
-        let mut scanned = 0usize;
-        let mut out: Vec<ParsedPost> = Vec::new();
-        for row in rows {
-            scanned += 1;
-            if scanned > SNS_MAX_SCAN {
-                eprintln!(
-                    "[sns_search] scan 超过硬上限 {}，结果可能不完整。建议缩小 keyword 或加 --user / --since。",
-                    SNS_MAX_SCAN
-                );
-                break;
-            }
-            let (tid, uname, content) = row?;
-            let desc = extract_xml_text(&content, "contentDesc").unwrap_or_default();
-            if !desc.to_lowercase().contains(&needle) { continue; }
-
-            let p = parse_post_xml(tid, &uname, &content);
-            if let Some(u) = user_uname.as_ref() { if &p.author_username != u { continue; } }
-            if let Some(s) = since { if p.create_time < s { continue; } }
-            if let Some(u) = until { if p.create_time > u { continue; } }
-            out.push(p);
-        }
-        out.sort_by_key(|p| std::cmp::Reverse(p.create_time));
-        out.truncate(limit);
-        Ok::<_, anyhow::Error>(out)
-    }).await??;
-
-    let posts: Vec<Value> = parsed
-        .into_iter()
-        .map(|p| post_to_value(p, names))
-        .collect();
-    let total = posts.len();
-    Ok(json!({ "keyword": keyword, "posts": posts, "total": total }))
 }
 
 // ─── 公众号文章查询 ───────────────────────────────────────────────────────────

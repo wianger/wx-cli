@@ -55,22 +55,6 @@ pub enum Request {
         /// 内容关键词搜索
         query: Option<String>,
     },
-    /// 朋友圈互动通知（点赞 + 评论）
-    SnsNotifications {
-        limit: usize,
-        since: Option<i64>,
-        until: Option<i64>,
-        /// 包含已读通知（默认仅未读）
-        include_read: bool,
-    },
-    /// 朋友圈时间线（按时间 / 作者筛选帖子）
-    SnsFeed {
-        limit: usize,
-        since: Option<i64>,
-        until: Option<i64>,
-        /// 作者昵称 / 备注名 / 微信 username，模糊匹配
-        user: Option<String>,
-    },
     /// 查询公众号文章推送（biz_message_*.db 分片）
     BizArticles {
         limit: usize,
@@ -81,13 +65,17 @@ pub enum Request {
         /// 只看有未读消息的公众号，每个公众号取最新 1 篇
         unread: bool,
     },
-    /// 朋友圈全文搜索（匹配 contentDesc）
-    SnsSearch {
-        keyword: String,
+    /// 朋友圈
+    Sns {
+        /// 正文里的关键词
+        keyword: Option<String>,
+        /// 只看某个人
+        user: Option<String>,
+        /// 看点赞和评论通知，而不是帖子
+        notifications: bool,
         limit: usize,
         since: Option<i64>,
         until: Option<i64>,
-        user: Option<String>,
     },
     /// 提取（解密）单个附件的本体到指定路径
     Extract {

@@ -13,9 +13,7 @@ pub mod new_messages;
 pub mod output;
 pub mod search;
 pub mod sessions;
-pub mod sns_feed;
-pub mod sns_notifications;
-pub mod sns_search;
+pub mod sns;
 pub mod transport;
 pub mod watch;
 
@@ -179,42 +177,6 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 朋友圈互动通知：别人对我的朋友圈点赞/评论 + 我评过的帖子下的跟帖
-    SnsNotifications {
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
-        limit: usize,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
-        /// 包含已读通知（默认仅未读）
-        #[arg(long)]
-        include_read: bool,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
-    /// 朋友圈时间线：按时间/作者筛选本地缓存的朋友圈
-    SnsFeed {
-        /// 显示数量
-        #[arg(short = 'n', long, default_value = "20")]
-        limit: usize,
-        /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
-        /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
-        /// 只看指定作者（昵称 / 备注名 / 微信 ID，模糊匹配）
-        #[arg(long)]
-        user: Option<String>,
-        /// 输出 JSON（默认 YAML）
-        #[arg(long)]
-        json: bool,
-    },
     /// 查询公众号文章推送（本地缓存）
     BizArticles {
         /// 显示数量
@@ -236,11 +198,17 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 朋友圈全文搜索：匹配正文关键词
-    SnsSearch {
-        /// 关键词
-        keyword: String,
-        /// 结果数量
+    /// 看朋友圈，或搜索朋友圈
+    Sns {
+        /// 正文里的关键词；不写就是最近的朋友圈
+        keyword: Option<String>,
+        /// 只看某个人的
+        #[arg(long)]
+        user: Option<String>,
+        /// 看别人给你的点赞和评论
+        #[arg(long, conflicts_with_all = ["keyword", "user"])]
+        notifications: bool,
+        /// 显示数量
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
@@ -249,9 +217,6 @@ enum Commands {
         /// 结束时间 YYYY-MM-DD
         #[arg(long)]
         until: Option<String>,
-        /// 限定作者（昵称 / 备注名 / 微信 ID）
-        #[arg(long)]
-        user: Option<String>,
         /// 输出 JSON（默认 YAML）
         #[arg(long)]
         json: bool,
@@ -385,28 +350,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             query,
             json,
         } => favorites::cmd_favorites(limit, fav_type, query, json),
-        Commands::SnsNotifications {
-            limit,
-            since,
-            until,
-            include_read,
-            json,
-        } => sns_notifications::cmd_sns_notifications(limit, since, until, include_read, json),
-        Commands::SnsFeed {
-            limit,
-            since,
-            until,
-            user,
-            json,
-        } => sns_feed::cmd_sns_feed(limit, since, until, user, json),
-        Commands::SnsSearch {
-            keyword,
-            limit,
-            since,
-            until,
-            user,
-            json,
-        } => sns_search::cmd_sns_search(keyword, limit, since, until, user, json),
         Commands::BizArticles {
             limit,
             account,
@@ -415,6 +358,15 @@ fn dispatch(cli: Cli) -> Result<()> {
             unread,
             json,
         } => biz_articles::cmd_biz_articles(limit, account, since, until, unread, json),
+        Commands::Sns {
+            keyword,
+            user,
+            notifications,
+            limit,
+            since,
+            until,
+            json,
+        } => sns::cmd_sns(keyword, user, notifications, limit, since, until, json),
         Commands::Extract {
             attachment_id,
             output,

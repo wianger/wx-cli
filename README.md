@@ -249,26 +249,16 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 `--type link` / `--type file` 会包含微信 appmsg 里的链接、文件、合并聊天记录和引用消息等变体；搜索时也会匹配解压后可见的引用原文。
 
-### 朋友圈（SNS）
-
-三个独立命令，区分"通知"和"帖子"：
+### 朋友圈
 
 ```bash
-wx sns-notifications                             # 点赞/评论通知（默认仅未读）
-wx sns-notifications --include-read -n 100       # 含已读
-
-wx sns-feed                                      # 近 20 条朋友圈（时间线）
-wx sns-feed --user "张三"                        # 限定作者
-wx sns-feed --since 2026-04-01 -n 100            # 按时间
-
-wx sns-search "关键词"                           # 全文搜索朋友圈正文
-wx sns-search "婚礼" --user "李四" --since 2023-01-01
+wx sns                                        # 最近的朋友圈
+wx sns "关键词"                               # 搜索正文
+wx sns --user "张三" --since 2026-04-01       # 只看某个人的
+wx sns --notifications                        # 别人给你的点赞和评论
 ```
 
-- **sns-notifications** 返回互动通知：`type`（`like`/`comment`）、`from_nickname`、`content`（评论正文）、`feed_preview` + `feed_author`（对应原帖）
-- **sns-feed** / **sns-search** 返回朋友圈帖子：`author`、`content`（正文）、`media`、`media_count`、`location`、`timestamp`；`media` 字段含每张图的 url/thumb/key/token/md5/enc_idx/size，供下游做图片代理或离线渲染。`media_count = media.len()`，按 DOM 解析的合法 `<media>` 子节点计数（malformed XML 返回 0）
-
-朋友圈数据只覆盖你本地刷到过的帖子（微信 app 按需下载）。
+只有你在电脑微信里刷到过的朋友圈才查得到。
 
 ### 公众号文章
 
