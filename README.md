@@ -335,7 +335,7 @@ wx new-messages --json
 ```bash
 wx daemon status
 wx daemon stop
-wx daemon logs --follow
+wx daemon logs
 ```
 
 ---

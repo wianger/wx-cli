@@ -7,7 +7,7 @@ pub fn cmd_daemon(cmd: DaemonCommands) -> Result<()> {
     match cmd {
         DaemonCommands::Status => cmd_status(),
         DaemonCommands::Stop => cmd_stop(),
-        DaemonCommands::Logs { follow, lines } => cmd_logs(follow, lines),
+        DaemonCommands::Logs { lines } => cmd_logs(lines),
     }
 }
 
@@ -33,51 +33,12 @@ fn cmd_stop() -> Result<()> {
     Ok(())
 }
 
-fn cmd_logs(follow: bool, lines: usize) -> Result<()> {
-    let log_path = config::log_path();
-    if !log_path.exists() {
-        println!("暂无日志");
-        return Ok(());
+fn cmd_logs(lines: usize) -> Result<()> {
+    let log = std::fs::read(config::log_path()).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
+    let all: Vec<&str> = log.lines().collect();
+    for line in &all[all.len().saturating_sub(lines)..] {
+        println!("{}", line);
     }
-
-    if follow {
-        #[cfg(unix)]
-        {
-            std::process::Command::new("tail")
-                .args([&format!("-{}", lines), "-f", &log_path.to_string_lossy()])
-                .status()?;
-        }
-        #[cfg(windows)]
-        {
-            use std::io::{Read, Seek, SeekFrom};
-            let mut file = std::fs::File::open(&log_path)?;
-            let len = file.seek(SeekFrom::End(0))?;
-            let start = len.saturating_sub((lines as u64) * 200);
-            file.seek(SeekFrom::Start(start))?;
-            let mut content = String::new();
-            file.read_to_string(&mut content)?;
-            let all_lines: Vec<&str> = content.lines().collect();
-            let show = &all_lines[all_lines.len().saturating_sub(lines)..];
-            for line in show {
-                println!("{}", line);
-            }
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                let mut buf = String::new();
-                file.read_to_string(&mut buf)?;
-                if !buf.is_empty() {
-                    print!("{}", buf);
-                }
-            }
-        }
-    } else {
-        let content = std::fs::read_to_string(&log_path)?;
-        let all_lines: Vec<&str> = content.lines().collect();
-        let show = &all_lines[all_lines.len().saturating_sub(lines)..];
-        for line in show {
-            println!("{}", line);
-        }
-    }
-
     Ok(())
 }

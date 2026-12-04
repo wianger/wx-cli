@@ -269,9 +269,6 @@ pub enum DaemonCommands {
     Stop,
     /// 查看 daemon 日志
     Logs {
-        /// 持续输出（tail -f）
-        #[arg(short = 'f', long)]
-        follow: bool,
         /// 显示最近 N 行
         #[arg(short = 'n', long, default_value = "50")]
         lines: usize,

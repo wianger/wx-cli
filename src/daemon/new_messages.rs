@@ -142,7 +142,10 @@ pub async fn new_messages(
         found.extend(rows);
     }
 
-    found.sort_by_key(|f| f.message["timestamp"].as_i64());
+    found.sort_by(|a, b| {
+        let key = |f: &Found| f.message["timestamp"].as_i64();
+        key(a).cmp(&key(b)).then_with(|| (&a.table, a.local_id).cmp(&(&b.table, b.local_id)))
+    });
     // 这次放不下的：把那张表的进度退回去，下次再返回
     for rest in found.drain(limit.min(found.len())..) {
         if let Some(seen) = next.seen.get_mut(&rest.shard).and_then(|s| s.get_mut(&rest.table)) {

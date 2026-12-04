@@ -258,7 +258,7 @@ wx favorites --query "关键词"
 ```bash
 wx daemon status
 wx daemon stop
-wx daemon logs --follow
+wx daemon logs
 ```
 
 ---

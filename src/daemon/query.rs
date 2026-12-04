@@ -1313,8 +1313,8 @@ mod message_loss_tests {
     async fn truncated_messages_are_returned_later() {
         let f = Fixture::new("limit").await;
         let t = chrono::Utc::now().timestamp() - 1000;
-        for (i, user) in ["a", "a", "a", "b", "c"].into_iter().enumerate() {
-            f.add(user, t + i as i64 / 2, &format!("m{i}"));
+        for (i, (user, s)) in [("a", 0), ("a", 0), ("a", 0), ("b", 1), ("c", 2)].into_iter().enumerate() {
+            f.add(user, t + s, &format!("m{i}"));
         }
         let (mut progress, mut got) = (None, Vec::new());
         for _ in 0..3 {
