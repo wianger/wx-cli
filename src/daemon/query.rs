@@ -613,7 +613,6 @@ async fn search_via_fts(
     db: &Db,
     names: &Names,
     keyword: &str,
-    chats: Option<&Vec<String>>,
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
@@ -626,7 +625,6 @@ async fn search_via_fts(
         return Ok(None);
     };
 
-    let filter_unames = chats.cloned();
     let kw = keyword.to_string();
     let since2 = since;
     let until2 = until;
@@ -634,32 +632,14 @@ async fn search_via_fts(
     let names_map = names.map.clone();
 
     let results: Vec<Value> = tokio::task::spawn_blocking(move || {
-        // name2id: rowid -> username 与 username -> rowid（session filter）
         let mut id2name: HashMap<i64, String> = HashMap::new();
-        let mut name2id: HashMap<String, i64> = HashMap::new();
         {
             let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
             for row in rows.flatten() {
-                name2id.insert(row.1.clone(), row.0);
                 id2name.insert(row.0, row.1);
             }
         }
-
-        let session_filter: Option<HashSet<i64>> = if let Some(ref unames) = filter_unames {
-            let mut ids = HashSet::new();
-            for uname in unames {
-                if let Some(id) = name2id.get(uname) {
-                    ids.insert(*id);
-                }
-            }
-            if ids.is_empty() {
-                return Ok(Vec::new());
-            }
-            Some(ids)
-        } else {
-            None
-        };
 
         let like = format!("%{}%", escape_like_pattern(&kw));
         let content_tables = [
@@ -670,10 +650,6 @@ async fn search_via_fts(
         ];
         let mut hits: Vec<(i64, i64, i64, i64, i64, String)> = Vec::new();
         // (create_time, sort_seq, session_id, sender_id, local_type, snippet)
-
-        // session filter 必须进 SQL：LIMIT 在 filter 之前会导致 --in CHAT 结果不全
-        let session_ids: Option<Vec<i64>> =
-            session_filter.as_ref().map(|s| s.iter().copied().collect());
 
         for table in content_tables {
             let exists: bool = conn
@@ -696,16 +672,6 @@ async fn search_via_fts(
             if let Some(u) = until2 {
                 clauses.push("c6 <= ?".into());
                 params.push(Box::new(u));
-            }
-            if let Some(ref ids) = session_ids {
-                if ids.is_empty() {
-                    continue;
-                }
-                let ph: Vec<&str> = ids.iter().map(|_| "?").collect();
-                clauses.push(format!("c4 IN ({})", ph.join(",")));
-                for id in ids {
-                    params.push(Box::new(*id));
-                }
             }
             let sql = format!(
                 "SELECT c0, c1, c2, c3, c4, c5, c6 FROM [{}] WHERE {} ORDER BY c6 DESC LIMIT ?",
@@ -814,8 +780,9 @@ pub async fn q_search(
 
     // 优先走 message_fts.db 的 content 表（LIKE），避免解密/扫描所有 message_N
     // 自定义 tokenizer 的 MATCH 路径需要 MMFtsTokenizer，这里用 content 表兜底。
-    if msg_type.is_none() {
-        match search_via_fts(db, names, keyword, chats.as_ref(), limit, since, until).await {
+    // 指定了聊天时直接查它的消息表，比翻整个索引快
+    if msg_type.is_none() && chats.is_none() {
+        match search_via_fts(db, names, keyword, limit, since, until).await {
             Ok(Some(v)) => return Ok(v),
             Ok(None) => {}
             Err(e) => {
@@ -1660,15 +1627,17 @@ fn search_in_table(
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_");
-    let search_decoded_content = msg_type == Some(49);
     let keyword_lower = keyword.to_lowercase();
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    if !search_decoded_content {
-        // 压缩过的正文（ct=4）SQL 里看不到，取出来解压后再比对
-        clauses.push("(message_content LIKE ? ESCAPE '\\' OR WCDB_CT_message_content = 4)".into());
-        params.push(Box::new(format!("%{}%", escaped_kw)));
-    }
+    // 链接、文件等（49）显示的是从 XML 里取出的标题，压缩过的正文（ct=4）SQL 里看不到，
+    // 这两种都取出来再比对
+    clauses.push(
+        "(message_content LIKE ? ESCAPE '\\' OR WCDB_CT_message_content = 4
+          OR (local_type & 4294967295) = 49)"
+            .into(),
+    );
+    params.push(Box::new(format!("%{}%", escaped_kw)));
     if let Some(s) = since {
         clauses.push("create_time >= ?".into());
         params.push(Box::new(s));
@@ -1677,8 +1646,10 @@ fn search_in_table(
         clauses.push("create_time <= ?".into());
         params.push(Box::new(u));
     }
-    if let Some(t) = msg_type {
-        push_msg_type_filter(&mut clauses, &mut params, t);
+    match msg_type {
+        Some(t) => push_msg_type_filter(&mut clauses, &mut params, t),
+        // 文字、名片、位置、链接和文件；图片等没有可搜的文字
+        None => clauses.push("(local_type & 4294967295) IN (1, 42, 48, 49)".into()),
     }
     let where_clause = if clauses.is_empty() {
         String::new()
@@ -1707,13 +1678,16 @@ fn search_in_table(
     };
     let mut result = Vec::new();
     for row in rows {
-        let found = contains_search_text(&row.content, keyword, &keyword_lower);
-        if !found && !search_decoded_content {
+        // 文字消息先看原文，省掉整理的时间
+        let is_text = type_code(row.local_type) == 1;
+        if is_text && !contains_search_text(&row.content, keyword, &keyword_lower) {
             continue;
         }
         let msg = chat.message(&row);
-        let shown = msg["content"].as_str().unwrap_or("");
-        if !found && !contains_search_text(shown, keyword, &keyword_lower) {
+        // 只比对显示出来的内容和链接的简介，XML 里的标签和参数不算
+        let matches = |text: &str| contains_search_text(text, keyword, &keyword_lower);
+        let summary = || extract_xml_text(&row.content, "des").map(display_text);
+        if !msg["content"].as_str().is_some_and(matches) && !summary().is_some_and(|s| matches(&s)) {
             continue;
         }
         result.push(msg);
