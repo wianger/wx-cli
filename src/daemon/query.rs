@@ -458,7 +458,7 @@ pub async fn q_history(
         let (conn, _mode) = opened;
 
         let msgs: Vec<Value> = tokio::task::spawn_blocking(move || {
-            let per_db_cap = offset2 + limit2;
+            let per_db_cap = offset2 + limit2 + SAME_SECOND_MAX;
             query_messages_conn(
                 &conn,
                 &tname,
@@ -484,9 +484,9 @@ pub async fn q_history(
 
         if allow_early_stop {
             all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-            all_msgs.truncate(needed.max(1));
             let top_min = all_msgs
                 .iter()
+                .take(needed.max(1))
                 .filter_map(|m| m["timestamp"].as_i64())
                 .min();
             let next_max = shards.get(idx + 1).map(|s| s.max_ts);
@@ -496,10 +496,15 @@ pub async fn q_history(
         }
     }
 
-    all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-    let paged: Vec<Value> = all_msgs.into_iter().skip(offset).take(limit).collect();
-    let mut paged = paged;
-    paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
+    let paged = if pages_newer(after_ts, before_ts) {
+        all_msgs.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
+        take_page(all_msgs, offset, limit)
+    } else {
+        all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+        let mut page = take_page(all_msgs, offset, limit);
+        page.reverse();
+        page
+    };
     let windowed = offset > 0
         || since.is_some()
         || until.is_some()
@@ -528,6 +533,32 @@ pub async fn q_history(
         "messages": paged,
         "meta": meta,
     }))
+}
+
+/// 同一秒里最多可能有多少条消息（一次最多逐条转发 100 条），取数据时多取这么多。
+const SAME_SECOND_MAX: usize = 100;
+
+/// 前 `n` 条消息的结尾位置，延伸到同一秒的消息取完为止。
+///
+/// 翻页游标只精确到秒，同一秒的消息拆到两页会漏掉后一半。
+fn whole_seconds_end(msgs: &[Value], n: usize) -> usize {
+    if n == 0 || n >= msgs.len() {
+        return n.min(msgs.len());
+    }
+    let last = &msgs[n - 1]["timestamp"];
+    n + msgs[n..].iter().take_while(|m| &m["timestamp"] == last).count()
+}
+
+/// 从按时间排好序的消息里取一页，同一秒的消息总在同一页。
+fn take_page(mut msgs: Vec<Value>, offset: usize, limit: usize) -> Vec<Value> {
+    msgs.truncate(whole_seconds_end(&msgs, offset.saturating_add(limit)));
+    msgs.drain(..whole_seconds_end(&msgs, offset));
+    msgs
+}
+
+/// 只给了 before_ts：向更新的方向翻页，取紧接着游标的那一页，而不是最新的一页。
+fn pages_newer(after_ts: Option<i64>, before_ts: Option<i64>) -> bool {
+    before_ts.is_some() && after_ts.is_none()
 }
 
 /// history 跨分片早停：堆已满 `needed` 且下一分片 max_ts 严格小于堆内最旧消息。
@@ -707,8 +738,7 @@ pub async fn q_timeline(
     }
 
     all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-    let paged: Vec<Value> = all.into_iter().skip(offset).take(limit).collect();
-    let mut paged = paged;
+    let mut paged = take_page(all, offset, limit);
     paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
 
     let mut out = json!({
@@ -1438,7 +1468,7 @@ mod message_loss_tests {
             .await
             .unwrap();
             let names = Names {
-                map: HashMap::new(),
+                map: HashMap::from([("a".to_string(), "a".to_string())]),
                 md5_to_uname: HashMap::new(),
                 msg_db_keys: vec![MSG.to_string()],
                 biz_msg_db_keys: Vec::new(),
@@ -1535,6 +1565,55 @@ mod message_loss_tests {
         assert!(f.check(&mut state, 1).await.is_empty());
     }
 
+    /// 按游标向前、向后翻页都要不重不漏，同一秒的消息保持原来的顺序。
+    #[tokio::test]
+    async fn history_pages_cover_every_message_once() {
+        let f = Fixture::new("pages").await;
+        let seconds = [1, 2, 2, 2, 3, 4, 4, 5];
+        let all: Vec<String> = (0..seconds.len()).map(|i| format!("m{i}")).collect();
+        for (text, s) in all.iter().zip(seconds) {
+            f.add("a", 1_700_000_000 + s, text);
+        }
+        let page = |offset, after, before| {
+            let f = &f;
+            async move {
+                let v = q_history(
+                    &f.db, &f.names, "a", 2, offset, None, None, after, before, None, false, false,
+                )
+                .await;
+                // 窗口里没有消息时返回错误
+                v.map(|v| v["messages"].as_array().unwrap().clone()).unwrap_or_default()
+            }
+        };
+        let texts = |m: &[Value]| -> Vec<String> {
+            m.iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
+        };
+
+        let (mut older, mut cursor) = (Vec::new(), None);
+        loop {
+            let msgs = page(0, cursor, None).await;
+            let Some(first) = msgs.first() else { break };
+            cursor = first["timestamp"].as_i64();
+            older.splice(0..0, texts(&msgs));
+        }
+        assert_eq!(older, all);
+
+        let (mut newer, mut cursor) = (Vec::new(), Some(1));
+        loop {
+            let msgs = page(0, None, cursor).await;
+            let Some(last) = msgs.last() else { break };
+            cursor = last["timestamp"].as_i64();
+            newer.extend(texts(&msgs));
+        }
+        assert_eq!(newer, all);
+
+        let mut by_offset = Vec::new();
+        for offset in (0..10).step_by(2) {
+            by_offset.splice(0..0, texts(&page(offset, None, None).await));
+        }
+        assert_eq!(by_offset, all);
+    }
+
     /// `wx watch` 启动时用 limit=0 建基线：旧消息不显示，之后的新消息要显示。
     #[tokio::test]
     async fn zero_limit_first_run_only_sets_baseline() {
@@ -1626,10 +1705,11 @@ fn query_messages_conn(
         format!("WHERE {}", clauses.join(" AND "))
     };
 
+    let dir = if pages_newer(after_ts, before_ts) { "ASC" } else { "DESC" };
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
                 message_content, WCDB_CT_message_content
-         FROM [{}] {} ORDER BY create_time DESC LIMIT ? OFFSET ?",
+         FROM [{}] {} ORDER BY create_time {dir}, local_id {dir} LIMIT ? OFFSET ?",
         table, where_clause
     );
 
@@ -3935,7 +4015,7 @@ pub async fn q_new_messages(
     }
 
     all_msgs.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
-    truncate_whole_seconds(&mut all_msgs, limit);
+    all_msgs.truncate(whole_seconds_end(&all_msgs, limit));
 
     // 5. 有消息返回的会话前进到返回的最大时间戳；没返回（被 limit 截断、读取失败）的
     //    保持原进度，下次继续取。
@@ -3962,21 +4042,6 @@ pub async fn q_new_messages(
         "new_state": new_state,
         "meta": meta,
     }))
-}
-
-/// 把按时间升序的消息截到 `limit` 条，但不拆开同一秒的消息：
-/// 下次查询用 `create_time > 上次的时间戳`，拆开会漏掉同一秒里剩下的。
-fn truncate_whole_seconds(msgs: &mut Vec<Value>, limit: usize) {
-    if msgs.len() <= limit {
-        return;
-    }
-    let Some(last) = limit.checked_sub(1) else {
-        msgs.clear();
-        return;
-    };
-    let cut = msgs[last]["timestamp"].as_i64();
-    let end = msgs.partition_point(|m| m["timestamp"].as_i64() <= cut);
-    msgs.truncate(end);
 }
 
 /// 查询收藏内容（favorite/favorite.db 的 fav_db_item 表）
