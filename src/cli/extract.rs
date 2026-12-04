@@ -15,6 +15,8 @@ pub fn cmd_extract(
     overwrite: bool,
     json: bool,
 ) -> Result<()> {
+    // daemon 的当前目录和这里不同，相对路径要先换成绝对路径
+    let output = std::path::absolute(output)?.to_string_lossy().into_owned();
     let req = Request::Extract {
         attachment_id,
         output,
