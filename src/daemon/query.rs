@@ -327,7 +327,7 @@ pub async fn q_sessions(
 
         // 尝试 zstd 解压 summary
         let summary = decompress_or_str(&summary_bytes);
-        let summary = strip_group_prefix(&summary);
+        let summary = if is_group { strip_group_prefix(&summary, &sender) } else { &summary };
 
         let sender_display = if is_group && !sender.is_empty() {
             if !group_nickname_cache.contains_key(&username) {
@@ -1373,6 +1373,24 @@ async fn find_msg_shards(
 }
 
 #[cfg(test)]
+mod group_prefix_tests {
+    use super::fmt_content;
+
+    #[test]
+    fn only_the_sender_line_is_removed() {
+        let text = |content, is_group, sender| fmt_content(1, 1, content, is_group, sender);
+        assert_eq!(text("wxid_a1:\n你好", true, "wxid_a1"), "你好");
+        assert_eq!(text("zhangsan:\nTODO:\n买票", true, "zhangsan"), "TODO:\n买票");
+        assert_eq!(text("zhangsan:\n你好", true, ""), "你好"); // 发送者未知
+        // 自己发的没有前缀，第一行是正文
+        assert_eq!(text("TODO:\n买票", true, "wxid_me"), "TODO:\n买票");
+        assert_eq!(text("Shopping:\n牛奶", true, "wxid_me"), "Shopping:\n牛奶");
+        assert_eq!(text("明天 安排:\n开会", true, ""), "明天 安排:\n开会");
+        assert_eq!(text("wxid_a1:\n你好", false, ""), "wxid_a1:\n你好");
+    }
+}
+
+#[cfg(test)]
 mod message_loss_tests {
     use super::*;
 
@@ -1647,7 +1665,7 @@ fn query_messages_conn(
             names_map,
             group_nicknames,
         );
-        let text = fmt_content(local_id, local_type, &content, is_group);
+        let text = fmt_content(local_id, local_type, &content, is_group, &sender_username);
         let url = appmsg_url_for_message(local_type, &content);
 
         let mut msg = json!({
@@ -1755,7 +1773,7 @@ fn search_in_table(
             names_map,
             group_nicknames,
         );
-        let text = fmt_content(local_id, local_type, &content, is_group);
+        let text = fmt_content(local_id, local_type, &content, is_group, &sender_username);
         if search_decoded_content && !matches_search_text(&content, &text, keyword, &keyword_lower)
         {
             continue;
@@ -2254,10 +2272,9 @@ fn sender_username(
     if !sender_uname.is_empty() && sender_uname != chat_username {
         return sender_uname;
     }
-    if content.contains(":\n") {
-        return content.splitn(2, ":\n").next().unwrap_or("").to_string();
-    }
-    String::new()
+    split_group_prefix(content, "")
+        .map(|(sender, _)| sender.to_string())
+        .unwrap_or_default()
 }
 
 fn add_sender_identity(
@@ -2293,11 +2310,9 @@ fn sender_label(
         if !sender_uname.is_empty() && sender_uname != chat_username {
             return sender_display(&sender_uname, "", names, group_nicknames);
         }
-        if content.contains(":\n") {
-            let raw = content.splitn(2, ":\n").next().unwrap_or("");
-            return sender_display(raw, "", names, group_nicknames);
-        }
-        return String::new();
+        return split_group_prefix(content, "")
+            .map(|(sender, _)| sender_display(sender, "", names, group_nicknames))
+            .unwrap_or_default();
     }
     if !sender_uname.is_empty() && sender_uname != chat_username {
         return names.get(&sender_uname).cloned().unwrap_or(sender_uname);
@@ -2339,12 +2354,22 @@ fn decompress_or_str(data: &[u8]) -> String {
     String::from_utf8_lossy(data).into_owned()
 }
 
-fn strip_group_prefix(s: &str) -> String {
-    if s.contains(":\n") {
-        s.splitn(2, ":\n").nth(1).unwrap_or(s).to_string()
-    } else {
-        s.to_string()
-    }
+/// 拆开群消息正文开头的「发送者微信号:\n」，返回 (微信号, 正文)。
+///
+/// 自己发的消息没有这个前缀，正文第一行却可能以冒号结尾（「TODO:\n买票」），
+/// 所以第一行必须是发送者（`sender`，未知时传空串）或像微信号才算前缀。
+fn split_group_prefix<'a>(content: &'a str, sender: &str) -> Option<(&'a str, &'a str)> {
+    let (head, body) = content.split_once(":\n")?;
+    let id_chars = head
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_-@.".contains(&b));
+    let is_sender = head == sender
+        || id_chars && (head.starts_with("wxid_") || sender.is_empty() && head.len() >= 6);
+    is_sender.then_some((head, body))
+}
+
+fn strip_group_prefix<'a>(content: &'a str, sender: &str) -> &'a str {
+    split_group_prefix(content, sender).map_or(content, |(_, body)| body)
 }
 
 /// WeChat `local_type` 低 32 位（高位常是 WCDB/业务 flag）。
@@ -2390,7 +2415,7 @@ pub fn fmt_type(t: i64) -> String {
 
 /// 从 appmsg XML 提取 `<type>` 子类型（57=引用, 6=文件, 5=链接…）。
 pub fn appmsg_type_code(content: &str) -> Option<i64> {
-    let xml = strip_group_prefix(content);
+    let xml = strip_group_prefix(content, "");
     if !xml.contains("<appmsg") {
         return None;
     }
@@ -2413,7 +2438,13 @@ pub fn attach_type_fields(msg: &mut Value, local_type: i64, content: &str) {
     }
 }
 
-fn fmt_content(local_id: i64, local_type: i64, content: &str, is_group: bool) -> String {
+fn fmt_content(
+    local_id: i64,
+    local_type: i64,
+    content: &str,
+    is_group: bool,
+    sender: &str,
+) -> String {
     let base = (local_type as u64 & 0xFFFFFFFF) as i64;
     match base {
         3 => return format!("[图片] local_id={}", local_id),
@@ -2426,8 +2457,8 @@ fn fmt_content(local_id: i64, local_type: i64, content: &str, is_group: bool) ->
         _ => {}
     }
 
-    let text = if is_group && content.contains(":\n") {
-        content.splitn(2, ":\n").nth(1).unwrap_or(content)
+    let text = if is_group {
+        strip_group_prefix(content, sender)
     } else {
         content
     };
@@ -2759,7 +2790,7 @@ fn strip_xml_cdata(s: &str) -> &str {
 
 /// 从 appmsg XML 中提取链接 URL（优先取 <url>，fallback 到 <url1>）
 fn extract_appmsg_url(text: &str) -> Option<String> {
-    let xml = strip_group_prefix(text);
+    let xml = strip_group_prefix(text, "");
     if !xml.contains("<appmsg") {
         return None;
     }
@@ -3433,7 +3464,7 @@ pub async fn q_unread(
         let display = names.display(&username);
         let is_group = chat_type == "group";
         let summary = decompress_or_str(&summary_bytes);
-        let summary = strip_group_prefix(&summary);
+        let summary = if is_group { strip_group_prefix(&summary, &sender) } else { &summary };
         let sender_display = if is_group && !sender.is_empty() {
             if !group_nickname_cache.contains_key(&username) {
                 let nicknames = load_group_nicknames(db, &username)
@@ -3861,7 +3892,7 @@ pub async fn q_new_messages(
                         &names_map,
                         &group_nicknames2,
                     );
-                    let text = fmt_content(local_id, local_type, &content, is_group);
+                    let text = fmt_content(local_id, local_type, &content, is_group, &sender_username);
                     let url = appmsg_url_for_message(local_type, &content);
                     let mut msg = json!({
                         "chat": display2,
