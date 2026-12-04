@@ -3,6 +3,7 @@
 use anyhow::Result;
 use serde_json::json;
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Command;
 
 use crate::config;
@@ -54,9 +55,13 @@ pub fn cmd_doctor(json: bool, fix: bool) -> Result<()> {
             println!("\n全部检查通过。");
         } else {
             println!(
-                "\n存在未通过项。补密钥：{}\n\
-                 （本机 GUI Terminal + 等待时打开相关聊天；SIP 无需关闭）",
-                config::RECOMMENDED_KEY_EXTRACT
+                "\n存在未通过项。补密钥：{}{}",
+                config::RECOMMENDED_KEY_EXTRACT,
+                if cfg!(target_os = "macos") {
+                    "\n（本机 GUI Terminal + 等待时打开相关聊天；SIP 无需关闭）"
+                } else {
+                    ""
+                }
             );
         }
     }
@@ -279,17 +284,15 @@ fn run_checks() -> Vec<Check> {
         });
     }
 
-    // daemon sock
-    let sock = config::sock_path();
     out.push(Check {
-        name: "daemon socket".into(),
-        ok: sock.exists(),
-        detail: if sock.exists() {
-            sock.display().to_string()
+        name: "daemon".into(),
+        ok: true, // 没运行也正常
+        detail: if super::transport::is_alive() {
+            "运行中".into()
         } else {
             "未运行（首次查询会自动启动）".into()
         },
-        fix: Some("wx sessions 或 wx daemon start".into()),
+        fix: None,
     });
 
     out
@@ -338,6 +341,10 @@ fn format_missing_preview(items: &[scanner::MissingDb], max: usize) -> String {
     }
 }
 
+#[cfg(windows)]
+use crate::scanner::windows::find_wechat_pid;
+
+#[cfg(not(windows))]
 fn find_wechat_pid() -> Option<u32> {
     let out = Command::new("pgrep").args(["-x", "WeChat"]).output().ok()?;
     if !out.status.success() {

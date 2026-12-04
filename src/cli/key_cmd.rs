@@ -182,7 +182,7 @@ pub fn cmd_key_set(db_name: &str, enc_key: &str) -> Result<()> {
         }
         Ok(resp) => {
             eprintln!(
-                "daemon 热重载失败: {}；请执行 wx daemon restart",
+                "daemon 热重载失败: {}；请执行 wx daemon stop（下次查询会自动启动）",
                 resp.error.unwrap_or_default()
             );
         }
