@@ -383,14 +383,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 实时监听新消息（轮询 session.db）
+    /// 一直运行，有新消息就马上输出（每条一行，适合接通知程序）
     Watch {
-        /// 轮询间隔毫秒
+        /// 检查间隔（毫秒）
         #[arg(long, default_value = "1500")]
         interval: u64,
-        /// 每轮最多拉取条数
-        #[arg(short = 'n', long, default_value = "50")]
-        limit: usize,
+        /// 每行输出一个 JSON
         #[arg(long)]
         json: bool,
     },
@@ -683,19 +681,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 debug_source: base_debug_source,
             },
         ),
-        Commands::Watch {
-            interval,
-            limit,
-            json,
-        } => watch::cmd_watch(
-            interval,
-            limit,
-            OutputOpts {
-                json,
-                with_meta: false,
-                debug_source: false,
-            },
-        ),
+        Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
         Commands::Media { action } => match action {
             MediaAction::Voice {
                 svr_id,
