@@ -312,6 +312,20 @@ pub fn attach_type_fields(msg: &mut Value, local_type: i64, content: &str) {
     }
 }
 
+/// 标签后面接上 XML 属性里的文字，如“[位置] 地点名 地址”
+fn with_attrs(label: &str, xml: &str, tag: &str, attrs: &[&str]) -> String {
+    let mut text = label.to_string();
+    for attr in attrs {
+        // 没有地点名时，微信填的是“[位置]”
+        let value = extract_xml_attr(xml, tag, attr).map(display_text);
+        if let Some(value) = value.filter(|value| value != label) {
+            text += " ";
+            text += &value;
+        }
+    }
+    text
+}
+
 pub(crate) fn fmt_content(
     local_type: i64,
     content: &str,
@@ -325,6 +339,9 @@ pub(crate) fn fmt_content(
         43 => return "[视频]".into(),
         47 => return "[表情]".into(),
         50 => return "[通话]".into(),
+        // 66 是企业微信的名片
+        42 | 66 => return with_attrs("[名片]", content, "msg", &["nickname"]),
+        48 => return with_attrs("[位置]", content, "location", &["poiname", "label"]),
         10000 => return parse_sysmsg(content).unwrap_or_else(|| "[系统消息]".into()),
         10002 => return parse_revoke(content).unwrap_or_else(|| "[撤回了一条消息]".into()),
         _ => {}
@@ -382,6 +399,18 @@ pub(crate) fn parse_sysmsg(xml: &str) -> Option<String> {
 mod type_fields_tests {
     use super::{appmsg_type_code, attach_type_fields, type_code, type_id};
     use serde_json::json;
+
+    #[test]
+    fn location_and_card_show_names() {
+        let text = |kind, xml| super::fmt_content(kind, xml, true, "wxid_a");
+        let place = r#"wxid_a:
+<msg><location x="1" y="2" label="某路1号" poiname="A &amp; B" /></msg>"#;
+        assert_eq!(text(48, place), "[位置] A & B 某路1号");
+        let pin = r#"<msg><location x="1" label="某路1号" poiname="[位置]" /></msg>"#;
+        assert_eq!(text(48, pin), "[位置] 某路1号");
+        let card = r#"<msg username="wxid_b" nickname="小王" alias="" />"#;
+        assert_eq!(text(42, card), "[名片] 小王");
+    }
 
     #[test]
     fn type_code_masks_high_bits() {

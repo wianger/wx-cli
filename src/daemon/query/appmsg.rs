@@ -33,9 +33,15 @@ pub(crate) fn parse_appmsg_dom(text: &str) -> Option<String> {
 }
 
 pub(crate) fn parse_appmsg_legacy(text: &str) -> Option<String> {
-    let title = extract_xml_text(text, "title").map(display_text)?;
+    let get = |tag| extract_xml_text(text, tag).map(display_text).unwrap_or_default();
+    let title = get("title");
     let atype = extract_xml_text(text, "type").unwrap_or_default();
     match atype.as_str() {
+        "8" => Some("[表情]".into()),
+        // 这几种没有标题
+        "24" if title.is_empty() => Some(format!("[笔记] {}", get("des"))),
+        "51" => Some(format!("[视频号] {}: {}", get("nickname"), get("desc"))),
+        "87" => Some(format!("[群公告] {}", get("textannouncement"))),
         "6" => Some(if !title.is_empty() {
             format!("[文件] {}", title)
         } else {
@@ -295,6 +301,20 @@ pub(crate) fn extract_appmsg_url(text: &str) -> Option<String> {
 mod appmsg_tests {
     use super::super::search::search_in_table;
     use super::*;
+
+    #[test]
+    fn messages_without_title_are_not_raw_xml() {
+        let text = |kind, body| {
+            let xml = format!("<msg><appmsg><title /><type>{kind}</type>{body}</appmsg></msg>");
+            fmt_content(49, &xml, false, "")
+        };
+        let notice = "<textannouncement><![CDATA[明天放假]]></textannouncement>";
+        assert_eq!(text(87, notice), "[群公告] 明天放假");
+        let video = "<finderFeed><nickname>小王</nickname><desc>做饭</desc></finderFeed>";
+        assert_eq!(text(51, video), "[视频号] 小王: 做饭");
+        assert_eq!(text(24, "<des>买菜</des>"), "[笔记] 买菜");
+        assert_eq!(text(8, ""), "[表情]");
+    }
 
     #[test]
     fn parse_forwarded_chat_record_expands_record_items() {
