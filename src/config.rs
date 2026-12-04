@@ -29,7 +29,6 @@ mod recommended_cmd_tests {
 pub struct Config {
     pub db_dir: PathBuf,
     pub keys_file: PathBuf,
-    pub decrypted_dir: PathBuf,
     #[serde(default)]
     pub wechat_process: String,
 }
@@ -63,19 +62,6 @@ pub fn load_config() -> Result<Config> {
         })
         .unwrap_or_else(|| base_dir.join("all_keys.json"));
 
-    let decrypted_dir = raw
-        .get("decrypted_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| {
-            let p = PathBuf::from(s);
-            if p.is_absolute() {
-                p
-            } else {
-                base_dir.join(p)
-            }
-        })
-        .unwrap_or_else(|| base_dir.join("decrypted"));
-
     let wechat_process = raw
         .get("wechat_process")
         .and_then(|v| v.as_str())
@@ -85,7 +71,6 @@ pub fn load_config() -> Result<Config> {
     Ok(Config {
         db_dir,
         keys_file,
-        decrypted_dir,
         wechat_process,
     })
 }
@@ -158,14 +143,6 @@ pub fn pid_path() -> PathBuf {
 
 pub fn log_path() -> PathBuf {
     cli_dir().join("daemon.log")
-}
-
-pub fn cache_dir() -> PathBuf {
-    cli_dir().join("cache")
-}
-
-pub fn mtime_file() -> PathBuf {
-    cache_dir().join("_mtimes.json")
 }
 
 fn default_db_dir() -> PathBuf {

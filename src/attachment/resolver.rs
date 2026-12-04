@@ -14,7 +14,7 @@
 //!   ⚠️  msg/attach/... 子树 layout 待我用真实账号验证；上游 docstring 只写了 Windows
 //! - Windows: `<root>\xwechat_files\<wxid>`（root 从 `%APPDATA%\Tencent\xwechat\config\*.ini` 读）
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -42,21 +42,15 @@ pub struct AttachmentMetadata {
 
 /// 用 `(chat, local_id)` 查 message_resource.db 拿 file md5。
 ///
-/// 调用方传已经解密好的 `message_resource.db` 路径（由 daemon 的 `DBCache` 准备）。
+/// `conn` 是 `message_resource.db` 的连接。
 /// 同步函数 — caller 在 `spawn_blocking` 里跑。
 pub fn lookup_md5_blocking(
-    resource_db_path: &Path,
+    conn: &Connection,
     chat: &str,
     local_id: i64,
     create_time: i64,
     msg_local_type_lo32: i64,
 ) -> Result<Option<AttachmentMetadata>> {
-    let conn = Connection::open_with_flags(
-        resource_db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .with_context(|| format!("打开 message_resource.db {:?}", resource_db_path))?;
-
     // 1) ChatName2Id: user_name -> rowid
     let chat_id: Option<i64> = conn
         .query_row(
@@ -237,12 +231,12 @@ pub fn attach_root_for(wxchat_base: &Path) -> PathBuf {
 
 /// 完整流程：用 `attachment_id` 拿 md5 + 找 .dat。失败返回带具体诊断信息的 `Err`。
 ///
-/// `resource_db_path` 由 daemon 提供（DBCache 已经解密好）；
+/// `conn` 是 `message_resource.db` 的连接；
 /// `attach_root` 由 caller 拼好（`attach_root_for(wxchat_base)`）。
 /// 同步函数 — caller 在 `spawn_blocking` 里跑。
 pub fn resolve_blocking(
     id: &AttachmentId,
-    resource_db_path: &Path,
+    conn: &Connection,
     attach_root: &Path,
 ) -> Result<ResolvedAttachment> {
     let lo32_type: i64 = match id.kind {
@@ -253,7 +247,7 @@ pub fn resolve_blocking(
     };
 
     let meta = lookup_md5_blocking(
-        resource_db_path,
+        conn,
         &id.chat,
         id.local_id,
         id.create_time,
@@ -382,10 +376,10 @@ mod tests {
         )
         .unwrap();
 
-        let old = lookup_md5_blocking(&db_path, "room@chatroom", 7, 1000, 3)
+        let old = lookup_md5_blocking(&conn, "room@chatroom", 7, 1000, 3)
             .unwrap()
             .unwrap();
-        let new = lookup_md5_blocking(&db_path, "room@chatroom", 7, 2000, 3)
+        let new = lookup_md5_blocking(&conn, "room@chatroom", 7, 2000, 3)
             .unwrap()
             .unwrap();
         assert_eq!(old.md5, "11111111111111111111111111111111");

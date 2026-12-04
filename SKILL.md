@@ -175,7 +175,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 - `status = possibly_stale_unknown_shards`：磁盘上出现 daemon 不认识的新 `message_N.db`，先跑 `sudo wx key extract --hook-seconds 90`
 - `status = possibly_stale`：`session.db` 记录的最新时间明显领先于本次查到的最新消息，结果可能漏消息
 - `status = windowed`：这次查询本来就是窗口化/过滤后的局部视图，不应把它当作"全量最新状态"
-- `--with-meta`：额外返回 `per_shard_latest` / `cache_mode_per_shard`
+- `--with-meta`：额外返回 `per_shard_latest`
 - `--debug-source`：在 `--with-meta` 基础上再暴露真实 `shard_paths`
 
 引用消息（appmsg `type=57`）在 `history` / `search` / `new-messages` 输出里会展开为两行：第一行是当前回复，第二行以 `↳` 开头显示被引用原文，例如：
@@ -337,7 +337,7 @@ wx new-messages --json
 wx search "关键词" --json | jq '.results[0]'
 wx history "张三" --json -n 50 | jq '.messages[0]'
 wx history "张三" --json | jq '.meta'
-wx history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
+wx history "张三" --json --with-meta | jq '.meta.per_shard_latest'
 ```
 
 CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确名称时，先用 `wx contacts --query` 搜索。
@@ -351,8 +351,7 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥（敏感，勿分享）
 ├── daemon.sock       # Unix socket
-├── daemon.pid / .log
-└── cache/            # 解密后的数据库缓存
+└── daemon.pid / .log
 ```
 
 ---

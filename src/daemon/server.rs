@@ -2,12 +2,12 @@ use anyhow::Result;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use super::cache::DbCache;
+use super::db::Db;
 use super::query::Names;
 use crate::ipc::{Request, Response};
 
 /// 启动 IPC server（Unix socket / Windows named pipe）
-pub async fn serve(db: Arc<DbCache>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
+pub async fn serve(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
     #[cfg(unix)]
     serve_unix(db, names).await?;
     #[cfg(windows)]
@@ -16,7 +16,7 @@ pub async fn serve(db: Arc<DbCache>, names: Arc<tokio::sync::RwLock<Arc<Names>>>
 }
 
 #[cfg(unix)]
-async fn serve_unix(db: Arc<DbCache>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
+async fn serve_unix(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
     use tokio::net::UnixListener;
     let sock_path = crate::config::sock_path();
 
@@ -51,7 +51,7 @@ async fn serve_unix(db: Arc<DbCache>, names: Arc<tokio::sync::RwLock<Arc<Names>>
 #[cfg(unix)]
 async fn handle_connection_unix(
     stream: tokio::net::UnixStream,
-    db: Arc<DbCache>,
+    db: Arc<Db>,
     names: Arc<tokio::sync::RwLock<Arc<Names>>>,
 ) -> Result<()> {
     let (reader, mut writer) = stream.into_split();
@@ -79,7 +79,7 @@ async fn handle_connection_unix(
 
 #[cfg(windows)]
 async fn serve_windows(
-    db: Arc<DbCache>,
+    db: Arc<Db>,
     names: Arc<tokio::sync::RwLock<Arc<Names>>>,
 ) -> Result<()> {
     use interprocess::local_socket::{tokio::prelude::*, GenericNamespaced, ListenerOptions};
@@ -108,7 +108,7 @@ async fn serve_windows(
 #[cfg(windows)]
 async fn handle_connection_windows(
     conn: interprocess::local_socket::tokio::Stream,
-    db: Arc<DbCache>,
+    db: Arc<Db>,
     names: Arc<tokio::sync::RwLock<Arc<Names>>>,
 ) -> Result<()> {
     let (reader, mut writer) = tokio::io::split(conn);
@@ -133,7 +133,7 @@ async fn handle_connection_windows(
     Ok(())
 }
 
-async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Names>>) -> Response {
+async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>) -> Response {
     use super::query;
     use crate::ipc::Request::*;
 
@@ -392,7 +392,7 @@ async fn dispatch(req: Request, db: &DbCache, names: &tokio::sync::RwLock<Arc<Na
 
 /// 重新加载 all_keys.json，并刷新 Names（msg_db_keys / contact 显示名）。
 async fn reload_config(
-    db: &DbCache,
+    db: &Db,
     names: &tokio::sync::RwLock<Arc<Names>>,
 ) -> Result<serde_json::Value> {
     use super::{collect_db_keys, extract_keys, is_biz_msg_db_key, is_msg_db_key};
@@ -405,7 +405,7 @@ async fn reload_config(
     let keys_raw: serde_json::Value = serde_json::from_str(&keys_content)?;
     let all_keys = extract_keys(&keys_raw);
     let key_count = all_keys.len();
-    db.replace_keys(all_keys.clone()).await;
+    db.replace_keys(all_keys.clone());
 
     let msg_db_keys = collect_db_keys(&all_keys, is_msg_db_key);
     let biz_msg_db_keys = collect_db_keys(&all_keys, is_biz_msg_db_key);

@@ -55,8 +55,6 @@ pub struct Meta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub per_shard_latest: Option<HashMap<String, i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_mode_per_shard: Option<HashMap<String, String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub shard_paths: Option<HashMap<String, String>>,
 }
 

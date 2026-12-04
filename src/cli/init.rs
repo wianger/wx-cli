@@ -180,8 +180,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     cfg.insert("db_dir".into(), json!(db_dir.to_string_lossy()));
     cfg.entry("keys_file".into())
         .or_insert_with(|| json!("all_keys.json"));
-    cfg.entry("decrypted_dir".into())
-        .or_insert_with(|| json!("decrypted"));
 
     std::fs::write(&config_path, serde_json::to_string_pretty(&cfg)?)
         .context("写入 config.json 失败")?;

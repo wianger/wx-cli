@@ -37,7 +37,7 @@ npx skills add botiverse/wx-cli -g
 ## 特性
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
-- **毫秒级响应** — 后台 daemon 持久缓存解密数据库，mtime 不变则复用
+- **毫秒级响应** — 后台 daemon 直接读取加密数据库，不在磁盘上留解密副本
 - **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `stats` / `attachments` 默认返回 `{..., meta}` wrapper，agent 能直接消费 freshness / source 信息
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
@@ -248,7 +248,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 - `chat_latest_timestamp` / `chat_latest_db`: 当前命中数据里最新一条消息的时间和分片来源
 - `session_last_timestamp`: `session.db` 里 WeChat 自己记录的最新时间；如果明显领先于 `chat_latest_timestamp`，说明结果可能漏了消息
 
-默认情况下，人类用户会在 stderr 看到可执行的 warning；agent / 脚本可直接读 stdout 里的 `meta`。传 `--with-meta` 会额外返回 `per_shard_latest` / `cache_mode_per_shard`，传隐藏 flag `--debug-source` 还会带真实 `shard_paths`。
+默认情况下，人类用户会在 stderr 看到可执行的 warning；agent / 脚本可直接读 stdout 里的 `meta`。传 `--with-meta` 会额外返回 `per_shard_latest`，传隐藏 flag `--debug-source` 还会带真实 `shard_paths`。
 
 引用消息会在 `history` / `search` / `new-messages` 输出中显示当前回复和被引用原文：
 
@@ -367,7 +367,7 @@ wx sessions --json
 wx search "关键词" --json | jq '.results[0].content'
 wx new-messages --json
 wx history "张三" --json | jq '.meta'
-wx history "张三" --json --with-meta | jq '.meta.cache_mode_per_shard'
+wx history "张三" --json --with-meta | jq '.meta.per_shard_latest'
 ```
 
 ### Daemon 管理
@@ -386,21 +386,16 @@ wx daemon logs --follow
 wx (CLI) ──Unix socket──▶ wx-daemon (后台进程)
                               │
                     ┌─────────┴──────────┐
-               DBCache               联系人缓存
-           (mtime 感知复用)
+            SQLCipher              联系人缓存
+         (直接读加密库)        (有变化时重新读取)
 ```
-
-daemon 首次解密后将数据库和 mtime 持久化到 `~/.wx-cli/cache/`。重启后 mtime 未变则直接复用，无需重解密。
 
 ```
 ~/.wx-cli/
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥
 ├── daemon.sock       # Unix socket
-├── daemon.pid / .log
-└── cache/
-    ├── _mtimes.json  # mtime 索引
-    └── *.db          # 解密后的数据库
+└── daemon.pid / .log
 ```
 
 ---
@@ -412,7 +407,7 @@ daemon 首次解密后将数据库和 mtime 持久化到 `~/.wx-cli/cache/`。�
 - **首次**：`sudo wx init` — 内存扫描（`x'key+salt'` + salt 邻接）+ 可选 LLDB hook，写入 `~/.wx-cli/all_keys.json`
 - **补齐 / 新分片**：`sudo wx key extract --hook-seconds 90`（与 `init --force` 等价，是产品推荐命令）
 
-之后 daemon **优先 SQLCipher 在线打开**加密库（无需全量预解密）；必要时才解密到 `~/.wx-cli/cache/` 并按 mtime / WAL 增量更新。
+之后 daemon 用 SQLCipher 直接只读打开加密库。
 
 macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是否关闭 SIP 无关**（SIP 保护的是系统组件，不是「能不能读微信内存」的开关）。
 

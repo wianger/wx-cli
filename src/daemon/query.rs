@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use super::cache::{CacheMode, DbCache};
+use super::db::Db;
 use super::meta::{derive_status, discover_unknown_shards, Meta};
 
 /// 静态编译的 Msg 表名正则，避免在热路径中重复编译
@@ -71,7 +71,6 @@ struct MessageShard {
     path: std::path::PathBuf,
     table: String,
     max_ts: i64,
-    cache_mode: CacheMode,
 }
 
 impl Names {
@@ -88,7 +87,7 @@ impl Names {
     }
 }
 
-fn current_unknown_shards(db: &DbCache, names: &Names) -> Vec<String> {
+fn current_unknown_shards(db: &Db, names: &Names) -> Vec<String> {
     discover_unknown_shards(db.db_dir(), &names.msg_db_keys)
 }
 
@@ -127,16 +126,6 @@ fn meta_for_shards(
         } else {
             None
         },
-        cache_mode_per_shard: if with_meta || debug_source {
-            Some(
-                shards
-                    .iter()
-                    .map(|s| (s.rel_key.clone(), s.cache_mode.as_str().to_string()))
-                    .collect(),
-            )
-        } else {
-            None
-        },
         shard_paths: if debug_source {
             Some(
                 shards
@@ -157,7 +146,6 @@ fn meta_for_global_query(
     windowed: bool,
     with_meta: bool,
     debug_source: bool,
-    cache_modes: Option<HashMap<String, String>>,
     shard_paths: Option<HashMap<String, String>>,
 ) -> Meta {
     Meta {
@@ -173,18 +161,13 @@ fn meta_for_global_query(
         } else {
             None
         },
-        cache_mode_per_shard: if with_meta || debug_source {
-            cache_modes
-        } else {
-            None
-        },
         shard_paths: if debug_source { shard_paths } else { None },
     }
 }
 
-async fn session_last_timestamp(db: &DbCache, username: &str) -> Option<i64> {
-    let path = match db.get("session/session.db").await {
-        Ok(Some(path)) => path,
+async fn session_last_timestamp(db: &Db, username: &str) -> Option<i64> {
+    let conn = match db.open(SESSION_DB).await {
+        Ok(Some(conn)) => conn,
         Ok(None) => return None,
         Err(e) => {
             eprintln!(
@@ -198,7 +181,6 @@ async fn session_last_timestamp(db: &DbCache, username: &str) -> Option<i64> {
     let username = username.to_string();
     let username_for_query = username.clone();
     match tokio::task::spawn_blocking(move || -> Result<Option<i64>> {
-        let conn = Connection::open(&path)?;
         let ts = conn
             .query_row(
                 "SELECT last_timestamp FROM SessionTable WHERE username = ?",
@@ -229,14 +211,15 @@ async fn session_last_timestamp(db: &DbCache, username: &str) -> Option<i64> {
 }
 
 /// 加载联系人缓存（从 contact/contact.db）
+const SESSION_DB: &str = "session/session.db";
 const CONTACT_DB: &str = "contact/contact.db";
 
-pub async fn load_names(db: &DbCache) -> Result<Names> {
+pub async fn load_names(db: &Db) -> Result<Names> {
     let contact_stamp = db.source_stamp(CONTACT_DB);
     let mut map = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();
     let mut friends = HashSet::new();
-    if let Some((conn, _)) = db.open_query_conn(CONTACT_DB).await? {
+    if let Some(conn) = db.open(CONTACT_DB).await? {
         let rows: Vec<(String, String, String, i64, i64)> =
             tokio::task::spawn_blocking(move || {
                 let mut stmt = conn.prepare(
@@ -291,22 +274,17 @@ pub async fn load_names(db: &DbCache) -> Result<Names> {
 
 /// 查询最近会话列表
 pub async fn q_sessions(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     limit: usize,
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    let path = db
-        .get("session/session.db")
-        .await?
-        .context("无法解密 session.db")?;
+    let conn = db.open_required(SESSION_DB).await?;
 
-    let path2 = path.clone();
     let limit_val = limit;
     let rows: Vec<(String, i64, Vec<u8>, i64, i64, String, String)> =
         tokio::task::spawn_blocking(move || {
-            let conn = Connection::open(&path2)?;
             let mut stmt = conn.prepare(
                 "SELECT username, unread_count, summary, last_timestamp,
                     last_msg_type, last_msg_sender, last_sender_display_name
@@ -387,7 +365,6 @@ pub async fn q_sessions(
         } else {
             None
         },
-        cache_mode_per_shard: None,
         shard_paths: None,
     };
     Ok(json!({ "sessions": results, "meta": meta }))
@@ -395,7 +372,7 @@ pub async fn q_sessions(
 
 /// 查询聊天记录
 pub async fn q_history(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     chat: &str,
     limit: usize,
@@ -421,7 +398,7 @@ pub async fn q_history(
 
 /// 按用户名取一页聊天记录；时间范围内没有消息时返回 None。
 async fn history_of(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     username: &str,
     limit: usize,
@@ -486,11 +463,10 @@ async fn history_of(
         let limit2 = limit;
         let offset2 = offset;
 
-        let opened = match db.open_query_conn(&rel).await? {
+        let conn = match db.open(&rel).await? {
             Some(v) => v,
             None => continue,
         };
-        let (conn, _mode) = opened;
 
         let msgs: Vec<Value> = tokio::task::spawn_blocking(move || {
             let per_db_cap = offset2 + limit2 + SAME_SECOND_MAX;
@@ -650,7 +626,7 @@ pub(crate) fn timeline_top_needed_min_ts(timestamps: &[i64], needed: usize) -> O
 
 /// 跨会话时间线：按时间合并多会话消息（适合日报 / Agent 记忆补全）。
 pub async fn q_timeline(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     limit: usize,
     offset: usize,
@@ -728,7 +704,7 @@ pub async fn q_timeline(
 /// 列布局：c0=acontent, c1=message_local_id, c2=sort_seq, c3=local_type,
 /// c4=session_id, c5=sender_id, c6=create_time
 async fn search_via_fts(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     keyword: &str,
     chats: Option<&Vec<String>>,
@@ -740,7 +716,7 @@ async fn search_via_fts(
     if db.key_hex(FTS_REL).is_none() {
         return Ok(None);
     }
-    let Some((conn, _mode)) = db.open_query_conn(FTS_REL).await? else {
+    let Some(conn) = db.open(FTS_REL).await? else {
         return Ok(None);
     };
 
@@ -909,7 +885,7 @@ async fn search_via_fts(
 
 /// 搜索消息
 pub async fn q_search(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     keyword: &str,
     chats: Option<Vec<String>>,
@@ -949,10 +925,6 @@ pub async fn q_search(
                     windowed,
                     with_meta,
                     debug_source,
-                    Some(HashMap::from([(
-                        "message/message_fts.db".into(),
-                        "online_or_cache".into(),
-                    )])),
                     None,
                 );
                 if let Some(obj) = v.as_object_mut() {
@@ -974,7 +946,6 @@ pub async fn q_search(
 
     let mut targets: Vec<(String, String, String, String, String)> = Vec::new(); // (rel_key, path, table, display, uname)
     let mut scanned_rel_keys: HashSet<String> = HashSet::new();
-    let mut cache_modes: HashMap<String, String> = HashMap::new();
     let mut shard_paths: HashMap<String, String> = HashMap::new();
 
     if let Some(unames) = chats {
@@ -982,8 +953,6 @@ pub async fn q_search(
             let (shards, _) = find_msg_shards(db, names, &uname, None, None).await?;
             for shard in shards {
                 scanned_rel_keys.insert(shard.rel_key.clone());
-                cache_modes
-                    .insert(shard.rel_key.clone(), shard.cache_mode.as_str().to_string());
                 shard_paths.insert(
                     shard.rel_key.clone(),
                     shard.path.to_string_lossy().into_owned(),
@@ -1000,13 +969,11 @@ pub async fn q_search(
     } else {
         // 全局搜索回退：遍历所有消息 DB（优先 online open）
         for rel_key in &names.msg_db_keys {
-            let opened = match db.open_query_conn(rel_key).await? {
+            let conn = match db.open(rel_key).await? {
                 Some(v) => v,
                 None => continue,
             };
-            let (conn, mode) = opened;
             scanned_rel_keys.insert(rel_key.clone());
-            cache_modes.insert(rel_key.clone(), mode.as_str().to_string());
             let path_label = db.source_path(rel_key).to_string_lossy().into_owned();
             shard_paths.insert(rel_key.clone(), path_label.clone());
             let md5_lookup = names.md5_to_uname.clone();
@@ -1099,7 +1066,7 @@ pub async fn q_search(
         let Some(rel_key) = path_to_rel_key.get(&db_path).cloned() else {
             continue;
         };
-        let Some((conn, _)) = db.open_query_conn(&rel_key).await? else {
+        let Some(conn) = db.open(&rel_key).await? else {
             continue;
         };
         let kw2 = kw.clone();
@@ -1192,7 +1159,6 @@ pub async fn q_search(
         true,
         with_meta,
         debug_source,
-        Some(cache_modes),
         Some(shard_paths),
     );
     Ok(json!({ "keyword": keyword, "count": paged.len(), "results": paged, "meta": meta }))
@@ -1242,7 +1208,7 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
 
 /// 当前的联系人；contact.db 有变化（新好友、改备注）时先重新读取。
 pub async fn fresh_names(
-    db: &DbCache,
+    db: &Db,
     names: &tokio::sync::RwLock<Arc<Names>>,
 ) -> Arc<Names> {
     let current = Arc::clone(&*names.read().await);
@@ -1265,7 +1231,7 @@ pub async fn fresh_names(
 }
 
 /// 把用户输入的聊天名（或 username）换成 username；找不到、对得上多个时报错。
-async fn resolve_username(db: &DbCache, names: &Names, chat: &str) -> Result<String> {
+async fn resolve_username(db: &Db, names: &Names, chat: &str) -> Result<String> {
     if names.map.contains_key(chat) || chat.contains("@chatroom") || chat.starts_with("wxid_") {
         return Ok(chat.to_string());
     }
@@ -1349,7 +1315,7 @@ mod pick_username_tests {
 /// 不要把时间范围缓存到磁盘：微信先写 WAL，主库 mtime 可能长时间不变，
 /// 过期的范围会让新消息被静默跳过；在线打开一个分片只需几毫秒。
 async fn find_msg_shards(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     username: &str,
     since: Option<i64>,
@@ -1364,12 +1330,11 @@ async fn find_msg_shards(
     let mut results: Vec<MessageShard> = Vec::new();
 
     for rel_key in &names.msg_db_keys {
-        let opened = match db.open_query_conn(rel_key).await? {
+        let conn = match db.open(rel_key).await? {
             Some(v) => v,
             None => continue,
         };
         scanned += 1;
-        let (conn, cache_mode) = opened;
         let tname = table_name.clone();
         let (min_ts, max_ts): (Option<i64>, Option<i64>) =
             tokio::task::spawn_blocking(move || {
@@ -1420,7 +1385,6 @@ async fn find_msg_shards(
                 path: db.source_path(rel_key),
                 table: table_name.clone(),
                 max_ts: ts,
-                cache_mode,
             });
         }
     }
@@ -1454,15 +1418,14 @@ mod message_loss_tests {
 
     const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     const MSG: &str = "message/message_0.db";
-    const SESSION: &str = "session/session.db";
 
-    /// 模拟运行中的微信：写连接一直开着，新消息只进 WAL（会话表直接写主库）。
+    /// 模拟运行中的微信：写连接一直开着，新数据只进 WAL。
     struct Fixture {
         root: std::path::PathBuf,
         msg: Connection,
         session: Connection,
         contact: Connection,
-        db: DbCache,
+        db: Db,
         names: Names,
     }
 
@@ -1470,33 +1433,26 @@ mod message_loss_tests {
         async fn new(tag: &str) -> Self {
             let root = std::env::temp_dir().join(format!("wx-cli-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
-            let open = |rel: &str, journal: &str| {
+            let open = |rel: &str| {
                 let path = root.join("db").join(rel);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 let conn = Connection::open(path).unwrap();
                 conn.execute_batch(&format!(
-                    "PRAGMA key = \"x'{KEY}'\"; PRAGMA journal_mode = {journal};
+                    "PRAGMA key = \"x'{KEY}'\"; PRAGMA journal_mode = WAL;
                      PRAGMA wal_autocheckpoint = 0;"
                 ))
                 .unwrap();
                 conn
             };
-            let (msg, session) = (open(MSG, "WAL"), open(SESSION, "DELETE"));
-            let contact = open(CONTACT_DB, "WAL");
+            let (msg, session) = (open(MSG), open(SESSION_DB));
+            let contact = open(CONTACT_DB);
             session
                 .execute_batch(
                     "CREATE TABLE SessionTable(username TEXT PRIMARY KEY, last_timestamp INTEGER)",
                 )
                 .unwrap();
-            let keys = [MSG, SESSION, CONTACT_DB].map(|k| (k.to_string(), KEY.to_string()));
-            let db = DbCache::with_dirs(
-                root.join("db"),
-                root.join("cache"),
-                root.join("mtimes.json"),
-                HashMap::from(keys),
-            )
-            .await
-            .unwrap();
+            let keys = [MSG, SESSION_DB, CONTACT_DB].map(|k| (k.to_string(), KEY.to_string()));
+            let db = Db::new(root.join("db"), HashMap::from(keys));
             let names = Names {
                 map: HashMap::from([("a".to_string(), "a".to_string())]),
                 msg_db_keys: vec![MSG.to_string()],
@@ -1560,6 +1516,18 @@ mod message_loss_tests {
         assert_eq!(f.shards("a", 150).await, 0);
         assert_eq!(f.shards("b", 150).await, 1);
         assert_eq!(f.shards("c", 150).await, 1);
+    }
+
+    /// 微信退出后 WAL 会被删掉，这时也要能读。
+    #[tokio::test]
+    async fn readable_after_wechat_exits() {
+        let mut f = Fixture::new("closed").await;
+        f.add("a", 100, "hi");
+        for conn in [&mut f.msg, &mut f.session] {
+            *conn = Connection::open_in_memory().unwrap();
+        }
+        assert!(!f.db.source_path("message/message_0.db-wal").exists());
+        assert_eq!(f.shards("a", 50).await, 1);
     }
 
     /// 隔了三天再查：期间新出现的会话，24 小时以前的消息也要返回。
@@ -2015,35 +1983,33 @@ fn load_id2u(conn: &Connection) -> HashMap<i64, String> {
 }
 
 async fn load_group_nicknames(
-    db: &DbCache,
+    db: &Db,
     chat_username: &str,
 ) -> Result<HashMap<String, String>> {
     if !chat_username.contains("@chatroom") {
         return Ok(HashMap::new());
     }
-    let Some(contact_p) = db.get("contact/contact.db").await? else {
+    let Some(conn) = db.open(CONTACT_DB).await? else {
         return Ok(HashMap::new());
     };
     let chat = chat_username.to_string();
     tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&contact_p)?;
         Ok::<_, anyhow::Error>(load_group_nickname_map_from_conn(&conn, &chat, None))
     })
     .await?
 }
 
 async fn load_group_nickname_maps(
-    db: &DbCache,
+    db: &Db,
     chat_usernames: HashSet<String>,
 ) -> Result<HashMap<String, HashMap<String, String>>> {
     if chat_usernames.is_empty() {
         return Ok(HashMap::new());
     }
-    let Some(contact_p) = db.get("contact/contact.db").await? else {
+    let Some(conn) = db.open(CONTACT_DB).await? else {
         return Ok(HashMap::new());
     };
     tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&contact_p)?;
         let mut out = HashMap::new();
         for chat in chat_usernames {
             let nicknames = load_group_nickname_map_from_conn(&conn, &chat, None);
@@ -3334,7 +3300,7 @@ mod appmsg_tests {
         assert_eq!(rows[0]["sender_group_nickname"].as_str(), Some("同名"));
     }
 
-    /// q_attachments 是异步 + 依赖 DbCache，无法直接 unit-test 整条 pipeline。
+    /// q_attachments 是异步 + 依赖 Db，无法直接 unit-test 整条 pipeline。
     /// 这里锁住 attachment row 复用 `add_sender_identity` 后的最终 JSON 形状：
     /// 两个 group nickname 同为 "同名" 的成员，attachment 行可以通过 sender_username 区分。
     #[test]
@@ -3528,17 +3494,14 @@ fn fmt_time(ts: i64, fmt: &str) -> String {
 /// 可选值：`private` / `group` / `official` / `folded` / `all`。
 /// 多选支持在 CLI 层用逗号分隔后传入多个元素。
 pub async fn q_unread(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     limit: usize,
     filter: Option<Vec<String>>,
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    let path = db
-        .get("session/session.db")
-        .await?
-        .context("无法解密 session.db")?;
+    let conn = db.open_required(SESSION_DB).await?;
 
     // 归一化 filter：小写 + 去除别名。返回 None 代表"不过滤"。
     let filter_set: Option<std::collections::HashSet<&'static str>> = filter.and_then(|v| {
@@ -3574,7 +3537,6 @@ pub async fn q_unread(
     let limit_val = limit;
     let rows: Vec<(String, i64, Vec<u8>, i64, i64, String, String)> =
         tokio::task::spawn_blocking(move || {
-            let conn = Connection::open(&path)?;
             let sql = if has_filter {
                 "SELECT username, unread_count, summary, last_timestamp,
                     last_msg_type, last_msg_sender, last_sender_display_name
@@ -3671,7 +3633,6 @@ pub async fn q_unread(
         } else {
             None
         },
-        cache_mode_per_shard: None,
         shard_paths: None,
     };
     Ok(json!({ "sessions": results, "total": total, "meta": meta }))
@@ -3679,7 +3640,7 @@ pub async fn q_unread(
 
 /// 查询群成员：优先从 contact.db 的 chatroom_member/chat_room 表获取完整列表，
 /// 若表不存在则退化为从消息记录聚合有发言记录的成员
-pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value> {
+pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
     let username = resolve_username(db, names, chat).await?;
 
     if !username.contains("@chatroom") {
@@ -3690,12 +3651,11 @@ pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value>
     let names_map = names.map.clone();
 
     // 优先路径：contact.db → chatroom_member + chat_room（完整成员列表）
-    if let Some(contact_p) = db.get("contact/contact.db").await? {
+    if let Some(conn) = db.open(CONTACT_DB).await? {
         let uname2 = username.clone();
         let names_map2 = names_map.clone();
 
         let members_opt: Option<Vec<Value>> = tokio::task::spawn_blocking(move || {
-            let conn = Connection::open(&contact_p)?;
 
             let has_table: bool = conn
                 .query_row(
@@ -3807,7 +3767,7 @@ pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value>
         }
     }
 
-    // 降级路径：从消息记录中聚合发言过的成员（必须 open_query_conn，path 是加密源）
+    // 降级路径：从消息记录中聚合发言过的成员（必须 open，path 是加密源）
     let (shards, _) = find_msg_shards(db, names, &username, None, None).await?;
     if shards.is_empty() {
         return Ok(json!({
@@ -3820,7 +3780,7 @@ pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value>
 
     let mut sender_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     for shard in &shards {
-        let Some((conn, _)) = db.open_query_conn(&shard.rel_key).await? else {
+        let Some(conn) = db.open(&shard.rel_key).await? else {
             continue;
         };
         let tname = shard.table.clone();
@@ -3887,14 +3847,10 @@ pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value>
 }
 
 /// 会话列表里每个会话的 (username, last_timestamp)。
-async fn session_timestamps(db: &DbCache) -> Result<Vec<(String, i64)>> {
-    let session_path = db
-        .get("session/session.db")
-        .await?
-        .context("无法解密 session.db")?;
+async fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
+    let conn = db.open_required(SESSION_DB).await?;
 
     tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&session_path)?;
         let mut stmt = conn.prepare(
             "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
         )?;
@@ -3911,7 +3867,7 @@ async fn session_timestamps(db: &DbCache) -> Result<Vec<(String, i64)>> {
 /// 查询新消息：以 session.db 的 last_timestamp 作为 inbox 索引，
 /// 只查询 last_timestamp > state[username] 的会话，精确且高效
 pub async fn q_new_messages(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     state: Option<HashMap<String, i64>>,
     limit: usize,
@@ -3958,7 +3914,6 @@ pub async fn q_new_messages(
             with_meta,
             debug_source,
             Some(HashMap::new()),
-            Some(HashMap::new()),
         );
         return Ok(json!({
             "count": 0,
@@ -3974,7 +3929,6 @@ pub async fn q_new_messages(
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut scanned_rel_keys: HashSet<String> = HashSet::new();
     let mut hit_rel_keys: HashSet<String> = HashSet::new();
-    let mut cache_modes: HashMap<String, String> = HashMap::new();
     let mut shard_paths: HashMap<String, String> = HashMap::new();
 
     for uname in &changed {
@@ -3987,7 +3941,6 @@ pub async fn q_new_messages(
         }
         for shard in &shards {
             scanned_rel_keys.insert(shard.rel_key.clone());
-            cache_modes.insert(shard.rel_key.clone(), shard.cache_mode.as_str().to_string());
             shard_paths.insert(
                 shard.rel_key.clone(),
                 shard.path.to_string_lossy().into_owned(),
@@ -4013,7 +3966,7 @@ pub async fn q_new_messages(
             let tname_for_log = tname.clone();
             let rel_key_for_hit = shard.rel_key.clone();
 
-            let Some((conn, _)) = db.open_query_conn(&rel).await? else {
+            let Some(conn) = db.open(&rel).await? else {
                 eprintln!("[new-messages] open failed for {}", rel);
                 continue;
             };
@@ -4117,7 +4070,6 @@ pub async fn q_new_messages(
         true,
         with_meta,
         debug_source,
-        Some(cache_modes),
         Some(shard_paths),
     );
 
@@ -4131,18 +4083,14 @@ pub async fn q_new_messages(
 
 /// 查询收藏内容（favorite/favorite.db 的 fav_db_item 表）
 pub async fn q_favorites(
-    db: &DbCache,
+    db: &Db,
     limit: usize,
     fav_type: Option<i64>,
     query: Option<String>,
 ) -> Result<Value> {
-    let path = db
-        .get("favorite/favorite.db")
-        .await?
-        .context("找不到 favorite.db，请确认微信数据目录")?;
+    let conn = db.open_required("favorite/favorite.db").await?;
 
     let rows: Vec<Value> = tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&path)?;
 
         let mut clauses: Vec<&'static str> = Vec::new();
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -4240,7 +4188,7 @@ pub async fn q_favorites(
 
 /// 聊天统计：消息总数、类型分布、发言排行、24小时分布
 pub async fn q_stats(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     chat: &str,
     since: Option<i64>,
@@ -4278,7 +4226,7 @@ pub async fn q_stats(
         let uname = username.clone();
         let is_group2 = is_group;
 
-        let Some((conn, _)) = db.open_query_conn(&rel).await? else {
+        let Some(conn) = db.open(&rel).await? else {
             continue;
         };
 
@@ -4439,19 +4387,17 @@ pub async fn q_stats(
 /// 查询朋友圈互动通知（点赞 + 评论），对应微信 app 右上角的红点入口。
 /// 空 `content` 是点赞，非空是评论正文。
 pub async fn q_sns_notifications(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
     include_read: bool,
 ) -> Result<Value> {
-    let path = db.get("sns/sns.db").await?.context("无法解密 sns.db")?;
+    let conn = db.open_required("sns/sns.db").await?;
 
-    let path2 = path.clone();
     type Row = (i64, i64, i64, i64, String, String, String);
     let rows: Vec<Row> = tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&path2)?;
         let mut clauses: Vec<&str> = Vec::new();
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         if !include_read {
@@ -4503,13 +4449,12 @@ pub async fn q_sns_notifications(
         v.dedup();
         v
     };
-    let path3 = path.clone();
+    let conn = db.open_required("sns/sns.db").await?;
     let feed_ids_clone = feed_ids.clone();
     let feeds: HashMap<i64, (String, String)> = tokio::task::spawn_blocking(move || {
         if feed_ids_clone.is_empty() {
             return Ok::<_, anyhow::Error>(HashMap::new());
         }
-        let conn = Connection::open(&path3)?;
         let placeholders = std::iter::repeat("?")
             .take(feed_ids_clone.len())
             .collect::<Vec<_>>()
@@ -4800,14 +4745,14 @@ fn post_to_value(p: ParsedPost, names: &Names) -> Value {
 
 /// 查询朋友圈时间线：按时间/作者筛选。用于浏览自己或好友的朋友圈。
 pub async fn q_sns_feed(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
     user: Option<&str>,
 ) -> Result<Value> {
-    let path = db.get("sns/sns.db").await?.context("无法解密 sns.db")?;
+    let conn = db.open_required("sns/sns.db").await?;
 
     let limit = limit.min(SNS_MAX_LIMIT);
     let user_uname = match user {
@@ -4819,9 +4764,7 @@ pub async fn q_sns_feed(
     // 真正作者只在 XML <username> 里。SQL 层 `user_name = ?` 会把这部分提前漏掉，
     // 让 parse_post_xml 的 fallback 失效。所以扫全表 → parse → 用 ParsedPost.author_username 过滤。
     // (createTime 也不是列，本来就要扫全表 parse XML 才能正确按时间排序。)
-    let path2 = path.clone();
     let parsed: Vec<ParsedPost> = tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&path2)?;
         let sql = "SELECT tid, user_name, content FROM SnsTimeLine ORDER BY tid DESC";
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], |row| Ok((
@@ -4865,7 +4808,7 @@ pub async fn q_sns_feed(
 
 /// 搜索朋友圈全文：在 contentDesc（正文）里匹配 keyword，可叠加时间 / 作者过滤。
 pub async fn q_sns_search(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     keyword: &str,
     limit: usize,
@@ -4876,7 +4819,7 @@ pub async fn q_sns_search(
     if keyword.trim().is_empty() {
         anyhow::bail!("搜索关键词不能为空");
     }
-    let path = db.get("sns/sns.db").await?.context("无法解密 sns.db")?;
+    let conn = db.open_required("sns/sns.db").await?;
 
     let limit = limit.min(SNS_MAX_LIMIT);
     let user_uname = match user {
@@ -4890,9 +4833,7 @@ pub async fn q_sns_search(
     let like_pattern = format!("%{}%", escape_like_pattern(keyword));
     let keyword_owned = keyword.to_string();
 
-    let path2 = path.clone();
     let parsed: Vec<ParsedPost> = tokio::task::spawn_blocking(move || {
-        let conn = Connection::open(&path2)?;
         let sql = "SELECT tid, user_name, content FROM SnsTimeLine \
                    WHERE content LIKE ? ESCAPE '\\' ORDER BY tid DESC";
         let mut stmt = conn.prepare(sql)?;
@@ -5040,7 +4981,7 @@ fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
 ///
 /// 每条消息可能包含多篇文章（多图文推送）。返回所有文章展开就的平底列表。
 pub async fn q_biz_articles(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     limit: usize,
     account: Option<String>,
@@ -5048,13 +4989,13 @@ pub async fn q_biz_articles(
     until: Option<i64>,
     unread: bool,
 ) -> Result<Value> {
-    let mut biz_paths = Vec::new();
+    let mut biz_conns = Vec::new();
     for rel_key in &names.biz_msg_db_keys {
-        if let Some(path) = db.get(rel_key).await? {
-            biz_paths.push(path);
+        if let Some(conn) = db.open(rel_key).await? {
+            biz_conns.push(conn);
         }
     }
-    if biz_paths.is_empty() {
+    if biz_conns.is_empty() {
         return Err(anyhow::anyhow!(
             "无法解密任何 biz_message_*.db，请确认 all_keys.json 包含对应密钥"
         ));
@@ -5063,13 +5004,8 @@ pub async fn q_biz_articles(
     // 开启 --unread：从 session.db 拿“公众号 + unread_count>0”的 username 子集，
     // 作为合集过滤（与 --account 取交集），后续结果按 account_username 去重取顶 1 篇。
     let unread_usernames: Option<std::collections::HashSet<String>> = if unread {
-        let session_path = db
-            .get("session/session.db")
-            .await?
-            .context("无法解密 session.db")?;
-        let session_path2 = session_path.clone();
+        let conn = db.open_required(SESSION_DB).await?;
         let unread_rows: Vec<String> = tokio::task::spawn_blocking(move || {
-            let conn = Connection::open(&session_path2)?;
             let mut stmt =
                 conn.prepare("SELECT username FROM SessionTable WHERE unread_count > 0")?;
             let rows: Vec<String> = stmt
@@ -5094,11 +5030,9 @@ pub async fn q_biz_articles(
     };
 
     // 1. 从全部 biz shard 的 Name2Id 表收集 username，再推导 md5 -> username
-    let biz_paths2 = biz_paths.clone();
-    let biz_usernames: HashSet<String> = tokio::task::spawn_blocking(move || {
+    let (biz_usernames, biz_conns): (HashSet<String>, _) = tokio::task::spawn_blocking(move || {
         let mut usernames = HashSet::new();
-        for biz_path in biz_paths2 {
-            let conn = Connection::open(&biz_path)?;
+        for conn in &biz_conns {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT user_name FROM Name2Id \
                  WHERE user_name IS NOT NULL AND user_name != ''",
@@ -5109,7 +5043,7 @@ pub async fn q_biz_articles(
                 .collect();
             usernames.extend(rows);
         }
-        Ok::<_, anyhow::Error>(usernames)
+        Ok::<_, anyhow::Error>((usernames, biz_conns))
     })
     .await??;
 
@@ -5153,7 +5087,6 @@ pub async fn q_biz_articles(
     }
 
     // 3. 进行数据库查询
-    let biz_paths3 = biz_paths;
     let since2 = since;
     let until2 = until;
     let target_hashes: Option<Vec<String>> = target_usernames.as_ref().map(|unames| {
@@ -5167,8 +5100,7 @@ pub async fn q_biz_articles(
         let re = regex::Regex::new(r"^Msg_[0-9a-f]{32}$").unwrap();
         let mut all_rows: Vec<(String, i64, i64, Vec<u8>, i64)> = Vec::new();
 
-        for biz_path in biz_paths3 {
-            let conn = Connection::open(&biz_path)?;
+        for conn in biz_conns {
             let mut stmt = conn.prepare(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'",
             )?;
@@ -5294,7 +5226,7 @@ pub async fn q_biz_articles(
 /// 列出某会话内的附件消息（当前仅 image）。返回每条的 `attachment_id`，
 /// 后续传给 `Extract` 才真正读 message_resource.db + 解密 .dat。
 pub async fn q_attachments(
-    db: &DbCache,
+    db: &Db,
     names: &Names,
     chat: &str,
     kinds: Option<Vec<String>>,
@@ -5356,7 +5288,7 @@ pub async fn q_attachments(
         let per_db_cap = (offset + limit).max(limit) * 2;
         let db_idx2 = db_idx as i64;
 
-        let Some((conn, _)) = db.open_query_conn(&rel).await? else {
+        let Some(conn) = db.open(&rel).await? else {
             continue;
         };
 
@@ -5503,7 +5435,7 @@ pub async fn q_attachments(
 
 /// 解码 attachment_id → 查 message_resource.db → 找本地 .dat → 解密 → 写盘。
 pub async fn q_extract(
-    db: &DbCache,
+    db: &Db,
     _names: &Names,
     attachment_id: &str,
     output: &str,
@@ -5534,10 +5466,7 @@ pub async fn q_extract(
     }
 
     // 1) 拿 message_resource.db
-    let resource_path = db
-        .get("message/message_resource.db")
-        .await?
-        .context("无法解密 message_resource.db（请确认 all_keys.json 包含该 DB 的密钥）")?;
+    let resource_conn = db.open_required("message/message_resource.db").await?;
 
     // 2) 推 wxchat_base = db_dir.parent()，再拼 attach_root
     let wxchat_base = db
@@ -5549,13 +5478,12 @@ pub async fn q_extract(
 
     // 3) blocking pool 跑 resolver + 读盘 + 解码
     let id_for_task = id.clone();
-    let resource_path2 = resource_path.clone();
     let attach_root2 = attach_root.clone();
     let wxchat_base2 = wxchat_base.clone();
     let output_path2 = output_path.clone();
 
     let report: Value = tokio::task::spawn_blocking(move || -> Result<Value> {
-        let resolved = resolver::resolve_blocking(&id_for_task, &resource_path2, &attach_root2)?;
+        let resolved = resolver::resolve_blocking(&id_for_task, &resource_conn, &attach_root2)?;
 
         let dat_bytes = std::fs::read(&resolved.dat_path)
             .with_context(|| format!("读取 .dat 失败：{}", resolved.dat_path.display()))?;

@@ -1,4 +1,4 @@
-pub mod cache;
+pub mod db;
 pub mod meta;
 pub mod query;
 pub mod server;
@@ -57,7 +57,7 @@ async fn async_run() -> Result<()> {
     // 确保工作目录存在
     let cli_dir = config::cli_dir();
     tokio::fs::create_dir_all(&cli_dir).await?;
-    tokio::fs::create_dir_all(config::cache_dir()).await?;
+    remove_leftovers(&cli_dir);
 
     let pid = std::process::id();
 
@@ -79,8 +79,8 @@ async fn async_run() -> Result<()> {
     eprintln!("[daemon] 密钥数量: {}", all_keys.len());
     warn_unknown_shards(&cfg.db_dir, &all_keys);
 
-    // 初始化 DbCache
-    let db = Arc::new(cache::DbCache::new(cfg.db_dir.clone(), all_keys.clone()).await?);
+    // 打开数据库目录
+    let db = Arc::new(db::Db::new(cfg.db_dir.clone(), all_keys.clone()));
 
     // 收集消息 DB 列表
     let msg_db_keys = collect_db_keys(&all_keys, is_msg_db_key);
@@ -96,8 +96,6 @@ async fn async_run() -> Result<()> {
     names.msg_db_keys = msg_db_keys;
     names.biz_msg_db_keys = biz_msg_db_keys;
 
-    let _ = db.get("session/session.db").await;
-    let _ = db.get("sns/sns.db").await;
     eprintln!("[daemon] 预热完成，联系人 {} 个", names.map.len());
 
     // 包一层内部 Arc：IPC 请求取 guard 后只做 Arc::clone（O(1)），
@@ -111,6 +109,12 @@ async fn async_run() -> Result<()> {
     serve_result?;
 
     Ok(())
+}
+
+/// 删掉旧版本留下的文件，其中 `cache/` 是没有加密的微信数据库副本。
+fn remove_leftovers(cli_dir: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(cli_dir.join("cache"));
+    let _ = std::fs::remove_file(cli_dir.join("shard-meta.json"));
 }
 
 /// 磁盘上有加密分片但 all_keys 没有 → 查询结果可能不完整。
