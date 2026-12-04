@@ -17,7 +17,7 @@ struct DecControl {
     in_band_fec_offset: c_int,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn SKP_Silk_SDK_Get_Decoder_Size(size: *mut i32) -> c_int;
     fn SKP_Silk_SDK_InitDecoder(state: *mut c_void) -> c_int;
     fn SKP_Silk_SDK_Decode(

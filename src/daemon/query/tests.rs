@@ -121,7 +121,7 @@ async fn readable_after_wechat_exits() {
 #[tokio::test]
 async fn late_messages_are_not_missed() {
     let f = Fixture::new("late").await;
-    let t = chrono::Utc::now().timestamp();
+    let t = jiff::Timestamp::now().as_second();
     f.add("a", t, "a1");
     let mut progress = None;
     assert_eq!(f.check(&mut progress, 200).await, ["a1"]);
@@ -138,7 +138,7 @@ async fn late_messages_are_not_missed() {
 #[tokio::test]
 async fn truncated_messages_are_returned_later() {
     let f = Fixture::new("limit").await;
-    let t = chrono::Utc::now().timestamp() - 1000;
+    let t = jiff::Timestamp::now().as_second() - 1000;
     for (i, (user, s)) in [("a", 0), ("a", 0), ("a", 0), ("b", 1), ("c", 2)].into_iter().enumerate() {
         f.add(user, t + s, &format!("m{i}"));
     }
@@ -273,7 +273,7 @@ async fn history_without_name_covers_all_chats() {
 #[tokio::test]
 async fn zero_limit_first_run_only_sets_baseline() {
     let f = Fixture::new("baseline").await;
-    let t = chrono::Utc::now().timestamp() - 1000;
+    let t = jiff::Timestamp::now().as_second() - 1000;
     f.add("a", t, "a1");
     let mut state = None;
     assert!(f.check(&mut state, 0).await.is_empty());

@@ -417,9 +417,8 @@ mod type_fields_tests {
 }
 
 pub(crate) fn fmt_time(ts: i64, fmt: &str) -> String {
-    Local
-        .timestamp_opt(ts, 0)
-        .single()
-        .map(|dt| dt.format(fmt).to_string())
-        .unwrap_or_else(|| ts.to_string())
+    match jiff::Timestamp::from_second(ts) {
+        Ok(time) => time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime(fmt).to_string(),
+        Err(_) => ts.to_string(),
+    }
 }

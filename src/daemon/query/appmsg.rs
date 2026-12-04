@@ -293,6 +293,7 @@ pub(crate) fn extract_appmsg_url(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod appmsg_tests {
+    use super::super::search::search_in_table;
     use super::*;
 
     #[test]

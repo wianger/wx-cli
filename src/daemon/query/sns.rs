@@ -401,7 +401,7 @@ pub async fn q_sns_feed(
     // 微信只在打开朋友圈时下载，所以要说明本地的有多新
     let newest_time = fmt_time(newest, "%Y-%m-%d %H:%M");
     let mut out = json!({ "latest_local_post": newest_time, "posts": posts, "total": total });
-    if chrono::Utc::now().timestamp() - newest > STALE_SECS {
+    if jiff::Timestamp::now().as_second() - newest > STALE_SECS {
         out["warning"] = json!(format!(
             "本地最新的朋友圈是 {} 的，想看更新的要先在电脑微信里打开朋友圈翻一翻",
             newest_time

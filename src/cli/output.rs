@@ -1,7 +1,6 @@
 //! 默认输出给人和 AI 读的纯文本，每条一行；`--json` 输出完整数据
 
 use anyhow::Result;
-use chrono::Datelike;
 use serde_json::Value;
 
 pub fn print(data: &Value, json: bool) -> Result<()> {
@@ -69,7 +68,7 @@ fn get<'a>(row: &'a Value, key: &str) -> &'a str {
 /// 今年的日期省略年份
 fn time(row: &Value) -> &str {
     let full = get(row, "time");
-    full.strip_prefix(&format!("{}-", chrono::Local::now().year())).unwrap_or(full)
+    full.strip_prefix(&format!("{}-", jiff::ZonedDateTime::now().year())).unwrap_or(full)
 }
 
 /// 并成一行，太长就截断

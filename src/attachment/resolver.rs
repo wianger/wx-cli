@@ -15,7 +15,7 @@
 //! - Windows: `<root>\xwechat_files\<wxid>`（root 从 `%APPDATA%\Tencent\xwechat\config\*.ini` 读）
 
 use anyhow::{Context, Result};
-use chrono::TimeZone;
+use crate::daemon::query::fmt_time;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
@@ -185,16 +185,9 @@ fn pick_best_in_img_dir(img_dir: &Path, file_md5: &str) -> Option<PathBuf> {
 }
 
 fn three_month_candidates(unix_ts: i64) -> Vec<String> {
-    use chrono::{Datelike, Duration};
-    let dt = match chrono::Local.timestamp_opt(unix_ts, 0).single() {
-        Some(d) => d,
-        None => return Vec::new(),
-    };
-    let prev = dt - Duration::days(31);
-    let next = dt + Duration::days(31);
-    [prev, dt, next]
-        .iter()
-        .map(|d| format!("{:04}-{:02}", d.year(), d.month()))
+    [-31, 0, 31]
+        .into_iter()
+        .map(|days| fmt_time(unix_ts + days * 86400, "%Y-%m"))
         .collect()
 }
 
@@ -321,10 +314,8 @@ mod tests {
     #[test]
     fn three_month_candidates_includes_prev_curr_next() {
         // 2025-08-15 (mid-month) → 2025-07, 2025-08, 2025-09
-        let ts = chrono::Local
-            .with_ymd_and_hms(2025, 8, 15, 12, 0, 0)
-            .unwrap()
-            .timestamp();
+        let ts = jiff::civil::date(2025, 8, 15).at(12, 0, 0, 0);
+        let ts = ts.to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap().timestamp().as_second();
         let v = three_month_candidates(ts);
         assert!(v.contains(&"2025-07".to_string()));
         assert!(v.contains(&"2025-08".to_string()));

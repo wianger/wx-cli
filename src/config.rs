@@ -336,7 +336,6 @@ fn resolve_windows_data_root(content: &str) -> Option<PathBuf> {
 fn known_documents_dir() -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{
         FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
@@ -349,7 +348,7 @@ fn known_documents_dir() -> Option<PathBuf> {
     // user", which is exactly what we want.
     unsafe {
         let pwstr =
-            SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, HANDLE::default()).ok()?;
+            SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
         if pwstr.0.is_null() {
             return None;
         }

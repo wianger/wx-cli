@@ -281,7 +281,7 @@ mod tests {
     use super::{derive_key_for_paths, find_existing_kvcomm_dir};
     use super::collect_wxid_candidates;
     use crate::attachment::image_key::normalize_wxid;
-    use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
+    use aes::cipher::{BlockCipherEncrypt, KeyInit};
     use aes::Aes128;
     use std::fs;
     use std::path::Path;
@@ -300,7 +300,7 @@ mod tests {
 
     fn write_v2_template(path: &Path, aes_key: &[u8; 16], xor_key: u8, plaintext: &[u8; 16]) {
         let cipher = Aes128::new(aes_key.into());
-        let mut block = GenericArray::clone_from_slice(plaintext);
+        let mut block = aes::Block::from(*plaintext);
         cipher.encrypt_block(&mut block);
 
         let mut data = Vec::new();

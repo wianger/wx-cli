@@ -2,9 +2,9 @@ pub mod sqlcipher;
 
 use aes::Aes256;
 use anyhow::{bail, Result};
-use cbc::cipher::{BlockDecryptMut, KeyIvInit};
+use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
 use cbc::Decryptor;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pbkdf2::pbkdf2_hmac;
 use sha2::Sha512;
 use std::io::Read;
@@ -126,8 +126,7 @@ fn aes_cbc_decrypt(key: &[u8; 32], iv: &[u8; 16], data: &[u8]) -> Result<Vec<u8>
     if data.is_empty() || data.len() % 16 != 0 {
         bail!("密文长度不是 AES 块大小的倍数: {}", data.len());
     }
-    // 将 &[u8] 复制为 Block 数组，避免 unsafe from_raw_parts_mut
-    let mut blocks: Vec<Block> = data.chunks_exact(16).map(Block::clone_from_slice).collect();
-    Aes256CbcDec::new(key.into(), iv.into()).decrypt_blocks_mut(&mut blocks);
+    let mut blocks: Vec<Block> = data.as_chunks::<16>().0.iter().map(|b| Block::from(*b)).collect();
+    Aes256CbcDec::new(key.into(), iv.into()).decrypt_blocks(&mut blocks);
     Ok(blocks.iter().flat_map(|b| b.iter().copied()).collect())
 }

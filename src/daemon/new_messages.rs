@@ -39,7 +39,7 @@ pub async fn new_messages(
     progress: Option<Progress>,
     limit: usize,
 ) -> Result<Value> {
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let first_run = progress.is_none();
     let old = progress.unwrap_or_default();
     // 从手机同步过来的陈年旧消息也有新编号，不算新消息

@@ -65,7 +65,7 @@ enum SignatureKind {
     Unknown,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn mach_task_self() -> mach_port_t;
     fn task_for_pid(host: mach_port_t, pid: libc::pid_t, task: *mut mach_port_t) -> kern_return_t;
     fn mach_vm_region(

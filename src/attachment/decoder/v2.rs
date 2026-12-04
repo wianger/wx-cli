@@ -81,14 +81,14 @@ pub fn decode(file_bytes: &[u8], key: &ImageKeyMaterial) -> Result<DecodedImage>
 /// 不引第三方 ECB 包；ECB 本身就是 block-by-block，手工跑就行。
 /// PKCS7 padding 由本函数最后一段做 strict 校验：长度 1..=16，且尾部全是同值字节。
 fn aes_ecb_decrypt_pkcs7(key: &[u8; 16], cipher: &[u8]) -> Result<Vec<u8>> {
-    use aes::cipher::{generic_array::GenericArray, BlockDecrypt, KeyInit};
+    use aes::cipher::{BlockCipherDecrypt, KeyInit};
     if cipher.is_empty() || cipher.len() % 16 != 0 {
         bail!("AES 输入长度 {} 不是 16 的倍数", cipher.len());
     }
     let aes = aes::Aes128::new(key.into());
     let mut out = Vec::with_capacity(cipher.len());
-    for chunk in cipher.chunks_exact(16) {
-        let mut block = GenericArray::clone_from_slice(chunk);
+    for chunk in cipher.as_chunks::<16>().0 {
+        let mut block = aes::Block::from(*chunk);
         aes.decrypt_block(&mut block);
         out.extend_from_slice(&block);
     }
@@ -115,11 +115,11 @@ mod tests {
 
     #[test]
     fn decodes_aes_raw_and_xor_parts() {
-        use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
         let head = b"\xFF\xD8\xFFhead";
         let mut block = [9u8; 16]; // PKCS7：补 9 个字节
         block[..7].copy_from_slice(head);
-        let mut block = GenericArray::from(block);
+        let mut block = aes::Block::from(block);
         aes::Aes128::new(&KEY.aes_key.into()).encrypt_block(&mut block);
 
         let mut file = V2_MAGIC.to_vec();

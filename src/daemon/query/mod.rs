@@ -23,6 +23,7 @@ pub use search::q_search;
 pub use sessions::q_sessions;
 pub use sns::{q_sns_feed, q_sns_notifications};
 
+pub(crate) use message::fmt_time;
 pub(super) use groups::load_group_nickname_maps;
 pub(super) use message::{load_id2u, read_message, ChatContext};
 pub(super) use names::{chat_type_of, session_timestamps};
@@ -32,12 +33,10 @@ use groups::*;
 use history::*;
 use message::*;
 use names::*;
-use search::*;
 use sessions::*;
 use xml::*;
 
 use anyhow::{Context, Result};
-use chrono::{Local, TimeZone};
 use regex::Regex;
 use roxmltree::{Document, Node};
 use rusqlite::Connection;

@@ -296,12 +296,12 @@ where
 }
 
 fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> Option<&'static str> {
-    use aes::cipher::{generic_array::GenericArray, BlockDecrypt, KeyInit};
+    use aes::cipher::{BlockCipherDecrypt, KeyInit};
 
     let cipher = aes::Aes128::new(aes_key.into());
-    let mut block = GenericArray::clone_from_slice(ciphertext);
+    let mut block = aes::Block::from(*ciphertext);
     cipher.decrypt_block(&mut block);
-    let block: [u8; 16] = block.as_slice().try_into().ok()?;
+    let block: [u8; 16] = block.into();
     let format = detect_image_format(&block);
     (format != "bin").then_some(format)
 }

@@ -171,11 +171,10 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
         });
     }
 
+    // 重名的再按 username 排，保证每次顺序一样
     contacts.sort_by(|a, b| {
-        a["display"]
-            .as_str()
-            .unwrap_or("")
-            .cmp(b["display"].as_str().unwrap_or(""))
+        let key = |c: &'_ Value| (c["display"].to_string(), c["username"].to_string());
+        key(a).cmp(&key(b))
     });
 
     let total = contacts.len();
