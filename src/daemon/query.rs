@@ -397,8 +397,7 @@ pub async fn q_history(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    let username =
-        resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
+    let username = resolve_username(db, names, chat).await?;
     history_of(
         db, names, &username, limit, offset, since, until, after_ts, before_ts, msg_type,
         with_meta, debug_source,
@@ -732,26 +731,7 @@ async fn search_via_fts(
         return Ok(None);
     };
 
-    // 预先把 --in CHAT 解析成 username，在同一 conn 上查 name2id（勿二次 online-only open）
-    let filter_unames: Option<Vec<String>> = if let Some(list) = chats {
-        let mut u = Vec::new();
-        for chat in list {
-            if let Some(uname) = resolve_username(chat, names) {
-                u.push(uname);
-            }
-        }
-        if u.is_empty() {
-            return Ok(Some(json!({
-                "keyword": keyword,
-                "count": 0,
-                "results": [],
-            })));
-        }
-        Some(u)
-    } else {
-        None
-    };
-
+    let filter_unames = chats.cloned();
     let kw = keyword.to_string();
     let since2 = since;
     let until2 = until;
@@ -927,6 +907,18 @@ pub async fn q_search(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
+    // --in 的聊天名先换成 username；找不到或有歧义时直接报错，而不是返回 0 条
+    let chats = match chats {
+        Some(list) => {
+            let mut unames = Vec::new();
+            for chat in &list {
+                unames.push(resolve_username(db, names, chat).await?);
+            }
+            Some(unames)
+        }
+        None => None,
+    };
+
     // 优先走 message_fts.db 的 content 表（LIKE），避免解密/扫描所有 message_N
     // 自定义 tokenizer 的 MATCH 路径需要 MMFtsTokenizer，这里用 content 表兜底。
     if msg_type.is_none() {
@@ -972,26 +964,24 @@ pub async fn q_search(
     let mut cache_modes: HashMap<String, String> = HashMap::new();
     let mut shard_paths: HashMap<String, String> = HashMap::new();
 
-    if let Some(chat_names) = chats {
-        for chat_name in &chat_names {
-            if let Some(uname) = resolve_username(chat_name, names) {
-                let (shards, _) = find_msg_shards(db, names, &uname, None, None).await?;
-                for shard in shards {
-                    scanned_rel_keys.insert(shard.rel_key.clone());
-                    cache_modes
-                        .insert(shard.rel_key.clone(), shard.cache_mode.as_str().to_string());
-                    shard_paths.insert(
-                        shard.rel_key.clone(),
-                        shard.path.to_string_lossy().into_owned(),
-                    );
-                    targets.push((
-                        shard.rel_key,
-                        shard.path.to_string_lossy().into_owned(),
-                        shard.table,
-                        names.display(&uname),
-                        uname.clone(),
-                    ));
-                }
+    if let Some(unames) = chats {
+        for uname in unames {
+            let (shards, _) = find_msg_shards(db, names, &uname, None, None).await?;
+            for shard in shards {
+                scanned_rel_keys.insert(shard.rel_key.clone());
+                cache_modes
+                    .insert(shard.rel_key.clone(), shard.cache_mode.as_str().to_string());
+                shard_paths.insert(
+                    shard.rel_key.clone(),
+                    shard.path.to_string_lossy().into_owned(),
+                );
+                targets.push((
+                    shard.rel_key,
+                    shard.path.to_string_lossy().into_owned(),
+                    shard.table,
+                    names.display(&uname),
+                    uname.clone(),
+                ));
             }
         }
     } else {
@@ -1237,36 +1227,89 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
 
 // ─── 内部辅助函数 ────────────────────────────────────────────────────────────
 
-fn resolve_username(chat_name: &str, names: &Names) -> Option<String> {
-    if names.map.contains_key(chat_name)
-        || chat_name.contains("@chatroom")
-        || chat_name.starts_with("wxid_")
-    {
-        return Some(chat_name.to_string());
+/// 把用户输入的聊天名（或 username）换成 username；找不到、对得上多个时报错。
+async fn resolve_username(db: &DbCache, names: &Names, chat: &str) -> Result<String> {
+    if names.map.contains_key(chat) || chat.contains("@chatroom") || chat.starts_with("wxid_") {
+        return Ok(chat.to_string());
     }
-    let low = chat_name.to_lowercase();
-    // 精确匹配显示名：排序后取第一个，保证确定性
-    let mut exact: Vec<&String> = names
-        .map
-        .iter()
-        .filter(|(_, display)| display.to_lowercase() == low)
-        .map(|(uname, _)| uname)
-        .collect();
-    exact.sort();
-    if let Some(u) = exact.into_iter().next() {
-        return Some(u.clone());
+    let sessions = session_timestamps(db).await.unwrap_or_default();
+    pick_username(chat, &names.map, &sessions.into_iter().collect())
+}
+
+/// 联系人表里还有上万个没聊过的人（同群成员等），所以优先看聊天列表 `sessions`。
+fn pick_username(
+    chat: &str,
+    names: &HashMap<String, String>,
+    sessions: &HashMap<String, i64>,
+) -> Result<String> {
+    let low = chat.to_lowercase();
+    let (mut exact, mut partial) = (Vec::new(), Vec::new());
+    for (uname, display) in names {
+        let display = display.to_lowercase();
+        if display == low {
+            exact.push(uname);
+        } else if display.contains(&low) {
+            partial.push(uname);
+        }
     }
-    // 模糊匹配：取 display name 最短的（最精确），相同长度取字典序最小
-    let mut candidates: Vec<(&String, &String)> = names
-        .map
-        .iter()
-        .filter(|(_, display)| display.to_lowercase().contains(&low))
-        .collect();
-    candidates.sort_by_key(|(uname, display)| (display.len(), uname.as_str()));
-    candidates
-        .into_iter()
-        .next()
-        .map(|(uname, _)| uname.clone())
+    let chatted = |uname: &&String| sessions.contains_key(*uname);
+
+    let mut found: Vec<&String> = exact.iter().copied().filter(chatted).collect();
+    if found.is_empty() {
+        // 没聊过的同名者，和聊过的、名字里包含它的，都可能是要找的人
+        found = partial.iter().copied().filter(chatted).collect();
+        found.extend(exact);
+    }
+    if found.is_empty() {
+        found = partial;
+    }
+
+    match found.as_slice() {
+        [] => anyhow::bail!("找不到联系人: {}", chat),
+        [one] => Ok(one.to_string()),
+        _ => {
+            found.sort_by_key(|u| (std::cmp::Reverse(sessions.get(*u)), u.as_str()));
+            let mut msg = format!("“{}”对得上 {} 个聊天，请改用完整名字或 username：", chat, found.len());
+            for uname in found.iter().take(10) {
+                let last = match sessions.get(*uname) {
+                    Some(ts) => format!("最近消息 {}", fmt_time(*ts, "%Y-%m-%d")),
+                    None => "没聊过".into(),
+                };
+                msg += &format!("\n  {}  {}  {}", names[*uname], uname, last);
+            }
+            if found.len() > 10 {
+                msg += "\n  …";
+            }
+            anyhow::bail!(msg)
+        }
+    }
+}
+
+#[cfg(test)]
+mod pick_username_tests {
+    use super::*;
+
+    #[test]
+    fn prefers_chats_and_refuses_to_guess() {
+        let names: HashMap<String, String> = [
+            ("zw1", "张伟"), ("zw2", "张伟"), ("zw3", "张伟（财务）"),
+            ("li1", "李雷"), ("li2", "李雷"),
+            ("f1", "读书会"), ("f2", "读书会筹备"), ("s1", "陌生人甲"),
+        ]
+        .map(|(u, d)| (u.to_string(), d.to_string()))
+        .into();
+        let sessions = ["zw1", "zw3", "li1", "li2", "f2"].map(|u| (u.to_string(), 1)).into();
+        let pick = |chat| pick_username(chat, &names, &sessions).map_err(|e| e.to_string());
+
+        assert_eq!(pick("张伟").unwrap(), "zw1"); // 同名的 zw2 没聊过
+        assert_eq!(pick("财务").unwrap(), "zw3");
+        assert_eq!(pick("陌生").unwrap(), "s1");
+        let err = pick("李雷").unwrap_err();
+        assert!(err.contains("li1") && err.contains("li2"), "{err}");
+        assert!(pick("张").unwrap_err().contains("2 个"));
+        assert!(pick("读书会").unwrap_err().contains("2 个")); // 同名的没聊过，聊过的只是包含
+        assert!(pick("王五").unwrap_err().contains("找不到"));
+    }
 }
 
 /// 定位 talker 所在消息分片。
@@ -3556,8 +3599,7 @@ pub async fn q_unread(
 /// 查询群成员：优先从 contact.db 的 chatroom_member/chat_room 表获取完整列表，
 /// 若表不存在则退化为从消息记录聚合有发言记录的成员
 pub async fn q_members(db: &DbCache, names: &Names, chat: &str) -> Result<Value> {
-    let username =
-        resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
+    let username = resolve_username(db, names, chat).await?;
 
     if !username.contains("@chatroom") {
         anyhow::bail!("'{}' 不是群聊，无法查看群成员", names.display(&username));
@@ -4125,8 +4167,7 @@ pub async fn q_stats(
     with_meta: bool,
     debug_source: bool,
 ) -> Result<Value> {
-    let username =
-        resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
+    let username = resolve_username(db, names, chat).await?;
     let display = names.display(&username);
     let chat_type = chat_type_of(&username, names);
     let is_group = chat_type == "group";
@@ -4689,9 +4730,7 @@ pub async fn q_sns_feed(
 
     let limit = limit.min(SNS_MAX_LIMIT);
     let user_uname = match user {
-        Some(q) => {
-            Some(resolve_username(q, names).with_context(|| format!("找不到联系人: {}", q))?)
-        }
+        Some(q) => Some(resolve_username(db, names, q).await?),
         None => None,
     };
 
@@ -4760,9 +4799,7 @@ pub async fn q_sns_search(
 
     let limit = limit.min(SNS_MAX_LIMIT);
     let user_uname = match user {
-        Some(q) => {
-            Some(resolve_username(q, names).with_context(|| format!("找不到联系人: {}", q))?)
-        }
+        Some(q) => Some(resolve_username(db, names, q).await?),
         None => None,
     };
 
@@ -5189,8 +5226,7 @@ pub async fn q_attachments(
 ) -> Result<Value> {
     use crate::attachment::{AttachmentId, AttachmentKind};
 
-    let username =
-        resolve_username(chat, names).with_context(|| format!("找不到联系人: {}", chat))?;
+    let username = resolve_username(db, names, chat).await?;
     let display = names.display(&username);
     let chat_type = chat_type_of(&username, names);
     let is_group = chat_type == "group";
