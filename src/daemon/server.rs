@@ -72,8 +72,13 @@ async fn handle_connection_unix(
         }
     };
 
+    let shutdown = matches!(req, Request::Shutdown);
     let resp = dispatch(req, &db, &names).await;
-    writer.write_all(resp.to_json_line()?.as_bytes()).await?;
+    let written = writer.write_all(resp.to_json_line()?.as_bytes()).await;
+    if shutdown {
+        super::cleanup_and_exit();
+    }
+    written?;
     Ok(())
 }
 
@@ -128,8 +133,13 @@ async fn handle_connection_windows(
         }
     };
 
+    let shutdown = matches!(req, Request::Shutdown);
     let resp = dispatch(req, &db, &names).await;
-    writer.write_all(resp.to_json_line()?.as_bytes()).await?;
+    let written = writer.write_all(resp.to_json_line()?.as_bytes()).await;
+    if shutdown {
+        super::cleanup_and_exit();
+    }
+    written?;
     Ok(())
 }
 
@@ -141,7 +151,8 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
     let names_arc = query::fresh_names(db, names).await;
 
     match req {
-        Ping => Response::ok(serde_json::json!({ "pong": true })),
+        Ping => Response::ok(serde_json::json!({ "pong": true, "pid": std::process::id() })),
+        Shutdown => Response::ok(serde_json::json!({ "stopping": true })),
         Sessions {
             limit,
             with_meta,

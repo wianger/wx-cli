@@ -13,16 +13,8 @@ pub fn cmd_daemon(cmd: DaemonCommands) -> Result<()> {
 
 fn cmd_status() -> Result<()> {
     if transport::is_alive() {
-        let pid_path = config::pid_path();
-        let pid = std::fs::read_to_string(&pid_path)
-            .map(|s| {
-                serde_json::from_str::<serde_json::Value>(&s)
-                    .ok()
-                    .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
-                    .map(|pid| pid.to_string())
-                    .unwrap_or_else(|| s.trim().to_string())
-            })
-            .unwrap_or_else(|_| "?".into());
+        let resp = transport::send(crate::ipc::Request::Ping)?;
+        let pid = resp.data["pid"].as_u64().unwrap_or(0);
         println!("wx-daemon 运行中 (PID {})", pid);
     } else {
         println!("wx-daemon 未运行");

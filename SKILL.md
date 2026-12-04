@@ -351,7 +351,7 @@ CHAT 参数支持昵称、备注名、微信 ID，模糊匹配。不确定准确
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥（敏感，勿分享）
 ├── daemon.sock       # Unix socket
-└── daemon.pid / .log
+└── daemon.log
 ```
 
 ---

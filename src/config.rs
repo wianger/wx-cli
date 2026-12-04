@@ -137,10 +137,6 @@ pub fn sock_path() -> PathBuf {
     cli_dir().join("daemon.sock")
 }
 
-pub fn pid_path() -> PathBuf {
-    cli_dir().join("daemon.pid")
-}
-
 pub fn log_path() -> PathBuf {
     cli_dir().join("daemon.log")
 }

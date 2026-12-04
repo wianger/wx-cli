@@ -58,6 +58,8 @@ async fn async_run() -> Result<()> {
     let cli_dir = config::cli_dir();
     tokio::fs::create_dir_all(&cli_dir).await?;
     remove_leftovers(&cli_dir);
+    // 不占住启动时所在的目录（Windows 上会让它删不掉、改不了名）
+    std::env::set_current_dir(&cli_dir)?;
 
     let pid = std::process::id();
 
@@ -103,6 +105,12 @@ async fn async_run() -> Result<()> {
     // 用 tokio::sync::RwLock 允许 guard 跨 await（当前不跨，为未来 reload 留余地）。
     let names_arc = Arc::new(tokio::sync::RwLock::new(Arc::new(names)));
 
+    // 几个 wx 命令同时发现 daemon 没运行时会各启动一个，只留最先就绪的
+    if tokio::task::spawn_blocking(crate::cli::transport::is_alive).await? {
+        eprintln!("[daemon] 已有 daemon 在运行，PID {} 退出", pid);
+        return Ok(());
+    }
+
     // 启动 IPC server（阻塞）
     let serve_result = server::serve(Arc::clone(&db), Arc::clone(&names_arc)).await;
     cleanup_ipc_files();
@@ -114,7 +122,9 @@ async fn async_run() -> Result<()> {
 /// 删掉旧版本留下的文件，其中 `cache/` 是没有加密的微信数据库副本。
 fn remove_leftovers(cli_dir: &std::path::Path) {
     let _ = std::fs::remove_dir_all(cli_dir.join("cache"));
-    let _ = std::fs::remove_file(cli_dir.join("shard-meta.json"));
+    for name in ["shard-meta.json", "daemon.pid"] {
+        let _ = std::fs::remove_file(cli_dir.join(name));
+    }
 }
 
 /// 磁盘上有加密分片但 all_keys 没有 → 查询结果可能不完整。
@@ -190,15 +200,13 @@ async fn setup_signal_handler() {
     });
 }
 
-#[cfg(unix)]
-fn cleanup_and_exit() {
+fn cleanup_and_exit() -> ! {
     cleanup_ipc_files();
     std::process::exit(0);
 }
 
 fn cleanup_ipc_files() {
     let _ = std::fs::remove_file(config::sock_path());
-    let _ = std::fs::remove_file(config::pid_path());
 }
 
 #[cfg(test)]

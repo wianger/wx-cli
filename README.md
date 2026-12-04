@@ -395,7 +395,7 @@ wx (CLI) ──Unix socket──▶ wx-daemon (后台进程)
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥
 ├── daemon.sock       # Unix socket
-└── daemon.pid / .log
+└── daemon.log
 ```
 
 ---
