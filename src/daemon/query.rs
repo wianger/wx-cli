@@ -1395,6 +1395,23 @@ async fn find_msg_shards(
 }
 
 #[cfg(test)]
+mod unescape_tests {
+    use super::{fmt_content, unescape_html};
+
+    #[test]
+    fn symbols_are_shown_as_is() {
+        assert_eq!(unescape_html("A &amp; B &#x4F60;&#22909; &quot;x&quot;"), "A & B 你好 \"x\"");
+        assert_eq!(unescape_html("&amp;quot; R&D; a && b；&"), "&quot; R&D; a && b；&");
+
+        let xml = "<msg><appmsg><title>A &amp; B</title><type>57</type><refermsg><type>1</type>\
+                   <displayname>C&amp;D</displayname><content>1 &lt; 2</content></refermsg></appmsg></msg>";
+        assert_eq!(fmt_content(1, 49, xml, false, ""), "[引用] A & B\n  ↳ C&D: 1 < 2");
+        let xml = "<msg><appmsg><title><![CDATA[A &amp; B]]></title><type>5</type></appmsg></msg>";
+        assert_eq!(fmt_content(1, 49, xml, false, ""), "[链接] A & B");
+    }
+}
+
+#[cfg(test)]
 mod group_prefix_tests {
     use super::fmt_content;
 
@@ -2618,7 +2635,7 @@ fn fmt_content(
 /// 解析撤回消息 XML，提取被撤回的内容摘要
 /// `<sysmsg type="revokemsg"><revokemsg><content>...</content></revokemsg></sysmsg>`
 fn parse_revoke(xml: &str) -> Option<String> {
-    let inner = extract_xml_text(xml, "content")?;
+    let inner = extract_xml_text(xml, "content").map(display_text)?;
     // 有时 content 是 "xxx recalled a message" 英文，有时是中文
     if inner.is_empty() {
         return Some("[撤回了一条消息]".into());
@@ -2634,7 +2651,7 @@ fn parse_revoke(xml: &str) -> Option<String> {
 fn parse_sysmsg(xml: &str) -> Option<String> {
     // 常见格式：<sysmsg type="...">...</sysmsg>
     // 尝试提取 content 标签
-    if let Some(s) = extract_xml_text(xml, "content") {
+    if let Some(s) = extract_xml_text(xml, "content").map(display_text) {
         if !s.is_empty() {
             return Some(format!("[系统] {}", s.chars().take(50).collect::<String>()));
         }
@@ -2669,7 +2686,7 @@ fn parse_appmsg_dom(text: &str) -> Option<String> {
 }
 
 fn parse_appmsg_legacy(text: &str) -> Option<String> {
-    let title = extract_xml_text(text, "title")?;
+    let title = extract_xml_text(text, "title").map(display_text)?;
     let atype = extract_xml_text(text, "type").unwrap_or_default();
     match atype.as_str() {
         "6" => Some(if !title.is_empty() {
@@ -2833,14 +2850,14 @@ fn quote_refermsg_content(text: &str) -> Option<String> {
             extract_xml_text(&refer, "type")
                 .and_then(|t| quote_refermsg_type_label(&t).map(str::to_string))
         })?;
-    match extract_xml_text(&refer, "displayname") {
+    match extract_xml_text(&refer, "displayname").map(display_text) {
         Some(name) if !name.is_empty() => Some(format!("{}: {}", name, content)),
         _ => Some(content),
     }
 }
 
 fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> {
-    let unescaped = unescape_html(raw);
+    let unescaped = display_text(raw.to_string());
     if unescaped.contains("<appmsg") {
         if let Some(parsed) = parse_appmsg(&unescaped) {
             return Some(parsed);
@@ -2919,7 +2936,7 @@ fn appmsg_url_for_message(local_type: i64, content: &str) -> Option<String> {
 }
 
 fn extract_favorite_url(content: &str) -> Option<String> {
-    let url = extract_xml_text(content, "link").map(|s| unescape_html(strip_xml_cdata(&s)))?;
+    let url = extract_xml_text(content, "link").map(display_text)?;
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
     }
@@ -2943,7 +2960,7 @@ fn extract_appmsg_url(text: &str) -> Option<String> {
     }
     let url = extract_xml_text(&xml, "url")
         .or_else(|| extract_xml_text(&xml, "url1"))
-        .map(|s| unescape_html(strip_xml_cdata(&s)))?;
+        .map(display_text)?;
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
     }
@@ -2966,11 +2983,40 @@ fn extract_xml_attr(xml: &str, tag: &str, attr: &str) -> Option<String> {
 }
 
 fn unescape_html(s: &str) -> String {
-    s.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        rest = &rest[pos..];
+        let decoded = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+            let c = match &rest[1..end] {
+                "lt" => '<',
+                "gt" => '>',
+                "amp" => '&',
+                "quot" => '"',
+                "apos" => '\'',
+                "nbsp" => ' ',
+                name => {
+                    let num = name.strip_prefix('#')?;
+                    let code = match num.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => num.parse().ok()?,
+                    };
+                    char::from_u32(code)?
+                }
+            };
+            Some((c, end + 1))
+        });
+        let (c, len) = decoded.unwrap_or(('&', 1));
+        out.push(c);
+        rest = &rest[len..];
+    }
+    out + rest
+}
+
+/// XML 里取出的文字换成给人看的样子：去掉 CDATA 外壳，还原转义符号。
+fn display_text(s: String) -> String {
+    unescape_html(strip_xml_cdata(&s))
 }
 
 #[cfg(test)]
@@ -4475,6 +4521,7 @@ pub async fn q_sns_notifications(
             let author: String = row.get::<_, String>(1).unwrap_or_default();
             let content: String = row.get::<_, String>(2).unwrap_or_default();
             let preview = extract_xml_text(&content, "contentDesc")
+                .map(display_text)
                 .map(|s| s.chars().take(60).collect::<String>())
                 .unwrap_or_default();
             // 原帖 user_name 偶尔为空（转发帖），再从 XML 兜一下
