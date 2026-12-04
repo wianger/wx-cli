@@ -61,7 +61,7 @@ wx --version
 ```powershell
 wx update                                # 从私有 Release 更新（使用已登录的 gh）
 wx update --file .\wx-windows-x86_64.exe  # 使用已下载的发布包
-wx uninstall                             # 删除程序、配置、密钥、缓存和日志
+wx uninstall                             # 确认后删除程序、配置、密钥和日志（--yes 跳过确认）
 ```
 
 卸载会停止后台服务，清理当前 `wx`、`%LOCALAPPDATA%\wx-cli`、`%USERPROFILE%\.wx-cli` 和 wx-cli 专用 PATH 项。微信原始数据和导出到其他目录的文件会保留。

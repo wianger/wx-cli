@@ -35,9 +35,18 @@ if ($env:WX_MANAGE_LOCAL_BINARY) {
     Ok(())
 }
 
-pub(super) fn uninstall() -> Result<()> {
+pub(super) fn uninstall(yes: bool) -> Result<()> {
     let data_dir = crate::config::cli_dir();
     ensure!(data_dir.is_absolute(), "无法确定 wx-cli 用户数据目录");
+    if !yes {
+        println!(
+            "将删除 wx 程序和 {}（包括配置和数据库密钥）。确定卸载？[y/N]",
+            data_dir.display()
+        );
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        ensure!(answer.trim().eq_ignore_ascii_case("y"), "已取消，没有删除任何东西");
+    }
     let mut command = powershell_helper(include_str!("windows_uninstall.ps1"))?;
     super::transport::stop_daemon().context("卸载前无法停止 wx-daemon")?;
     command

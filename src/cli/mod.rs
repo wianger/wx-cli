@@ -65,7 +65,11 @@ enum Commands {
     },
     /// 彻底卸载 Windows wx-cli 并删除本机配置、密钥和缓存
     #[cfg(windows)]
-    Uninstall,
+    Uninstall {
+        /// 不询问，直接卸载
+        #[arg(long)]
+        yes: bool,
+    },
     /// 初始化：检测数据目录并扫描加密密钥
     Init {
         /// 强制重新扫描（与已有有效密钥合并，不会因部分失败而清空）
@@ -468,7 +472,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         #[cfg(windows)]
         Commands::Update { file } => manage_install::update(file),
         #[cfg(windows)]
-        Commands::Uninstall => manage_install::uninstall(),
+        Commands::Uninstall { yes } => manage_install::uninstall(yes),
         Commands::Init {
             force,
             hook_seconds,
