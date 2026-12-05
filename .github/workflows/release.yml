@@ -1,7 +1,9 @@
 name: Release
 
+# 推送到 main 时，Cargo.toml 的版本号还没有发布过就自动发布；也可以手动打 v* 标签
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -9,11 +11,44 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      build: ${{ steps.check.outputs.build }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME; build=true; publish=true
+          else
+            tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+              publish=false
+            else
+              publish=true
+            fi
+            # 手动运行时只编译不发布
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              build=true; publish=false
+            else
+              build=$publish
+            fi
+          fi
+          echo "$tag build=$build publish=$publish"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: version
+    if: needs.version.outputs.build == 'true'
     uses: ./.github/workflows/ci.yml
 
   build:
-    needs: test
+    needs: [version, test]
     strategy:
       fail-fast: false
       matrix:
@@ -92,9 +127,9 @@ jobs:
           path: ${{ matrix.asset }}
 
   publish-release:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    if: needs.version.outputs.publish == 'true'
 
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +142,9 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
           files: release-files/*
           fail_on_unmatched_files: true
           overwrite_files: false

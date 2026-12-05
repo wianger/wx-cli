@@ -39,7 +39,7 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 ## Git 规则
 
 - 每次 commit 后必须 push（`git push origin main`）
-- 打 tag 前确认 `cargo check` 和 `cargo update --workspace` 都已完成
+- 发布：改 Cargo.toml 的版本号并推送到 main，release.yml 发现这个版本还没有标签就自动测试、编译、打标签并发布；推送前确认 `cargo check` 和 `cargo update --workspace` 都已完成
 - remote 使用 `origin` → `https://github.com/wianger/wx-cli.git`
 - 不要使用已 DMCA 的 `jackwener/wx-cli`
 
@@ -59,5 +59,5 @@ test job（Windows，推送到 main 时也会运行）
         ↓ 通过后
 build jobs（5平台并行）
         ↓ 全部通过后
-release job（打 tag 时发布）
+release job（版本号变了或打 tag 时发布）
 ```
