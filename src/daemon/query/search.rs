@@ -27,6 +27,7 @@ pub(crate) async fn search_via_fts(
     let until2 = until;
     let limit2 = limit;
     let names_map = names.map.clone();
+    let me = names.me.clone();
 
     let results: Vec<Value> = tokio::task::spawn_blocking(move || {
         let mut id2name: HashMap<i64, String> = HashMap::new();
@@ -133,6 +134,7 @@ pub(crate) async fn search_via_fts(
                 "chat": display,
                 "username": talker,
                 "sender": sender_display,
+                "is_self": (!me.is_empty() && !sender_u.is_empty()).then(|| sender_u == me),
                 "content": snippet,
                 "type": fmt_type(local_type),
                 "source": "message_fts",
@@ -234,7 +236,7 @@ pub async fn q_search(
             continue;
         };
         let keyword = keyword.to_string();
-        let names_map = names.map.clone();
+        let names = names.clone();
         let group_nicknames = Arc::clone(&group_nicknames);
         tasks.spawn_blocking(move || {
             let empty = HashMap::new();
@@ -245,7 +247,7 @@ pub async fn q_search(
                     table,
                     uname,
                     uname.contains("@chatroom"),
-                    &names_map,
+                    &names,
                     group_nicknames.get(uname).unwrap_or(&empty),
                     &keyword,
                     since,
@@ -254,7 +256,7 @@ pub async fn q_search(
                     limit,
                 )
                 .with_context(|| format!("搜索 {} 失败", rel_key))?;
-                let chat = names_map.get(uname).unwrap_or(uname);
+                let chat = names.map.get(uname).unwrap_or(uname);
                 for mut row in rows {
                     row["chat"] = json!(chat);
                     row["username"] = json!(uname);
@@ -279,7 +281,7 @@ pub(crate) fn search_in_table(
     table: &str,
     chat_username: &str,
     is_group: bool,
-    names_map: &HashMap<String, String>,
+    names: &Names,
     group_nicknames: &HashMap<String, String>,
     keyword: &str,
     since: Option<i64>,
@@ -339,7 +341,7 @@ pub(crate) fn search_in_table(
         username: chat_username,
         is_group,
         id2u: &id2u,
-        names: names_map,
+        names,
         group_nicknames,
     };
     let mut result = Vec::new();

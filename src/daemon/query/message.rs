@@ -45,7 +45,7 @@ pub(crate) struct ChatContext<'a> {
     pub username: &'a str,
     pub is_group: bool,
     pub id2u: &'a HashMap<i64, String>,
-    pub names: &'a HashMap<String, String>,
+    pub names: &'a Names,
     pub group_nicknames: &'a HashMap<String, String>,
 }
 
@@ -62,6 +62,18 @@ impl ChatContext<'_> {
         sender_display(username, "", self.names, self.group_nicknames)
     }
 
+    /// 是不是自己发的。系统提示、读不到发送者或自己的账号时为 None。
+    fn is_self(&self, raw: &RawMessage, sender_username: &str) -> Option<bool> {
+        if matches!(type_code(raw.local_type), 10000 | 10002) || self.names.me.is_empty() {
+            return None;
+        }
+        let sender = match self.id2u.get(&raw.sender_id) {
+            Some(sender) if !sender.is_empty() && !self.is_group => sender,
+            _ => sender_username,
+        };
+        (!sender.is_empty()).then(|| sender == self.names.me)
+    }
+
     pub(crate) fn message(&self, raw: &RawMessage) -> Value {
         let content = raw.content.as_str();
         let sender_username =
@@ -70,6 +82,7 @@ impl ChatContext<'_> {
             "timestamp": raw.create_time,
             "time": fmt_time(raw.create_time, "%Y-%m-%d %H:%M"),
             "sender": self.sender(raw, &sender_username),
+            "is_self": self.is_self(raw, &sender_username),
             "content": fmt_content(raw.local_type, content, self.is_group, &sender_username),
             "type": fmt_type(raw.local_type),
         });
@@ -78,7 +91,7 @@ impl ChatContext<'_> {
             &mut msg,
             self.is_group,
             &sender_username,
-            self.names,
+            &self.names.map,
             self.group_nicknames,
         );
         if let Some(url) = appmsg_url_for_message(raw.local_type, content) {
@@ -140,20 +153,21 @@ pub(crate) fn contact_display(
 pub(crate) fn sender_display(
     username: &str,
     fallback_sender_name: &str,
-    names: &HashMap<String, String>,
+    names: &Names,
     group_nicknames: &HashMap<String, String>,
 ) -> String {
     if username.is_empty() {
         return String::new();
     }
-    if names.get(username).is_some_and(|name| name == ME) {
+    // 按账号判断，不按名字：别人的备注或昵称也可能叫「我」
+    if username == names.me {
         return ME.into();
     }
     group_nicknames
         .get(username)
         .filter(|s| !s.is_empty())
         .cloned()
-        .or_else(|| names.get(username).cloned())
+        .or_else(|| names.map.get(username).cloned())
         .or_else(|| {
             if fallback_sender_name.is_empty() {
                 None
@@ -399,6 +413,50 @@ pub(crate) fn parse_sysmsg(xml: &str) -> Option<String> {
 mod type_fields_tests {
     use super::{appmsg_type_code, attach_type_fields, type_code, type_id};
     use serde_json::json;
+
+    /// 别的群成员也叫「我」时，不能当成本机账号。
+    #[test]
+    fn another_member_called_me_is_not_me() {
+        use super::{ChatContext, Names, RawMessage};
+        use std::collections::HashMap;
+        let map = [("wxid_me", "我"), ("wxid_b", "我")];
+        let names = Names {
+            me: "wxid_me".into(),
+            map: map.map(|(u, d)| (u.to_string(), d.to_string())).into(),
+            ..Default::default()
+        };
+        let id2u = HashMap::from([(1, "wxid_me".to_string()), (2, "wxid_b".to_string())]);
+        let nicknames = HashMap::from([("wxid_me".to_string(), "老王".to_string())]);
+        let mut chat = ChatContext {
+            username: "g@chatroom",
+            is_group: true,
+            id2u: &id2u,
+            names: &names,
+            group_nicknames: &nicknames,
+        };
+        let message = |chat: &ChatContext, sender_id, local_type| {
+            chat.message(&RawMessage {
+                local_id: 1,
+                local_type,
+                create_time: 0,
+                sender_id,
+                content: "hi".into(),
+            })
+        };
+        let (mine, other) = (message(&chat, 1, 1), message(&chat, 2, 1));
+        assert_eq!((&mine["sender"], &mine["is_self"]), (&json!("我"), &json!(true)));
+        assert_eq!((&other["sender"], &other["is_self"]), (&json!("我"), &json!(false)));
+        assert_eq!(other["sender_contact_display"], "我");
+        // 读不到发送者、系统提示：不知道
+        assert!(message(&chat, 9, 1)["is_self"].is_null());
+        assert!(message(&chat, 1, 10000)["is_self"].is_null());
+
+        chat.is_group = false;
+        chat.username = "wxid_b";
+        assert_eq!(message(&chat, 1, 1)["is_self"], true);
+        assert_eq!(message(&chat, 2, 1)["is_self"], false);
+        assert!(message(&chat, 9, 1)["is_self"].is_null());
+    }
 
     #[test]
     fn location_and_card_show_names() {

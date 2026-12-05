@@ -35,6 +35,8 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
 /// 联系人名称缓存
 #[derive(Clone, Default)]
 pub struct Names {
+    /// 本机登录账号的 username，读不到时为空
+    pub me: String,
     /// username -> display_name
     pub map: HashMap<String, String>,
     /// md5(username) -> username（用于从 Msg_<md5> 表名反推联系人）
@@ -123,8 +125,10 @@ pub async fn load_names(db: &Db) -> Result<Names> {
         map.insert(uname.into(), display.into());
     }
     // 账号目录名是自己的 wxid 加后缀
-    if let Some(dir) = db.db_dir().parent().and_then(|dir| dir.file_name()) {
-        map.insert(normalize_wxid(&dir.to_string_lossy()), ME.into());
+    let me = db.db_dir().parent().and_then(|dir| dir.file_name());
+    let me = me.map(|dir| normalize_wxid(&dir.to_string_lossy())).unwrap_or_default();
+    if !me.is_empty() {
+        map.insert(me.clone(), ME.into());
     }
 
     let md5_to_uname: HashMap<String, String> = map
@@ -133,6 +137,7 @@ pub async fn load_names(db: &Db) -> Result<Names> {
         .collect();
 
     Ok(Names {
+        me,
         map,
         md5_to_uname,
         msg_db_keys: Vec::new(),

@@ -109,7 +109,7 @@ pub async fn new_messages(
                     username: &uname,
                     is_group: chat_type == "group",
                     id2u: &id2u,
-                    names: &names.map,
+                    names: &names,
                     group_nicknames: nicknames.get(&uname).unwrap_or(&empty),
                 };
                 // 多取一条，才知道有没有取完

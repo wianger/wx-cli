@@ -91,7 +91,7 @@ pub(crate) async fn history_of(
         let tname = shard.table.clone();
         let uname = username.to_string();
         let is_group2 = is_group;
-        let names_map = names.map.clone();
+        let names = names.clone();
         let group_nicknames2 = group_nicknames.clone();
         let since2 = eff_since;
         let until2 = eff_until;
@@ -111,7 +111,7 @@ pub(crate) async fn history_of(
                 &tname,
                 &uname,
                 is_group2,
-                &names_map,
+                &names,
                 &group_nicknames2,
                 since2,
                 until2,
@@ -418,7 +418,7 @@ pub(crate) fn query_messages(
     table: &str,
     chat_username: &str,
     is_group: bool,
-    names_map: &HashMap<String, String>,
+    names: &Names,
     group_nicknames: &HashMap<String, String>,
     since: Option<i64>,
     until: Option<i64>,
@@ -431,7 +431,7 @@ pub(crate) fn query_messages(
         table,
         chat_username,
         is_group,
-        names_map,
+        names,
         group_nicknames,
         since,
         until,
@@ -447,7 +447,7 @@ pub(crate) fn query_messages_conn(
     table: &str,
     chat_username: &str,
     is_group: bool,
-    names_map: &HashMap<String, String>,
+    names: &Names,
     group_nicknames: &HashMap<String, String>,
     since: Option<i64>,
     until: Option<i64>,
@@ -508,7 +508,7 @@ pub(crate) fn query_messages_conn(
         username: chat_username,
         is_group,
         id2u: &id2u,
-        names: names_map,
+        names,
         group_nicknames,
     };
     Ok(rows.into_iter().map(|row| chat.message(&row)).collect())

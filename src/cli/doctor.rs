@@ -79,8 +79,12 @@ fn run_checks() -> Vec<Check> {
         ok: wechat_pid.is_some(),
         detail: wechat_pid
             .map(|p| format!("PID {p}"))
-            .unwrap_or_else(|| "未运行".into()),
-        fix: Some("请先登录并保持微信运行".into()),
+            .unwrap_or_else(|| "当前环境未检测到微信进程".into()),
+        fix: Some(
+            "请先登录并保持微信运行；如果微信已经打开，说明当前环境（如沙箱）看不到它，\
+             请在普通终端里运行"
+                .into(),
+        ),
     });
 
     // SIP — 非致命；状态仅供参考

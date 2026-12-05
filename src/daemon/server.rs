@@ -159,7 +159,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             filter,
         } => match query::q_sessions(db, &names_arc, limit, unread, &filter).await {
             Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
+            Err(e) => Response::err(format!("{e:#}")),
         },
         History {
             chat,
@@ -184,7 +184,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             .await
             {
                 Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
+                Err(e) => Response::err(format!("{e:#}")),
             }
         }
         Search {
@@ -208,23 +208,23 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             .await
             {
                 Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
+                Err(e) => Response::err(format!("{e:#}")),
             }
         }
         Contacts { query, limit } => {
             match query::q_contacts(&names_arc, query.as_deref(), limit).await {
                 Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
+                Err(e) => Response::err(format!("{e:#}")),
             }
         }
         Members { chat } => match query::q_members(db, &names_arc, &chat).await {
             Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
+            Err(e) => Response::err(format!("{e:#}")),
         },
         NewMessages { progress, limit } => {
             match super::new_messages::new_messages(db, &names_arc, progress, limit).await {
                 Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
+                Err(e) => Response::err(format!("{e:#}")),
             }
         }
         Favorites {
@@ -233,7 +233,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             query,
         } => match query::q_favorites(db, limit, fav_type, query).await {
             Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
+            Err(e) => Response::err(format!("{e:#}")),
         },
         BizArticles {
             limit,
@@ -245,7 +245,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             match query::q_biz_articles(db, &names_arc, limit, account, since, until, unread).await
             {
                 Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
+                Err(e) => Response::err(format!("{e:#}")),
             }
         }
         Sns {
@@ -264,7 +264,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             };
             match result {
                 Ok(v) => Response::ok(v),
-                Err(e) => Response::err(e.to_string()),
+                Err(e) => Response::err(format!("{e:#}")),
             }
         }
         Extract {
@@ -273,7 +273,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             overwrite,
         } => match crate::attachment::extract(db, &attachment_id, &output, overwrite).await {
             Ok(v) => Response::ok(v),
-            Err(e) => Response::err(e.to_string()),
+            Err(e) => Response::err(format!("{e:#}")),
         },
     };
 

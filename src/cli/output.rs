@@ -95,11 +95,16 @@ pub fn message(row: &Value) -> String {
         Some(_) => "（本地没有）".into(),
         None => String::new(),
     };
+    // 别人也叫「我」时带上账号，免得当成自己说的
+    let mut sender = get(row, "sender").to_string();
+    if sender == "我" && row["is_self"] == false {
+        sender = format!("我（{}）", row["sender_username"].as_str().unwrap_or("对方"));
+    }
     format!(
         "{} {}{}{}{}{}{}",
         time(row),
         wrap("[", get(row, "chat"), "] "),
-        wrap("", get(row, "sender"), ": "),
+        wrap("", &sender, ": "),
         get(row, "content"),
         wrap(" ", get(row, "url"), ""),
         wrap(" ", get(row, "attachment_id"), ""),
@@ -176,7 +181,8 @@ mod tests {
             "messages": [
                 { "time": "2020-01-01 00:01", "sender": "张三", "content": "[引用] 好\n  ↳ 我: 几点" },
                 { "time": "2020-01-01 00:02", "chat": "群", "sender": "", "content": "[图片]", "attachment_id": "image.1" },
-                { "time": "2020-01-01 00:03", "sender": "我", "content": "[文件] a.pdf", "file": null },
+                { "time": "2020-01-01 00:03", "sender": "我", "is_self": true, "content": "[文件] a.pdf", "file": null },
+                { "time": "2020-01-01 00:04", "sender": "我", "is_self": false, "sender_username": "wxid_b", "content": "好" },
             ],
         });
         assert_eq!(
@@ -184,6 +190,7 @@ mod tests {
             "2020-01-01 00:01 张三: [引用] 好\n      ↳ 我: 几点\n\
              2020-01-01 00:02 [群] [图片] image.1\n\
              2020-01-01 00:03 我: [文件] a.pdf（本地没有）\n\
+             2020-01-01 00:04 我（wxid_b）: 好\n\
              （还有没显示的，继续看加 --after 1577808060）\n"
         );
         assert_eq!(render(&json!({ "contacts": [] }), false).unwrap(), "没有结果\n");

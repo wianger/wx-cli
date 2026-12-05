@@ -109,7 +109,7 @@ pub async fn q_sessions(
             }
             let empty = HashMap::new();
             let group_nicknames = group_nickname_cache.get(&username).unwrap_or(&empty);
-            sender_display(&sender, &sender_name, &names.map, group_nicknames)
+            sender_display(&sender, &sender_name, names, group_nicknames)
         } else {
             String::new()
         };

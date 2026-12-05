@@ -56,7 +56,7 @@ pub(crate) fn scan_wechat_processes<T>(
 ) -> Result<Option<T>> {
     let pids = find_wechat_pids();
     if pids.is_empty() {
-        bail!("找不到 Weixin.exe 进程，请确认微信正在运行");
+        bail!("当前环境未检测到微信进程（Weixin.exe）。如果微信已经打开，说明当前环境（如沙箱）看不到它，请在普通终端里运行");
     }
     let mut opened = false;
     for pid in pids {
