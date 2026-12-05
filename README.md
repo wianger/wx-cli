@@ -270,6 +270,8 @@ wx read "<文章链接>"           # 读一篇
 wx read -o 文件夹              # 存成 Markdown，存过的跳过
 ```
 
+微信要求验证时，会打开浏览器窗口等待手工验证。正文出现后，`wx read` 会从当前页读取，并在输出或保存成功后自动关窗。
+
 每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time_str`。多图文推送会展开成多行。
 
 ### 图片和语音

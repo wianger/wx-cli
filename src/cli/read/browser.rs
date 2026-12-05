@@ -1,0 +1,386 @@
+//! 在命令自己的浏览器实例中读取用户已通过验证的页面。
+
+use crate::config;
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde_json::{Value, json};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, BufRead, BufReader};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tungstenite::{Message, WebSocket};
+
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+// 只读取当前已显示的正文，验证码显示期间继续等待用户操作。
+const ARTICLE_HTML: &str = r#"(articleUrl) => {
+    const article = new URL(articleUrl);
+    const current = new URL(location.href);
+    if (current.origin !== article.origin || document.readyState === 'loading') return null;
+    const samePath = current.pathname === article.pathname
+        || (current.pathname === '/s' && article.pathname.startsWith('/s/'))
+        || (article.pathname === '/s' && current.pathname.startsWith('/s/'));
+    if (!samePath || ['__biz', 'mid', 'idx'].some(key => article.searchParams.has(key)
+        && current.searchParams.has(key) && article.searchParams.get(key) !== current.searchParams.get(key))) return null;
+    const visible = element => {
+        if (!element || !element.getClientRects().length) return false;
+        const style = getComputedStyle(element);
+        return style.visibility === 'visible' && Number(style.opacity) > 0;
+    };
+    const challenges = document.querySelectorAll('.tcaptcha-transform, iframe[id^="tcaptcha_iframe"]');
+    if (Array.from(challenges).some(visible)) return null;
+    const body = Array.from(document.querySelectorAll('#js_content, #js_image_content'))
+        .find(element => visible(element) && ((element.innerText || '').trim() || element.querySelector('img')));
+    return body ? document.documentElement.outerHTML : null;
+}"#;
+
+pub(super) fn command() -> Command {
+    command_with_profile(&config::cli_dir().join("browser"))
+}
+
+pub(super) fn lock_profile() -> Result<File> {
+    let dir = config::cli_dir();
+    fs::create_dir_all(&dir)?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("browser.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => bail!("已有 wx read 正在使用浏览器，请等当前读取结束"),
+        Err(TryLockError::Error(error)) => Err(error).context("无法锁定 wx read 的浏览器资料目录"),
+    }
+}
+
+fn command_with_profile(profile: &Path) -> Command {
+    let mut path = PathBuf::from(if cfg!(target_os = "macos") {
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    } else {
+        "google-chrome"
+    });
+    if let Some(dir) = std::env::var_os("ProgramFiles(x86)") {
+        path = PathBuf::from(dir).join(r"Microsoft\Edge\Application\msedge.exe");
+    }
+    let mut command = Command::new(path);
+    // 继续使用 wx read 的独立资料目录，保留浏览器自己的验证状态。
+    command.arg(format!("--user-data-dir={}", profile.display()));
+    command
+}
+
+pub(super) struct VerificationWindow {
+    process: Option<Child>,
+    connection: DevTools,
+    target: String,
+    session: String,
+}
+
+impl VerificationWindow {
+    pub(super) fn open(url: &str) -> Result<Self> {
+        Self::launch(command(), url)
+    }
+
+    fn launch(mut browser: Command, url: &str) -> Result<Self> {
+        #[cfg(windows)]
+        // SAFETY: 允许刚启动的浏览器把用户需要操作的窗口置于前台。
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        let mut child = browser
+            .args([
+                "--no-startup-window",
+                "--no-first-run",
+                "--disable-background-mode",
+                "--disable-extensions",
+                "--disable-sync",
+                "--remote-debugging-address=127.0.0.1",
+                "--remote-debugging-port=0",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("无法启动用于手工验证的浏览器")?;
+        match Self::open_target(&mut child, url) {
+            Ok(mut window) => {
+                window.process = Some(child);
+                Ok(window)
+            }
+            Err(error) => {
+                // 初始化失败时，只回收本次启动且尚未交给用户操作的进程。
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(error)
+            }
+        }
+    }
+
+    fn open_target(child: &mut Child, url: &str) -> Result<Self> {
+        let mut connection = DevTools::connect(&debugger_endpoint(child)?)?;
+        let created = connection.call(
+            "Target.createTarget",
+            json!({"url": url, "newWindow": true}),
+            None,
+        )?;
+        let target = created["targetId"]
+            .as_str()
+            .context("浏览器未返回文章标签页")?
+            .to_string();
+        let attached = connection.call(
+            "Target.attachToTarget",
+            json!({"targetId": target, "flatten": true}),
+            None,
+        )?;
+        let session = attached["sessionId"]
+            .as_str()
+            .context("浏览器未返回文章标签页的连接")?
+            .to_string();
+        Ok(Self {
+            process: None,
+            connection,
+            target,
+            session,
+        })
+    }
+
+    pub(super) fn article_html(&mut self, article_url: &str, timeout: Duration) -> Result<String> {
+        let deadline = Instant::now() + timeout;
+        let expression = format!("({ARTICLE_HTML})({})", json!(article_url));
+        while Instant::now() < deadline {
+            let page = self.connection.call(
+                "Runtime.evaluate",
+                json!({"expression": expression, "returnByValue": true}),
+                Some(&self.session),
+            );
+            match page {
+                Ok(page) => {
+                    if let Some(html) = page["result"]["value"].as_str() {
+                        return Ok(html.to_string());
+                    }
+                }
+                Err(error)
+                    if [
+                        "Execution context was destroyed",
+                        "Cannot find default execution context",
+                    ]
+                    .iter()
+                    .any(|message| error.to_string().contains(message)) => {}
+                Err(error) => return Err(error).context("无法读取验证窗口，窗口可能已被关闭"),
+            }
+            std::thread::sleep(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(POLL_INTERVAL),
+            );
+        }
+        bail!("等待正文出现超时。请在浏览器中查看微信的验证结果")
+    }
+
+    pub(super) fn close(mut self) -> Result<()> {
+        let only_article = matches!(self.has_other_pages(), Ok(false));
+        self.connection
+            .call("Target.closeTarget", json!({"targetId": self.target}), None)?;
+        if only_article && !matches!(self.has_other_pages(), Ok(true)) {
+            let _ = self.connection.call("Browser.close", json!({}), None);
+            if let Some(mut process) = self.process.take() {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while process.try_wait()?.is_none() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if process.try_wait()?.is_none() && !matches!(self.has_other_pages(), Ok(true)) {
+                    // 释放仍被本次专用实例占用的资料目录，让下一篇可以继续读取。
+                    process.kill()?;
+                    process.wait()?;
+                } else {
+                    self.process = Some(process);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn has_other_pages(&mut self) -> Result<bool> {
+        let result = self.connection.call("Target.getTargets", json!({}), None)?;
+        let targets = result["targetInfos"]
+            .as_array()
+            .context("浏览器未返回标签页列表")?;
+        Ok(targets
+            .iter()
+            .any(|target| target["type"] == "page" && target["targetId"] != self.target))
+    }
+}
+
+impl Drop for VerificationWindow {
+    fn drop(&mut self) {
+        if let Some(mut process) = self.process.take() {
+            std::thread::spawn(move || {
+                let _ = process.wait();
+            });
+        }
+    }
+}
+
+fn debugger_endpoint(child: &mut Child) -> Result<String> {
+    let stderr = child.stderr.take().context("无法读取浏览器启动信息")?;
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = Vec::new();
+        while reader
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|size| size > 0)
+        {
+            if let Some(endpoint) = String::from_utf8_lossy(&line)
+                .trim()
+                .strip_prefix("DevTools listening on ")
+            {
+                let _ = sender.send(endpoint.to_string());
+                break;
+            }
+            line.clear();
+        }
+        // 窗口打开期间继续排空诊断输出，避免浏览器因管道写满而阻塞。
+        let _ = io::copy(&mut reader, &mut io::sink());
+    });
+    receiver
+        .recv_timeout(STARTUP_TIMEOUT)
+        .context("无法连接验证浏览器。请关闭先前由 wx read 打开的浏览器窗口后再试")
+}
+
+struct DevTools {
+    socket: WebSocket<TcpStream>,
+    next_id: u64,
+}
+
+impl DevTools {
+    fn connect(endpoint: &str) -> Result<Self> {
+        let (port, path) = endpoint
+            .strip_prefix("ws://127.0.0.1:")
+            .and_then(|endpoint| endpoint.split_once('/'))
+            .context("验证浏览器的调试地址不在本机回环接口上")?;
+        ensure!(
+            path.starts_with("devtools/browser/"),
+            "无效的浏览器调试地址"
+        );
+        let address = SocketAddr::from(([127, 0, 0, 1], port.parse::<u16>()?));
+        let stream = TcpStream::connect_timeout(&address, COMMAND_TIMEOUT)?;
+        stream.set_read_timeout(Some(COMMAND_TIMEOUT))?;
+        stream.set_write_timeout(Some(COMMAND_TIMEOUT))?;
+        let (socket, _) = tungstenite::client(endpoint, stream)
+            .map_err(|err| anyhow!("无法连接本机验证浏览器：{err}"))?;
+        Ok(Self { socket, next_id: 1 })
+    }
+
+    fn call(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut request = json!({"id": id, "method": method, "params": params});
+        if let Some(session) = session {
+            request["sessionId"] = json!(session);
+        }
+        self.socket
+            .send(Message::Text(request.to_string().into()))?;
+        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        while Instant::now() < deadline {
+            let Message::Text(message) = self.socket.read()? else {
+                continue;
+            };
+            let response: Value = serde_json::from_str(message.as_str())?;
+            if response["id"].as_u64() != Some(id) {
+                continue;
+            }
+            if let Some(error) = response["error"]["message"].as_str() {
+                bail!("浏览器操作 {method} 失败：{error}");
+            }
+            return Ok(response["result"].clone());
+        }
+        bail!("等待浏览器操作 {method} 超时")
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::cli::read::finish_article;
+    use dom_query::Document;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    #[ignore = "需要桌面 Edge，使用本机网页模拟验证完成"]
+    fn visible_browser_reads_and_saves_after_verification() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let url = format!("{origin}/article");
+        std::thread::spawn(move || {
+            let html = r#"<!doctype html><meta charset="utf-8">
+                <h1 id="activity-name">测试文章</h1><p id="js_name">测试公众号</p>
+                <iframe id="tcaptcha_iframe_fixture" srcdoc="验证中"></iframe>
+                <div id="js_content"><p>验证尚未完成</p></div>
+                <script>setTimeout(() => {
+                    document.getElementById('tcaptcha_iframe_fixture').remove();
+                    document.getElementById('js_content').innerText = '验证后的正文';
+                }, 3000)</script>"#;
+            for incoming in listener.incoming() {
+                let mut stream = incoming.unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                let Ok(size) = stream.read(&mut request) else {
+                    continue;
+                };
+                // 浏览器可能先预连再关闭，等待真正的文章请求。
+                if !request[..size].starts_with(b"GET /article ") {
+                    continue;
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len()).unwrap();
+                break;
+            }
+        });
+
+        let temp = std::env::temp_dir().canonicalize()?;
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let dir = temp.join(format!("wx-read-window-test-{stamp}"));
+        fs::create_dir(&dir)?;
+        let result = (|| -> Result<()> {
+            let mut window =
+                VerificationWindow::launch(command_with_profile(&dir.join("profile")), &url)?;
+            let endpoint = window.connection.socket.get_ref().peer_addr()?;
+            if window.article_html(&url, Duration::from_secs(1)).is_ok() {
+                window.close()?;
+                bail!("验证控件可见时不能读取正文");
+            }
+            let html = match window.article_html(&url, Duration::from_secs(8)) {
+                Ok(html) => html,
+                Err(error) => {
+                    let _ = window.close();
+                    return Err(error);
+                }
+            };
+            let page = Document::from(html.as_str());
+            finish_article(&url, None, Some(&dir), &page, Some(window))?;
+            let saved = fs::read_to_string(dir.join("测试公众号 - 测试文章.md"))?;
+            assert!(saved.contains("验证后的正文"));
+            assert!(
+                TcpStream::connect_timeout(&endpoint, Duration::from_secs(1)).is_err(),
+                "保存后应释放本次启动的浏览器"
+            );
+            Ok(())
+        })();
+        let resolved = dir.canonicalize()?;
+        if resolved.parent() == Some(temp.as_path()) && resolved.starts_with(&temp) {
+            // Edge 关闭窗口后会有短暂的资料目录落盘。
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while fs::remove_dir_all(&resolved).is_err() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        result
+    }
+}

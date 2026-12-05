@@ -1,16 +1,19 @@
 //! 读公众号文章的正文
 //!
 //! 微信本地只有标题和链接，正文要打开网页。用电脑上的浏览器打开，不登录微信；
-//! 微信要求验证时不绕过，打开窗口由用户自己完成。
+//! 用户在前台窗口完成验证后，从同一页面读取正文。
+
+mod browser;
 
 use super::{history::parse_time, transport};
-use crate::{config, ipc::Request};
-use anyhow::{bail, ensure, Context, Result};
+use crate::ipc::Request;
+use anyhow::{Context, Result, bail, ensure};
 use dom_query::Document;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SITE: &str = "https://mp.weixin.qq.com/";
 
@@ -22,19 +25,12 @@ struct Article {
 }
 
 pub fn cmd_read(url: Option<String>, limit: usize, output: Option<PathBuf>) -> Result<()> {
+    let _browser_lock = browser::lock_profile()?;
     if let Some(dir) = &output {
-        std::fs::create_dir_all(dir)?;
+        fs::create_dir_all(dir)?;
     }
     if let Some(url) = url {
-        let page = open(&url)?;
-        let text = |id: &str| page.select(id).text().trim().to_string();
-        let article = Article {
-            title: text("#activity-name"),
-            account: text("#js_name"),
-            time: text("#publish_time"),
-            url,
-        };
-        return show(&article, &page, output.as_deref());
+        return read(&url, None, output.as_deref());
     }
 
     let mut articles = todays_articles()?;
@@ -46,7 +42,7 @@ pub fn cmd_read(url: Option<String>, limit: usize, output: Option<PathBuf>) -> R
         if i > 0 {
             std::thread::sleep(Duration::from_secs(5));
         }
-        show(article, &open(&article.url)?, output.as_deref())?;
+        read(&article.url, Some(article), output.as_deref())?;
     }
     Ok(())
 }
@@ -76,6 +72,16 @@ fn todays_articles() -> Result<Vec<Article>> {
 }
 
 impl Article {
+    fn from_page(url: &str, page: &Document) -> Self {
+        let text = |selector: &str| page.select(selector).text().trim().to_string();
+        Self {
+            title: text("#activity-name"),
+            account: text("#js_name"),
+            time: text("#publish_time"),
+            url: url.to_string(),
+        }
+    }
+
     fn file_name(&self) -> String {
         let name: String = format!("{} - {}", self.account, self.title)
             .chars()
@@ -86,15 +92,46 @@ impl Article {
     }
 }
 
-fn show(article: &Article, page: &Document, output: Option<&Path>) -> Result<()> {
+fn read(url: &str, article: Option<&Article>, output: Option<&Path>) -> Result<()> {
+    let (page, window) = open(url)?;
+    finish_article(url, article, output, &page, window)
+}
+
+fn finish_article(
+    url: &str,
+    article: Option<&Article>,
+    output: Option<&Path>,
+    page: &Document,
+    window: Option<browser::VerificationWindow>,
+) -> Result<()> {
+    let discovered;
+    let article = match article {
+        Some(article) => article,
+        None => {
+            discovered = Article::from_page(url, page);
+            &discovered
+        }
+    };
+    let written = show(article, page, output)?;
+    if let (true, Some(window)) = (written, window) {
+        if let Err(error) = window.close() {
+            eprintln!("文章已读取，自动关窗失败：{error:#}");
+        }
+    }
+    Ok(())
+}
+
+fn show(article: &Article, page: &Document, output: Option<&Path>) -> Result<bool> {
     let Some(text) = markdown(page) else {
         eprintln!("没有文字正文，跳过：{}", article.title);
-        return Ok(());
+        return Ok(false);
     };
     let Article { title, account, time, url } = article;
     let Some(dir) = output else {
-        println!("# {title}\n{account} {time}\n{url}\n\n{text}\n");
-        return Ok(());
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "# {title}\n{account} {time}\n{url}\n\n{text}\n")?;
+        stdout.flush()?;
+        return Ok(true);
     };
     let path = dir.join(article.file_name());
     let day = time.get(..10).unwrap_or(time);
@@ -106,71 +143,57 @@ fn show(article: &Article, page: &Document, output: Option<&Path>) -> Result<()>
         json!(account),
         json!(day)
     );
-    std::fs::write(&path, format!("{front}\n\n{text}\n"))?;
-    println!("已保存到 {}", path.display());
-    Ok(())
+    // 先在同一目录写完临时文件，避免失败后留下会被下次读取跳过的残缺文件。
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let draft = dir.join(format!(".wx-read-{}-{stamp}.tmp", std::process::id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&draft)?;
+    let written = writeln!(file, "{front}\n\n{text}");
+    drop(file);
+    if let Err(error) = written.and_then(|()| fs::rename(&draft, &path)) {
+        let _ = fs::remove_file(&draft);
+        return Err(error).with_context(|| format!("无法保存文章到 {}", path.display()));
+    }
+    let _ = writeln!(io::stdout().lock(), "已保存到 {}", path.display());
+    Ok(true)
 }
 
 fn markdown(page: &Document) -> Option<String> {
-    let content = page.select("#js_content");
-    content.select("script, style").remove();
-    // 图片滚动到才加载，真实地址在 data-src
-    for img in content.select("img[data-src]").iter() {
-        img.set_attr("src", &img.attr_or("data-src", ""));
-    }
-    let text = content.nodes().first()?.md(None);
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    ["#js_content", "#js_image_content"].into_iter().find_map(|selector| {
+        let content = page.select(selector);
+        content.select("script, style").remove();
+        // 图片滚动到才加载，真实地址在 data-src
+        for img in content.select("img[data-src]").iter() {
+            img.set_attr("src", &img.attr_or("data-src", ""));
+        }
+        let text = content.nodes().first()?.md(None);
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    })
 }
 
-fn open(url: &str) -> Result<Document> {
+fn open(url: &str) -> Result<(Document, Option<browser::VerificationWindow>)> {
     let url = url.replacen("http://", "https://", 1);
     ensure!(url.starts_with(SITE), "只能读公众号文章，链接要以 {} 开头", SITE);
     let (page, html) = fetch(&url)?;
     match kind(&page, &html) {
-        Page::Article => return Ok(page),
+        Page::Article => Ok((page, None)),
         Page::Other => {
             let title = page.select("title").text();
             bail!("打开的不是文章页面（网页标题：{}），文章可能已被删除", title.trim());
         }
-        Page::Verify => {}
-    }
-    // 不绕过验证：把窗口打开到前台，用户验证完关掉窗口后再读一次
-    let wait = Duration::from_secs(600);
-    eprintln!("微信要求验证。已打开 Edge 窗口，请在里面完成验证后关掉窗口，之后会自动继续（最多等 10 分钟）");
-    let started = Instant::now();
-    let mut window = verification_window(&url)?;
-    while window.try_wait()?.is_none() {
-        if started.elapsed() > wait {
-            bail!("等了 10 分钟验证窗口还没关。完成验证并关掉窗口后再运行一次");
+        Page::Verify => {
+            let mut window = browser::VerificationWindow::open(&url)?;
+            eprintln!(
+                "微信要求验证。请在打开的浏览器窗口里完成验证。正文出现后会自动读取并关窗（最多等 10 分钟）。"
+            );
+            let html = window.article_html(&url, Duration::from_secs(600))?;
+            Ok((Document::from(html.as_str()), Some(window)))
         }
-        std::thread::sleep(Duration::from_secs(1));
     }
-    // 秒退说明窗口交给了已经开着的 Edge，等不到它关
-    ensure!(
-        started.elapsed() > Duration::from_secs(3),
-        "微信要求验证。请在打开的浏览器窗口里完成，关掉窗口后再运行一次"
-    );
-    let (page, html) = fetch(&url)?;
-    match kind(&page, &html) {
-        Page::Article => Ok(page),
-        _ => bail!("验证后还是打不开文章。请稍后再试"),
-    }
-}
-
-/// 在前台打开一个看得见的窗口
-fn verification_window(url: &str) -> Result<std::process::Child> {
-    #[cfg(windows)]
-    // SAFETY: 只是允许任何进程把窗口放到前台
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-    }
-    Ok(browser().args(["--new-window", url]).spawn()?)
 }
 
 fn fetch(url: &str) -> Result<(Document, String)> {
-    let output = browser()
+    let output = browser::command()
         .args(["--headless", "--disable-gpu", "--virtual-time-budget=8000", "--dump-dom", url])
         .output()
         .context("没有找到浏览器（Windows 用 Edge，macOS 和 Linux 用 Chrome）")?;
@@ -199,22 +222,6 @@ fn kind(page: &Document, html: &str) -> Page {
     }
 }
 
-/// 单独的浏览器资料目录：不碰用户平时的登录状态，验证结果也能保留
-fn browser() -> Command {
-    let mut path = PathBuf::from(if cfg!(target_os = "macos") {
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    } else {
-        "google-chrome"
-    });
-    if let Some(dir) = std::env::var_os("ProgramFiles(x86)") {
-        path = PathBuf::from(dir).join(r"Microsoft\Edge\Application\msedge.exe");
-    }
-    let mut command = Command::new(path);
-    let profile = config::cli_dir().join("browser");
-    command.arg(format!("--user-data-dir={}", profile.display()));
-    command
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +236,8 @@ mod tests {
         assert!(text.starts_with("第一段"), "{text}");
         assert!(text.contains("(https://a/b.png)") && text.contains("**重点**"), "{text}");
         assert!(markdown(&Document::from("<p>没有正文</p>")).is_none());
+        let image_only = Document::from(r#"<div id="js_content"></div><div id="js_image_content"><img data-src="https://a/b.png"></div>"#);
+        assert!(markdown(&image_only).unwrap().contains("(https://a/b.png)"));
     }
 
     /// 验证码页不能当成没有正文的文章
