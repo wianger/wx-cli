@@ -159,9 +159,9 @@ pub(crate) fn sender_display(
     if username.is_empty() {
         return String::new();
     }
-    // 按账号判断，不按名字：别人的备注或昵称也可能叫「我」
+    // 自己发的显示自己的微信名，不用群昵称；是不是自己看 is_self
     if username == names.me {
-        return ME.into();
+        return names.map.get(username).cloned().unwrap_or_else(|| ME.into());
     }
     group_nicknames
         .get(username)
@@ -414,12 +414,12 @@ mod type_fields_tests {
     use super::{appmsg_type_code, attach_type_fields, type_code, type_id};
     use serde_json::json;
 
-    /// 别的群成员也叫「我」时，不能当成本机账号。
+    /// 别的群成员和自己同名时，靠 is_self 区分。
     #[test]
-    fn another_member_called_me_is_not_me() {
+    fn is_self_tells_namesakes_apart() {
         use super::{ChatContext, Names, RawMessage};
         use std::collections::HashMap;
-        let map = [("wxid_me", "我"), ("wxid_b", "我")];
+        let map = [("wxid_me", "小王"), ("wxid_b", "小王")];
         let names = Names {
             me: "wxid_me".into(),
             map: map.map(|(u, d)| (u.to_string(), d.to_string())).into(),
@@ -444,9 +444,9 @@ mod type_fields_tests {
             })
         };
         let (mine, other) = (message(&chat, 1, 1), message(&chat, 2, 1));
-        assert_eq!((&mine["sender"], &mine["is_self"]), (&json!("我"), &json!(true)));
-        assert_eq!((&other["sender"], &other["is_self"]), (&json!("我"), &json!(false)));
-        assert_eq!(other["sender_contact_display"], "我");
+        // 自己显示微信名，不用群昵称
+        assert_eq!((&mine["sender"], &mine["is_self"]), (&json!("小王"), &json!(true)));
+        assert_eq!((&other["sender"], &other["is_self"]), (&json!("小王"), &json!(false)));
         // 读不到发送者、系统提示：不知道
         assert!(message(&chat, 9, 1)["is_self"].is_null());
         assert!(message(&chat, 1, 10000)["is_self"].is_null());

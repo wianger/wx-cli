@@ -221,7 +221,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 `history` / `search` / `new-messages`，在群聊上下文里还会附带稳定身份三件套：
 
 - `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
-- `is_self`：是不是本机账号发的；`null` 表示无法确定。判断方向用它，不要看显示名，别人也可能叫「我」
+- `is_self`：是不是本机账号发的；`null` 表示无法确定。自己发的消息显示你的微信名，判断是不是你发的要看它，不要看显示名
 - `sender_contact_display`：通讯录里的显示名（备注 > 昵称 > wxid 兜底）
 - `sender_group_nickname`：群名片本身（同 `sender` 的来源，方便机器读取时不必再解析）
 

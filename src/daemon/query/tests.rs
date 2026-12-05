@@ -242,11 +242,16 @@ async fn contacts_are_reloaded_after_change() {
     let now = fresh_names(&f.db, &names).await;
     assert_eq!((now.display("wxid_1"), now.display("wxid_2")), ("明哥".into(), "小红".into()));
     assert_eq!(now.msg_db_keys, [MSG]);
+    // 通讯录里没有自己时显示「我」，有就显示微信名
     let own = f.root.file_name().unwrap().to_str().unwrap();
     assert_eq!(now.display(own), "我");
     // 没有变化时不重新读
     let again = fresh_names(&f.db, &names).await;
     assert!(std::sync::Arc::ptr_eq(&now, &again));
+    f.contact
+        .execute_batch(&format!("INSERT INTO contact VALUES ('{own}', '老王', '', 0, 0);"))
+        .unwrap();
+    assert_eq!(fresh_names(&f.db, &names).await.display(own), "老王");
 }
 
 /// 聊天很多、单个群消息也很多时都不能漏；没显示完要说明。

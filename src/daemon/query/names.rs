@@ -127,7 +127,8 @@ pub async fn load_names(db: &Db) -> Result<Names> {
     // 账号目录名是自己的 wxid 加后缀
     let me = db.db_dir().parent().and_then(|dir| dir.file_name());
     let me = me.map(|dir| normalize_wxid(&dir.to_string_lossy())).unwrap_or_default();
-    if !me.is_empty() {
+    // 自己显示微信名；通讯录里没有自己时才显示「我」
+    if !me.is_empty() && map.get(&me).is_none_or(|name| name == &me) {
         map.insert(me.clone(), ME.into());
     }
 

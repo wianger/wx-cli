@@ -10,7 +10,7 @@ use dom_query::Document;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SITE: &str = "https://mp.weixin.qq.com/";
 
@@ -126,18 +126,77 @@ fn markdown(page: &Document) -> Option<String> {
 fn open(url: &str) -> Result<Document> {
     let url = url.replacen("http://", "https://", 1);
     ensure!(url.starts_with(SITE), "只能读公众号文章，链接要以 {} 开头", SITE);
+    let (page, html) = fetch(&url)?;
+    match kind(&page, &html) {
+        Page::Article => return Ok(page),
+        Page::Other => {
+            let title = page.select("title").text();
+            bail!("打开的不是文章页面（网页标题：{}），文章可能已被删除", title.trim());
+        }
+        Page::Verify => {}
+    }
+    // 不绕过验证：把窗口打开到前台，用户验证完关掉窗口后再读一次
+    let wait = Duration::from_secs(600);
+    eprintln!("微信要求验证。已打开 Edge 窗口，请在里面完成验证后关掉窗口，之后会自动继续（最多等 10 分钟）");
+    let started = Instant::now();
+    let mut window = verification_window(&url)?;
+    while window.try_wait()?.is_none() {
+        if started.elapsed() > wait {
+            bail!("等了 10 分钟验证窗口还没关。完成验证并关掉窗口后再运行一次");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // 秒退说明窗口交给了已经开着的 Edge，等不到它关
+    ensure!(
+        started.elapsed() > Duration::from_secs(3),
+        "微信要求验证。请在打开的浏览器窗口里完成，关掉窗口后再运行一次"
+    );
+    let (page, html) = fetch(&url)?;
+    match kind(&page, &html) {
+        Page::Article => Ok(page),
+        _ => bail!("验证后还是打不开文章。请稍后再试"),
+    }
+}
+
+/// 在前台打开一个看得见的窗口
+fn verification_window(url: &str) -> Result<std::process::Child> {
+    #[cfg(windows)]
+    // SAFETY: 只是允许任何进程把窗口放到前台
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    Ok(browser().args(["--new-window", url]).spawn()?)
+}
+
+fn fetch(url: &str) -> Result<(Document, String)> {
     let output = browser()
-        .args(["--headless", "--disable-gpu", "--virtual-time-budget=8000", "--dump-dom", &url])
+        .args(["--headless", "--disable-gpu", "--virtual-time-budget=8000", "--dump-dom", url])
         .output()
         .context("没有找到浏览器（Windows 用 Edge，macOS 和 Linux 用 Chrome）")?;
     let html = String::from_utf8_lossy(&output.stdout);
     ensure!(!html.trim().is_empty(), "浏览器没有返回网页。如果验证窗口还开着，请关掉再试");
-    let page = Document::from(html.as_ref());
-    if !page.select("#js_content").exists() && html.contains("环境异常") {
-        browser().arg(&url).spawn()?;
-        bail!("微信要求验证。请在打开的浏览器窗口里完成，关掉窗口后再运行一次");
+    Ok((Document::from(html.as_ref()), html.into_owned()))
+}
+
+#[derive(Debug, PartialEq)]
+enum Page {
+    Article,
+    /// 微信要求先验证（环境异常、访问太频繁时的验证码）
+    Verify,
+    Other,
+}
+
+fn kind(page: &Document, html: &str) -> Page {
+    if page.select("#js_content, #activity-name").exists() {
+        Page::Article
+    } else if ["环境异常", "tcaptcha", "尝试太多"].iter().any(|mark| html.contains(mark)) {
+        Page::Verify
+    } else if page.select("#js_image_content, .rich_media").exists() {
+        Page::Article // 只有图片的文章
+    } else {
+        Page::Other
     }
-    Ok(page)
 }
 
 /// 单独的浏览器资料目录：不碰用户平时的登录状态，验证结果也能保留
@@ -170,6 +229,20 @@ mod tests {
         assert!(text.starts_with("第一段"), "{text}");
         assert!(text.contains("(https://a/b.png)") && text.contains("**重点**"), "{text}");
         assert!(markdown(&Document::from("<p>没有正文</p>")).is_none());
+    }
+
+    /// 验证码页不能当成没有正文的文章
+    #[test]
+    fn verification_page_is_not_an_article() {
+        let check = |html: &str| kind(&Document::from(html), html);
+        let captcha = r#"<title>微信公众平台</title><p>尝试太多了</p>
+            <iframe id="tcaptcha_iframe_dy"></iframe>"#;
+        assert_eq!(check(captcha), Page::Verify);
+        assert_eq!(check("<p>当前环境异常，完成验证后即可继续访问</p>"), Page::Verify);
+        assert_eq!(check(r#"<h1 id="activity-name">标题</h1><div id="js_content"><p>正文</p></div>"#), Page::Article);
+        let images_only = r#"<div class="rich_media"><div id="js_image_content"><img src="a"></div></div>"#;
+        assert_eq!(check(images_only), Page::Article);
+        assert_eq!(check("<title>该内容已被发布者删除</title>"), Page::Other);
     }
 
     #[test]
