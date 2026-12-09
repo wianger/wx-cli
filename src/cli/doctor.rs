@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::json;
 #[cfg(target_os = "macos")]
 use std::path::Path;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use std::process::Command;
 
 use crate::config;
@@ -327,7 +327,13 @@ fn find_wechat_pid() -> Option<u32> {
     crate::scanner::windows::find_wechat_pids().first().copied()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn find_wechat_pid() -> Option<u32> {
+    // 进程名是 wechat 或 weixin，和 wx init 用同一个查找
+    crate::scanner::linux::find_wechat_pid()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn find_wechat_pid() -> Option<u32> {
     let out = Command::new("pgrep").args(["-x", "WeChat"]).output().ok()?;
     if !out.status.success() {
