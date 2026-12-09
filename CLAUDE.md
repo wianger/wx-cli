@@ -55,7 +55,7 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 ## CI 结构
 
 ```
-test job（Windows，推送到 main 时也会运行）
+test job（Windows、Linux、macOS，推送到 main 时也会运行）
         ↓ 通过后
 build jobs（5平台并行）
         ↓ 全部通过后
