@@ -225,10 +225,14 @@ pub async fn q_biz_articles(
                 }
                 let where_clause = format!("WHERE {}", clauses.join(" AND "));
 
+                // 不限时间时只看每个号最近的 limit 条推送：每条至少一篇，够取最新的 limit 篇
+                // （发布时间一般和收到时间同序；只有晚收到的推送里夹着更早发布的旧文时才会有出入）
                 let sql = format!(
                     "SELECT create_time, WCDB_CT_message_content, message_content \
-                     FROM [{}] {} ORDER BY create_time DESC",
-                    tname, where_clause
+                     FROM [{}] {} ORDER BY create_time DESC{}",
+                    tname,
+                    where_clause,
+                    if since.is_none() && until.is_none() { format!(" LIMIT {limit}") } else { String::new() }
                 );
 
                 let params_ref: Vec<&dyn rusqlite::types::ToSql> =
