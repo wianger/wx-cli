@@ -438,35 +438,6 @@ pub(crate) async fn find_msg_shards(
     Ok(results)
 }
 
-#[allow(dead_code)] // tests still open by path
-pub(crate) fn query_messages(
-    db_path: &std::path::Path,
-    table: &str,
-    chat_username: &str,
-    is_group: bool,
-    names: &Names,
-    group_nicknames: &HashMap<String, String>,
-    since: Option<i64>,
-    until: Option<i64>,
-    msg_type: Option<i64>,
-    limit: usize,
-) -> Result<Vec<Value>> {
-    let conn = Connection::open(db_path)?;
-    query_messages_conn(
-        &conn,
-        table,
-        chat_username,
-        is_group,
-        names,
-        group_nicknames,
-        since,
-        until,
-        None,
-        msg_type,
-        limit,
-    )
-}
-
 pub(crate) fn query_messages_conn(
     conn: &Connection,
     table: &str,

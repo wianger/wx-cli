@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn lookup_md5_requires_exact_create_time() {
-        let dir = tempdir_for_test();
+        let dir = crate::test_dir::TempDir::new("attach");
         let db_path = dir.join("message_resource.db");
         let conn = Connection::open(&db_path).unwrap();
         conn.execute(
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn pick_best_prefers_full_then_h_then_t() {
-        let tmp = tempdir_for_test();
+        let tmp = crate::test_dir::TempDir::new("attach");
         let img = tmp.join("Img");
         std::fs::create_dir_all(&img).unwrap();
         let md5 = "abcd1234";
@@ -340,16 +340,5 @@ mod tests {
             pick_best_in_img_dir(&img, md5).unwrap().file_name().unwrap(),
             format!("{}.dat", md5).as_str()
         );
-    }
-
-    fn tempdir_for_test() -> PathBuf {
-        let pid = std::process::id();
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let p = std::env::temp_dir().join(format!("wx-cli-attach-test-{}-{}", pid, nanos));
-        std::fs::create_dir_all(&p).unwrap();
-        p
     }
 }

@@ -423,10 +423,7 @@ mod clap_msg_type_wiring_tests {
             Ok(_) => panic!("unknown --type must fail at clap parse"),
             Err(e) => e,
         };
-        let msg = err.to_string();
-        assert!(
-            msg.contains("未知消息类型") || msg.contains("nope"),
-            "unexpected error: {msg}"
-        );
+        assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{err}");
+        assert!(err.to_string().contains("nope"), "{err}");
     }
 }

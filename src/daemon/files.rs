@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn finds_the_right_copy() {
-        let dir = std::env::temp_dir().join(format!("wx-cli-files-{}", std::process::id()));
+        let dir = crate::test_dir::TempDir::new("files");
         for (path, size) in [
             ("2026-01/报告.pdf", 5),
             ("2026-02/报告.pdf", 5),
@@ -86,6 +86,5 @@ mod tests {
         assert_eq!(messages[2]["file"], path("报告(1).pdf"));
         assert_eq!(messages[3]["file"], Value::Null);
         assert!(messages[4].get("file").is_none());
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

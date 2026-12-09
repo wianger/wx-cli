@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn discover_unknown_shards_finds_disk_only_shards() {
-        let dir = tempdir();
+        let dir = crate::test_dir::TempDir::new("meta");
         let msg_dir = dir.join("message");
         std::fs::create_dir_all(&msg_dir).unwrap();
         for f in [
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn discover_unknown_shards_normalizes_backslash_in_known_keys() {
-        let dir = tempdir();
+        let dir = crate::test_dir::TempDir::new("meta");
         let msg_dir = dir.join("message");
         std::fs::create_dir_all(&msg_dir).unwrap();
         std::fs::write(msg_dir.join("message_0.db"), b"").unwrap();
@@ -120,18 +120,7 @@ mod tests {
 
     #[test]
     fn discover_unknown_shards_returns_empty_when_message_dir_missing() {
-        let dir = tempdir();
+        let dir = crate::test_dir::TempDir::new("meta");
         assert!(discover_unknown_shards(&dir, &[]).is_empty());
-    }
-
-    fn tempdir() -> std::path::PathBuf {
-        let pid = std::process::id();
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let p = std::env::temp_dir().join(format!("wx-cli-meta-test-{}-{}", pid, nanos));
-        std::fs::create_dir_all(&p).unwrap();
-        p
     }
 }

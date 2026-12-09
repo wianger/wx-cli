@@ -385,7 +385,8 @@ mod appmsg_tests {
 
     #[test]
     fn query_messages_filters_appmsg_by_base_type() {
-        let path = temp_db_path("query_messages_filters_appmsg_by_base_type");
+        let dir = crate::test_dir::TempDir::new("appmsg");
+        let path = dir.join("test.db");
         {
             let conn = Connection::open(&path).expect("open temp db");
             conn.execute(
@@ -414,8 +415,8 @@ mod appmsg_tests {
             .expect("insert quote message");
         }
 
-        let rows = query_messages(
-            &path,
+        let rows = query_messages_conn(
+            &Connection::open(&path).expect("open temp db"),
             "Msg_test",
             "wxid_r605h38n08mv22",
             false,
@@ -423,12 +424,11 @@ mod appmsg_tests {
             &HashMap::new(),
             None,
             None,
+            None,
             Some(49),
             10,
         )
         .expect("query messages");
-
-        let _ = std::fs::remove_file(&path);
 
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -439,7 +439,8 @@ mod appmsg_tests {
 
     #[test]
     fn query_messages_includes_stable_group_sender_identity() {
-        let path = temp_db_path("query_messages_includes_stable_group_sender_identity");
+        let dir = crate::test_dir::TempDir::new("appmsg");
+        let path = dir.join("test.db");
         {
             let conn = Connection::open(&path).expect("open temp db");
             conn.execute(
@@ -482,8 +483,8 @@ mod appmsg_tests {
 
         let names = HashMap::from([("wxid_alice".to_string(), "Alice Contact".to_string())]);
         let group_nicknames = HashMap::from([("wxid_alice".to_string(), "同名".to_string())]);
-        let rows = query_messages(
-            &path,
+        let rows = query_messages_conn(
+            &Connection::open(&path).expect("open temp db"),
             "Msg_test",
             "123@chatroom",
             true,
@@ -492,11 +493,10 @@ mod appmsg_tests {
             None,
             None,
             None,
+            None,
             10,
         )
         .expect("query messages");
-
-        let _ = std::fs::remove_file(&path);
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["sender"].as_str(), Some("同名"));
@@ -666,19 +666,6 @@ mod appmsg_tests {
             rows[0]["content"].as_str(),
             Some("[引用] 我也没有用ai啊\n  \u{21b3} 不再熬夜: 昨天用 claude 爬小红书数据来着")
         );
-    }
-
-    fn temp_db_path(name: &str) -> std::path::PathBuf {
-        let unique = format!(
-            "wx-cli-{}-{}-{}.db",
-            name,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock before unix epoch")
-                .as_nanos()
-        );
-        std::env::temp_dir().join(unique)
     }
 }
 

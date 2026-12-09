@@ -359,11 +359,7 @@ pub(crate) fn search_in_table(
     limit: usize,
 ) -> Result<Vec<Value>> {
     let id2u = load_id2u(conn);
-    // 转义 LIKE 通配符，使用 '\' 作为 ESCAPE 字符
-    let escaped_kw = keyword
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
+    let escaped_kw = escape_like_pattern(keyword);
     let keyword_lower = keyword.to_lowercase();
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();

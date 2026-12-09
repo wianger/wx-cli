@@ -8,18 +8,18 @@ const MSG: &str = "message/message_0.db";
 
 /// 模拟运行中的微信：写连接一直开着，新数据只进 WAL。
 struct Fixture {
-    root: std::path::PathBuf,
     msg: Connection,
     session: Connection,
     contact: Connection,
     db: Db,
     names: Names,
+    // 最后删：连接要先关掉，Windows 上才删得掉文件
+    root: crate::test_dir::TempDir,
 }
 
 impl Fixture {
     async fn new(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("wx-cli-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::test_dir::TempDir::new(tag);
         let open = |rel: &str| {
             let path = root.join("db").join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -45,7 +45,7 @@ impl Fixture {
             msg_db_keys: vec![MSG.to_string()],
             ..Default::default()
         };
-        Self { root, msg, session, contact, db, names }
+        Self { msg, session, contact, db, names, root }
     }
 
     fn add(&self, user: &str, ts: i64, text: &str) {
@@ -79,12 +79,6 @@ impl Fixture {
         *progress = Some(serde_json::from_value(v["progress"].clone()).unwrap());
         let msgs = v["messages"].as_array().unwrap();
         msgs.iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

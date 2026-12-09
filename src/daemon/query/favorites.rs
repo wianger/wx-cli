@@ -28,13 +28,8 @@ pub async fn q_favorites(
             clauses.push("type = ?");
             params.push(Box::new(t));
         }
-        let like_str: Option<String> = query.as_deref().map(|q| {
-            let esc = q
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            format!("%{}%", esc)
-        });
+        let like_str: Option<String> =
+            query.as_deref().map(|q| format!("%{}%", search::escape_like_pattern(q)));
         if let Some(ref s) = like_str {
             clauses.push("content LIKE ? ESCAPE '\\'");
             params.push(Box::new(s.clone()));
