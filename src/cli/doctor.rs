@@ -18,8 +18,10 @@ struct Check {
     fix: Option<String>,
 }
 
-pub fn cmd_doctor(json: bool, fix: bool) -> Result<()> {
+/// 有检查没通过时以 1 退出，脚本可以直接判断。
+pub fn cmd_doctor(json: bool) -> Result<()> {
     let checks = run_checks();
+    let all_ok = checks.iter().all(|c| c.ok);
     if json {
         let arr: Vec<_> = checks
             .iter()
@@ -38,20 +40,17 @@ pub fn cmd_doctor(json: bool, fix: bool) -> Result<()> {
             let icon = if c.ok { "✓" } else { "✗" };
             println!("{}  {:<28} {}", icon, c.name, c.detail);
         }
-        if fix {
-            let fixes: Vec<_> = checks
-                .iter()
-                .filter(|c| !c.ok)
-                .filter_map(|c| c.fix.as_ref())
-                .collect();
-            if !fixes.is_empty() {
-                println!("\n--- 修复建议 ---");
-                for f in fixes {
-                    println!("{f}");
-                }
+        let fixes: Vec<_> = checks
+            .iter()
+            .filter(|c| !c.ok)
+            .filter_map(|c| c.fix.as_ref())
+            .collect();
+        if !fixes.is_empty() {
+            println!("\n--- 修复建议 ---");
+            for f in fixes {
+                println!("{f}");
             }
         }
-        let all_ok = checks.iter().all(|c| c.ok);
         if all_ok {
             println!("\n全部检查通过。");
         } else {
@@ -65,6 +64,9 @@ pub fn cmd_doctor(json: bool, fix: bool) -> Result<()> {
                 }
             );
         }
+    }
+    if !all_ok {
+        std::process::exit(1);
     }
     Ok(())
 }

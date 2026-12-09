@@ -187,7 +187,7 @@ wx doctor
 
 ```bash
 wx doctor                                 # 环境 / 密钥 / 分片检查
-wx doctor --fix --json                   # JSON + 修复建议
+wx doctor --json                          # JSON，含修复建议；有检查没通过时退出码为 1
 wx init --force                           # 重新提取密钥
 ```
 

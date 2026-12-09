@@ -248,9 +248,6 @@ enum Commands {
         /// 输出 JSON
         #[arg(long)]
         json: bool,
-        /// 打印修复建议命令
-        #[arg(long)]
-        fix: bool,
     },
     /// 一直运行，有新消息就马上输出（每条一行，适合接通知程序）
     Watch {
@@ -373,7 +370,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             json,
         } => extract::cmd_extract(attachment_id, output, overwrite, json),
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
-        Commands::Doctor { json, fix } => doctor::cmd_doctor(json, fix),
+        Commands::Doctor { json } => doctor::cmd_doctor(json),
         Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
     }
 }
