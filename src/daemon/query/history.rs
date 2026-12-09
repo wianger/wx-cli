@@ -508,7 +508,12 @@ pub(crate) fn push_msg_type_filter(
     params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
     msg_type: i64,
 ) {
-    clauses.push("(local_type & 4294967295) = ?".into());
+    // 带子类型（如文件、链接）的精确匹配；只有低 32 位时按大类匹配
+    if msg_type >> 32 != 0 {
+        clauses.push("local_type = ?".into());
+    } else {
+        clauses.push("(local_type & 4294967295) = ?".into());
+    }
     params.push(Box::new(msg_type));
 }
 

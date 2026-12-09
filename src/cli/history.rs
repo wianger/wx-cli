@@ -75,6 +75,9 @@ fn local_timestamp(time: DateTime) -> Result<i64> {
     Ok(time.to_zoned_datetime(TimeZone::system())?.timestamp().as_second())
 }
 
+pub const APPMSG_LINK: i64 = (5 << 32) | 49;
+pub const APPMSG_FILE: i64 = (6 << 32) | 49;
+
 /// 将消息类型字符串转为 local_type 整数，未知类型返回 None
 pub fn parse_msg_type(s: &str) -> Option<i64> {
     match s {
@@ -86,7 +89,10 @@ pub fn parse_msg_type(s: &str) -> Option<i64> {
         "sticker" => Some(47),
         "location" => Some(48),
         // appmsg 总类（链接/文件/引用…）；与 type_id "appmsg" 对齐
-        "link" | "file" | "appmsg" => Some(49),
+        "appmsg" => Some(49),
+        // 微信 4.x 的 local_type 高 32 位是 appmsg 子类型：5 链接，6 文件
+        "link" => Some(APPMSG_LINK),
+        "file" => Some(APPMSG_FILE),
         "call" => Some(50),
         "system" => Some(10000),
         "revoke" => Some(10002),
@@ -101,7 +107,7 @@ pub fn parse_msg_type_required(s: &str) -> Result<i64> {
     parse_msg_type(s).ok_or_else(|| {
         anyhow::anyhow!(
             "未知消息类型 '{}'。支持: text, image, voice, video, card, sticker, location, \
-             link|file|appmsg, call, system, revoke，或数字 type_code",
+             link, file, appmsg, call, system, revoke，或数字 type_code",
             s
         )
     })
@@ -115,6 +121,8 @@ mod msg_type_tests {
     fn parse_msg_type_accepts_slugs_and_codes() {
         assert_eq!(parse_msg_type("text"), Some(1));
         assert_eq!(parse_msg_type("appmsg"), Some(49));
+        assert_eq!(parse_msg_type("file"), Some((6 << 32) | 49));
+        assert_eq!(parse_msg_type("link"), Some((5 << 32) | 49));
         assert_eq!(parse_msg_type("49"), Some(49));
         assert_eq!(parse_msg_type("revoke"), Some(10002));
         assert!(parse_msg_type("not-a-type").is_none());
