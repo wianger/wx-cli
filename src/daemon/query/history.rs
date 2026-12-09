@@ -248,6 +248,8 @@ pub(crate) async fn history_of_all(
 
     let mut all: Vec<Value> = Vec::new();
     let mut sessions_queried = 0usize;
+    // 某个聊天自己就有超过一页的消息
+    let mut more_in_a_chat = false;
 
     for (idx, (uname, _)) in sessions.iter().enumerate() {
         sessions_queried += 1;
@@ -256,6 +258,7 @@ pub(crate) async fn history_of_all(
             db, names, uname, needed, since, until, older_than, msg_type,
         )
         .await?;
+        more_in_a_chat |= hist["has_more"].as_bool().unwrap_or(false);
         if let Some(msgs) = hist["messages"].as_array() {
             let chat_type = chat_type_of(uname, names);
             for m in msgs {
@@ -281,7 +284,9 @@ pub(crate) async fn history_of_all(
     }
 
     all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-    let has_more = whole_seconds_end(&all, needed) < all.len() || sessions_queried < sessions.len();
+    let has_more = whole_seconds_end(&all, needed) < all.len()
+        || sessions_queried < sessions.len()
+        || more_in_a_chat;
     all.truncate(whole_seconds_end(&all, needed));
     let mut paged = all;
     paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));

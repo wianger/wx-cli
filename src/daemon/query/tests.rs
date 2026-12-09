@@ -265,6 +265,19 @@ async fn history_without_name_covers_all_chats() {
     assert_eq!((&rest["count"], &rest["has_more"]), (&json!(60), &json!(false)));
 }
 
+/// 只有一个聊天有消息、而且超过一页时，也要说还有更多。
+#[tokio::test]
+async fn history_without_name_says_one_chat_has_more() {
+    let f = Fixture::new("one-busy-chat").await;
+    let t = 1_700_000_000;
+    for i in 0..120 {
+        f.add("busy", t + i, "y");
+    }
+    let page = q_history(&f.db, &f.names, None, 50, Some(t), None, None, None).await.unwrap();
+    assert_eq!((&page["count"], &page["has_more"]), (&json!(50), &json!(true)));
+    assert_eq!(page["next"], json!(format!("--older-than {}", t + 70)));
+}
+
 /// `wx watch` 启动时用 limit=0 建基线：旧消息不显示，之后的新消息要显示。
 #[tokio::test]
 async fn zero_limit_first_run_only_sets_baseline() {
