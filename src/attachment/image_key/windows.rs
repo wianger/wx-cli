@@ -74,7 +74,10 @@ fn derive_key_for_paths(attach_dir: &std::path::Path) -> Result<ImageKeyMaterial
         .unwrap_or(0x88);
 
     let aes_key = scan_wechat_processes(|process| scan_memory_for_key(process, &templates))?
-        .context("微信进程内存里没有找到可验证的 V2 AES key")?;
+        .context(
+            "微信内存里现在没有图片密钥。请先在电脑微信里点开一张图片看大图，\
+             保持窗口打开，再运行 wx extract",
+        )?;
 
     Ok(ImageKeyMaterial {
         aes_key,
