@@ -16,16 +16,9 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-// 只读取当前已显示的正文，验证码显示期间继续等待用户操作。
-const ARTICLE_HTML: &str = r#"(articleUrl) => {
-    const article = new URL(articleUrl);
-    const current = new URL(location.href);
-    if (current.origin !== article.origin || document.readyState === 'loading') return null;
-    const samePath = current.pathname === article.pathname
-        || (current.pathname === '/s' && article.pathname.startsWith('/s/'))
-        || (article.pathname === '/s' && current.pathname.startsWith('/s/'));
-    if (!samePath || ['__biz', 'mid', 'idx'].some(key => article.searchParams.has(key)
-        && current.searchParams.has(key) && article.searchParams.get(key) !== current.searchParams.get(key))) return null;
+// 只读取当前已显示的正文，验证码显示期间继续等待用户操作。是不是这篇文章由 `same_article` 判断。
+const ARTICLE_HTML: &str = r#"(() => {
+    if (document.readyState === 'loading') return null;
     const visible = element => {
         if (!element || !element.getClientRects().length) return false;
         const style = getComputedStyle(element);
@@ -35,8 +28,8 @@ const ARTICLE_HTML: &str = r#"(articleUrl) => {
     if (Array.from(challenges).some(visible)) return null;
     const body = Array.from(document.querySelectorAll('#js_content, #js_image_content'))
         .find(element => visible(element) && ((element.innerText || '').trim() || element.querySelector('img')));
-    return body ? document.documentElement.outerHTML : null;
-}"#;
+    return body ? {href: location.href, html: document.documentElement.outerHTML} : null;
+})()"#;
 
 pub(super) fn command() -> Command {
     command_with_profile(&config::cli_dir().join("browser"))
@@ -77,6 +70,8 @@ pub(super) struct VerificationWindow {
     connection: DevTools,
     target: String,
     session: String,
+    /// 从链接认不出窗口里是不是要读的那篇（长短链接混用），要再对标题
+    pub(super) unsure: bool,
 }
 
 impl VerificationWindow {
@@ -144,22 +139,31 @@ impl VerificationWindow {
             connection,
             target,
             session,
+            unsure: false,
         })
     }
 
     pub(super) fn article_html(&mut self, article_url: &str, timeout: Duration) -> Result<String> {
         let deadline = Instant::now() + timeout;
-        let expression = format!("({ARTICLE_HTML})({})", json!(article_url));
         while Instant::now() < deadline {
             let page = self.connection.call(
                 "Runtime.evaluate",
-                json!({"expression": expression, "returnByValue": true}),
+                json!({"expression": ARTICLE_HTML, "returnByValue": true}),
                 Some(&self.session),
             );
             match page {
                 Ok(page) => {
-                    if let Some(html) = page["result"]["value"].as_str() {
-                        return Ok(html.to_string());
+                    let value = &page["result"]["value"];
+                    if let (Some(href), Some(html)) = (value["href"].as_str(), value["html"].as_str()) {
+                        // 跳到了别的文章就继续等：可能还在跳转，也可能用户点开了别的链接
+                        if let Some(same) = same_article(article_url, href) {
+                            if same {
+                                return Ok(html.to_string());
+                            }
+                        } else {
+                            self.unsure = true;
+                            return Ok(html.to_string());
+                        }
                     }
                 }
                 Err(error)
@@ -231,6 +235,51 @@ impl Drop for VerificationWindow {
             let _ = process.wait();
         }
     }
+}
+
+/// 两个链接是不是同一篇文章；长短链接混用时认不出，返回 None。
+///
+/// 长链接是 `/s?__biz=…&mid=…&idx=…&sn=…`，短链接是 `/s/<编号>`。
+fn same_article(wanted: &str, current: &str) -> Option<bool> {
+    fn parts(url: &str) -> Option<(&str, &str, Vec<(&str, String)>)> {
+        let rest = url.split_once("://")?.1;
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (host, path_query) = rest.split_once('/').unwrap_or((rest, ""));
+        let (path, query) = path_query.split_once('?').unwrap_or((path_query, ""));
+        let params = query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(key, value)| (key, value.replace("%3D", "=").replace("%3d", "=")))
+            .collect();
+        Some((host, path.trim_end_matches('/'), params))
+    }
+    let (Some((wanted_host, wanted_path, wanted_params)), Some((host, path, params))) =
+        (parts(wanted), parts(current))
+    else {
+        return Some(false);
+    };
+    if wanted_host != host {
+        return Some(false);
+    }
+    if wanted_path.starts_with("s/") && path.starts_with("s/") {
+        return Some(wanted_path == path);
+    }
+    if wanted_path != "s" || path != "s" {
+        return None;
+    }
+    let get = |params: &[(&str, String)], key: &str| {
+        params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
+    };
+    let mut compared = false;
+    for key in ["__biz", "mid", "idx", "sn"] {
+        if let (Some(a), Some(b)) = (get(&wanted_params, key), get(&params, key)) {
+            if a != b {
+                return Some(false);
+            }
+            compared = true;
+        }
+    }
+    compared.then_some(true)
 }
 
 fn debugger_endpoint(child: &mut Child) -> Result<String> {
@@ -308,6 +357,41 @@ impl DevTools {
             return Ok(response["result"].clone());
         }
         bail!("等待浏览器操作 {method} 超时")
+    }
+}
+
+#[cfg(test)]
+mod same_article_tests {
+    use super::same_article;
+
+    const LONG: &str = "https://mp.weixin.qq.com/s?__biz=MzA%3D%3D&mid=1&idx=1&sn=abc&chksm=x#rd";
+
+    #[test]
+    fn long_links_compare_their_ids() {
+        let same = "https://mp.weixin.qq.com/s?__biz=MzA==&mid=1&idx=1&sn=abc&scene=27";
+        assert_eq!(same_article(LONG, same), Some(true));
+        let other = "https://mp.weixin.qq.com/s?__biz=MzA==&mid=1&idx=2&sn=def";
+        assert_eq!(same_article(LONG, other), Some(false));
+        assert_eq!(same_article(LONG, "https://mp.weixin.qq.com/s?scene=1"), None);
+    }
+
+    #[test]
+    fn short_links_compare_their_paths() {
+        let short = "https://mp.weixin.qq.com/s/AbC";
+        assert_eq!(same_article(short, "https://mp.weixin.qq.com/s/AbC?scene=1"), Some(true));
+        assert_eq!(same_article(short, "https://mp.weixin.qq.com/s/XyZ"), Some(false));
+    }
+
+    #[test]
+    fn mixed_links_cannot_tell() {
+        assert_eq!(same_article(LONG, "https://mp.weixin.qq.com/s/AbC"), None);
+        assert_eq!(same_article("https://mp.weixin.qq.com/s/AbC", LONG), None);
+    }
+
+    #[test]
+    fn other_pages_are_not_the_article() {
+        assert_eq!(same_article(LONG, "https://weixin.qq.com/s?sn=abc"), Some(false));
+        assert_eq!(same_article(LONG, "about:blank"), Some(false));
     }
 }
 

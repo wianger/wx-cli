@@ -112,6 +112,15 @@ fn finish_article(
             &discovered
         }
     };
+    if window.as_ref().is_some_and(|window| window.unsure) {
+        let shown = Article::from_page(url, page).title;
+        let squeeze = |title: &str| title.split_whitespace().collect::<String>();
+        ensure!(
+            article.title.is_empty() || squeeze(&shown) == squeeze(&article.title),
+            "验证窗口里打开的是另一篇文章（{}），没有保存。请重新运行 wx read",
+            shown
+        );
+    }
     let written = show(article, page, output)?;
     if let (true, Some(window)) = (written, window) {
         if let Err(error) = window.close() {
