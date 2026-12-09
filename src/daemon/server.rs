@@ -147,12 +147,18 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
     use super::{meta::missing_keys_warning, query};
     use crate::ipc::Request::*;
 
+    // 不用等联系人重新加载：ping 只有 2 秒，超时会被当成 daemon 没在运行而再启动一个
+    match req {
+        Ping => return Response::ok(serde_json::json!({ "pong": true, "pid": std::process::id() })),
+        Shutdown => return Response::ok(serde_json::json!({ "stopping": true })),
+        _ => {}
+    }
+
     // 共享 Arc，后续 await 期间不持有锁，多个 IPC 请求可以并行
     let names_arc = query::fresh_names(db, names).await;
 
     let mut resp = match req {
-        Ping => Response::ok(serde_json::json!({ "pong": true, "pid": std::process::id() })),
-        Shutdown => Response::ok(serde_json::json!({ "stopping": true })),
+        Ping | Shutdown => unreachable!("上面已经回复"),
         Sessions {
             limit,
             unread,
