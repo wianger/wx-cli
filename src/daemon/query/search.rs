@@ -46,8 +46,8 @@ pub(crate) async fn search_via_fts(
             "message_fts_v4_2_content",
             "message_fts_v4_3_content",
         ];
-        let mut hits: Vec<(i64, i64, i64, i64, i64, String)> = Vec::new();
-        // (create_time, sort_seq, session_id, sender_id, local_type, snippet)
+        let mut hits: Vec<(i64, i64, i64, i64, i64, String, i64)> = Vec::new();
+        // (create_time, sort_seq, session_id, sender_id, local_type, snippet, local_id)
 
         for table in content_tables {
             let exists: bool = conn
@@ -93,7 +93,7 @@ pub(crate) async fn search_via_fts(
                 ))
             })?;
             for row in rows.flatten() {
-                let (snippet, _local_id, sort_seq, local_type, session_id, sender_id, create_time) =
+                let (snippet, local_id, sort_seq, local_type, session_id, sender_id, create_time) =
                     row;
                 hits.push((
                     create_time,
@@ -102,6 +102,7 @@ pub(crate) async fn search_via_fts(
                     sender_id,
                     local_type,
                     snippet,
+                    local_id,
                 ));
             }
         }
@@ -110,7 +111,7 @@ pub(crate) async fn search_via_fts(
         hits.truncate(limit2);
 
         let mut out = Vec::new();
-        for (ts, _sort_seq, session_id, sender_id, local_type, snippet) in hits {
+        for (ts, _sort_seq, session_id, sender_id, local_type, snippet, local_id) in hits {
             let talker = id2name
                 .get(&session_id)
                 .cloned()
@@ -138,6 +139,7 @@ pub(crate) async fn search_via_fts(
                 "content": snippet,
                 "type": fmt_type(local_type),
                 "source": "message_fts",
+                "local_id": local_id,
             });
             // FTS 片段无完整 XML 时 appmsg_type 可能缺失；type_code/type_id 仍可机读
             attach_type_fields(&mut row, local_type, &snippet);
@@ -177,29 +179,16 @@ pub async fn q_search(
         None => None,
     };
 
-    // 没指定聊天时，先用 message_fts.db 的 content 表（LIKE）找出命中的聊天和时间段，
-    // 不用逐表扫描所有 message_N；再到这些聊天的消息表里取原消息，
-    // 输出和 --in 一样（链接、文件路径、群昵称）。索引里的片段只在取不到原消息时用。
-    let (mut chats, mut since, mut until) = (chats, since, until);
-    let mut from_index = None;
+    // 没指定聊天时用 message_fts.db 的 content 表（LIKE），不用逐表扫描所有 message_N；
+    // 再按索引里的消息编号取原消息，输出和 --in 一样（链接、文件路径、群昵称）。
+    // 自定义 tokenizer 的 MATCH 路径需要 MMFtsTokenizer，这里用 content 表兜底。
     if msg_type.is_none() && chats.is_none() {
         match search_via_fts(db, names, keyword, limit, since, until).await {
-            Ok(Some(v)) => {
-                let hits = v["results"].as_array().cloned().unwrap_or_default();
-                let times = hits.iter().filter_map(|hit| hit["timestamp"].as_i64());
-                let (Some(first), Some(last)) = (times.clone().min(), times.max()) else {
-                    return Ok(v);
-                };
-                let mut unames: Vec<String> = hits
-                    .iter()
-                    .filter_map(|hit| hit["username"].as_str())
-                    .filter(|uname| !uname.starts_with("session:"))
-                    .map(str::to_string)
-                    .collect();
-                unames.sort();
-                unames.dedup();
-                (chats, since, until) = (Some(unames), Some(first), Some(last));
-                from_index = Some(v);
+            Ok(Some(mut v)) => {
+                if let Some(hits) = v["results"].as_array_mut() {
+                    original_messages(db, names, hits).await?;
+                }
+                return Ok(v);
             }
             Ok(None) => {}
             Err(e) => {
@@ -289,12 +278,71 @@ pub async fn q_search(
         results.extend(found??);
     }
 
-    if let (true, Some(v)) = (results.is_empty(), from_index) {
-        return Ok(v);
-    }
     results.sort_by_key(|r| std::cmp::Reverse(r["timestamp"].as_i64().unwrap_or(0)));
     results.truncate(limit);
     Ok(json!({ "keyword": keyword, "count": results.len(), "results": results }))
+}
+
+/// 把全文索引的命中换成原消息；找不到原消息的留着索引里的片段。
+async fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
+    let mut conns = Vec::new();
+    for rel_key in &names.msg_db_keys {
+        conns.extend(db.open(rel_key).await?);
+    }
+    let groups = hits
+        .iter()
+        .filter_map(|hit| hit["username"].as_str())
+        .filter(|uname| uname.contains("@chatroom"))
+        .map(str::to_string)
+        .collect();
+    let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
+    let names = names.clone();
+    let mut owned = hits.to_vec();
+    let owned = tokio::task::spawn_blocking(move || {
+        let empty = HashMap::new();
+        let mut id2u: HashMap<usize, HashMap<i64, String>> = HashMap::new();
+        for hit in owned.iter_mut() {
+            let local_id = hit.as_object_mut().and_then(|row| row.remove("local_id"));
+            let (Some(uname), Some(local_id), Some(ts)) = (
+                hit["username"].as_str().map(str::to_string),
+                local_id.and_then(|id| id.as_i64()),
+                hit["timestamp"].as_i64(),
+            ) else {
+                continue;
+            };
+            let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
+            for (index, conn) in conns.iter().enumerate() {
+                let sql = format!(
+                    "SELECT local_id, local_type, create_time, real_sender_id,
+                            message_content, WCDB_CT_message_content
+                     FROM [{table}] WHERE local_id = ? AND create_time = ?"
+                );
+                // 这个库里没有这个聊天的表时 prepare 会失败，换下一个库
+                let Ok(mut stmt) = conn.prepare(&sql) else { continue };
+                let Ok(raw) = stmt.query_row([local_id, ts], read_message) else { continue };
+                let id2u = id2u.entry(index).or_insert_with(|| load_id2u(conn));
+                let chat_type = chat_type_of(&uname, &names);
+                let chat = ChatContext {
+                    username: &uname,
+                    is_group: chat_type == "group",
+                    id2u,
+                    names: &names,
+                    group_nicknames: group_nicknames.get(&uname).unwrap_or(&empty),
+                };
+                let mut row = chat.message(&raw);
+                row["chat"] = hit["chat"].clone();
+                row["username"] = json!(uname);
+                row["chat_type"] = json!(chat_type);
+                row["is_group"] = json!(chat_type == "group");
+                *hit = row;
+                break;
+            }
+        }
+        owned
+    })
+    .await?;
+    hits.clone_from_slice(&owned);
+    Ok(())
 }
 
 pub(crate) fn search_in_table(
