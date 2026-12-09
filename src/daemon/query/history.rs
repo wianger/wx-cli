@@ -2,10 +2,11 @@
 
 use super::*;
 
-/// 静态编译的 Msg 表名正则，避免在热路径中重复编译
-pub(crate) fn msg_table_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^Msg_[0-9a-f]{32}$").unwrap())
+/// 聊天的消息表：`Msg_` 加上 username 的 md5（32 位小写十六进制）
+pub(crate) fn is_msg_table(name: &str) -> bool {
+    name.strip_prefix("Msg_").is_some_and(|hash| {
+        hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -371,9 +372,6 @@ pub(crate) async fn find_msg_shards(
     until: Option<i64>,
 ) -> Result<Vec<MessageShard>> {
     let table_name = format!("Msg_{:x}", md5::compute(username.as_bytes()));
-    if !msg_table_re().is_match(&table_name) {
-        return Ok(Vec::new());
-    }
 
     let mut results: Vec<MessageShard> = Vec::new();
 

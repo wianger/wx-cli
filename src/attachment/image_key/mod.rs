@@ -15,11 +15,9 @@ pub mod macos;
 pub mod windows;
 
 use anyhow::Result;
-use regex::bytes::Regex;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use crate::attachment::decoder::{detect_image_format, v2::V2_MAGIC};
 
@@ -221,21 +219,13 @@ pub(crate) fn verify_aes_key(aes_key: &[u8; 16], templates: &[[u8; 16]]) -> bool
             .all(|template| decrypt_template_block(aes_key, template).is_some())
 }
 
+/// 前后都不是字母数字、正好 `len` 个字母数字的串（16 或 32）
 pub(crate) fn ascii_alnum_candidates<'a>(buf: &'a [u8], len: usize) -> Vec<&'a [u8]> {
-    let re = match len {
-        16 => regex16(),
-        32 => regex32(),
-        _ => return Vec::new(),
-    };
-
-    re.find_iter(buf)
-        .filter_map(|matched| {
-            let start = matched.start();
-            let end = matched.end();
-            let left_ok = start == 0 || !buf[start - 1].is_ascii_alphanumeric();
-            let right_ok = end == buf.len() || !buf[end].is_ascii_alphanumeric();
-            (left_ok && right_ok).then_some(&buf[start..end])
-        })
+    if !matches!(len, 16 | 32) {
+        return Vec::new();
+    }
+    buf.split(|b| !b.is_ascii_alphanumeric())
+        .filter(|run| run.len() == len)
         .collect()
 }
 
@@ -304,16 +294,6 @@ fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> Option<&
     let block: [u8; 16] = block.into();
     let format = detect_image_format(&block);
     (format != "bin").then_some(format)
-}
-
-fn regex16() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"[A-Za-z0-9]{16}").unwrap())
-}
-
-fn regex32() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"[A-Za-z0-9]{32}").unwrap())
 }
 
 #[cfg(test)]

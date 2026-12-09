@@ -183,7 +183,6 @@ fn run_checks() -> Vec<Check> {
             .map(|(db, key)| KeyEntry {
                 db_name: db.clone(),
                 enc_key: key.clone(),
-                salt: String::new(),
             })
             .collect();
         out.push(Check {

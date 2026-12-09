@@ -63,40 +63,11 @@ pub(crate) fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &
     items
 }
 
-/// 提取 CDATA 或普通文本内容： `<tag><![CDATA[...]]></tag>` 或 `<tag>...</tag>`
-///
-/// 注意: 内容匹配到 `</tag>` 之前的内容。CDATA 块中的 "]]"已在 "]]\x3e" 之前，
-/// 所以 inner 为 `<![CDATA[content]]>` 或 `<![CDATA[content]]` （如果 ">" 被 close tag 吸掉）
+/// 标签里的文字（去掉 CDATA、解开 HTML 转义）；空的算没有
 pub(crate) fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<{}>", tag);
-    let close = format!("</{}>", tag);
-    let start = xml.find(&open)? + open.len();
-    let end = xml[start..].find(&close)?;
-    let inner = xml[start..start + end].trim();
-    if inner.starts_with("<![CDATA[") {
-        // inner = `<![CDATA[content]]>` → strip 9-char `<![CDATA[` prefix + 3-char `]]>` suffix
-        let body = &inner[9..];
-        // Strip `]]>` (normal) or `]]` (edge case)
-        let cdata_end = b"]]>";
-        let cdata_end2 = b"]]";
-        let content: &str = if body.as_bytes().ends_with(cdata_end) {
-            &body[..body.len() - 3]
-        } else if body.as_bytes().ends_with(cdata_end2) {
-            &body[..body.len() - 2]
-        } else {
-            body
-        };
-        let content = content.trim();
-        if content.is_empty() {
-            None
-        } else {
-            Some(content.to_string())
-        }
-    } else if inner.is_empty() {
-        None
-    } else {
-        Some(unescape_html(inner))
-    }
+    let text = display_text(extract_xml_text(xml, tag)?);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// 查询公众号文章推送（biz_message_*.db 分片）
@@ -188,9 +159,8 @@ pub async fn q_biz_articles(
         .collect();
 
     // 3. 进行数据库查询
-    let rows: Vec<(String, i64, i64, Vec<u8>, i64)> = tokio::task::spawn_blocking(move || {
-        let re = regex::Regex::new(r"^Msg_[0-9a-f]{32}$").unwrap();
-        let mut all_rows: Vec<(String, i64, i64, Vec<u8>, i64)> = Vec::new();
+    let rows: Vec<(String, i64, i64, Vec<u8>)> = tokio::task::spawn_blocking(move || {
+        let mut all_rows: Vec<(String, i64, i64, Vec<u8>)> = Vec::new();
 
         for conn in biz_conns {
             let mut stmt = conn.prepare(
@@ -202,7 +172,7 @@ pub async fn q_biz_articles(
                 .collect();
 
             for tname in &table_names {
-                if !re.is_match(tname) {
+                if !is_msg_table(tname) {
                     continue;
                 }
                 let hash = &tname[4..];
@@ -245,7 +215,6 @@ pub async fn q_biz_articles(
                                 row.get::<_, i64>(0)?,
                                 row.get::<_, i64>(1).unwrap_or(0),
                                 get_content_bytes(row, 2),
-                                0i64,
                             ))
                         })
                         .map(|it| it.filter_map(|r| r.ok()).collect())
@@ -260,7 +229,7 @@ pub async fn q_biz_articles(
 
     // 4. 解压并解析 XML
     let mut articles: Vec<BizArticle> = Vec::new();
-    for (username, recv_time, ct, content_bytes, _) in rows {
+    for (username, recv_time, ct, content_bytes) in rows {
         let content = decompress_message(&content_bytes, ct);
         if content.is_empty() {
             continue;

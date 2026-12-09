@@ -3,48 +3,18 @@
 use super::*;
 
 pub(crate) async fn session_last_timestamp(db: &Db, username: &str) -> Option<i64> {
-    let conn = match db.open(SESSION_DB).await {
-        Ok(Some(conn)) => conn,
-        Ok(None) => return None,
-        Err(e) => {
-            eprintln!(
-                "[freshness] skip session_last_timestamp {}: {}",
-                username, e
-            );
-            return None;
-        }
-    };
-
+    let conn = db.open(SESSION_DB).await.ok()??;
     let username = username.to_string();
-    let username_for_query = username.clone();
-    match tokio::task::spawn_blocking(move || -> Result<Option<i64>> {
-        let ts = conn
-            .query_row(
-                "SELECT last_timestamp FROM SessionTable WHERE username = ?",
-                [&username_for_query],
-                |row| row.get::<_, i64>(0),
-            )
-            .ok();
-        Ok(ts)
+    tokio::task::spawn_blocking(move || {
+        conn.query_row(
+            "SELECT last_timestamp FROM SessionTable WHERE username = ?",
+            [&username],
+            |row| row.get::<_, i64>(0),
+        )
+        .ok()
     })
     .await
-    {
-        Ok(Ok(ts)) => ts,
-        Ok(Err(e)) => {
-            eprintln!(
-                "[freshness] skip session_last_timestamp {}: {}",
-                username, e
-            );
-            None
-        }
-        Err(e) => {
-            eprintln!(
-                "[freshness] task error session_last_timestamp {}: {}",
-                username, e
-            );
-            None
-        }
-    }
+    .ok()?
 }
 
 /// 查询最近会话列表

@@ -55,9 +55,6 @@ type mach_vm_size_t = u64;
 type mach_msg_type_number_t = u32;
 #[allow(non_camel_case_types)]
 type vm_offset_t = usize;
-#[allow(non_camel_case_types, dead_code)]
-type vm_prot_t = i32;
-
 #[derive(Clone, Copy)]
 enum SignatureKind {
     AdHoc,
@@ -107,11 +104,6 @@ fn find_wechat_pid() -> Option<libc::pid_t> {
 
 /// 默认 LLDB hook 等待秒数（给用户时间在微信里滚动历史、打开会话）。
 pub const DEFAULT_HOOK_SECONDS: u64 = 45;
-
-#[allow(dead_code)]
-pub fn scan_keys(db_dir: &Path) -> Result<Vec<KeyEntry>> {
-    scan_keys_with_options(db_dir, DEFAULT_HOOK_SECONDS, true, &[])
-}
 
 /// `hook_seconds == 0` 时跳过 LLDB hook；`auto_hook` 为 false 时即使匹配不全也不 hook。
 /// `known` 为已有仍有效的密钥，用于判断是否还需要 hook 补齐。

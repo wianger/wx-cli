@@ -1,5 +1,4 @@
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
@@ -10,22 +9,12 @@ mod macos;
 pub(crate) mod windows;
 
 /// 扫描到的一条密钥记录
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct KeyEntry {
     /// 相对路径，如 "message/message_0.db"
     pub db_name: String,
     /// 32字节 AES 密钥（hex）
     pub enc_key: String,
-    /// 16字节 salt（hex，来自数据库文件头）
-    pub salt: String,
-}
-
-/// 从进程内存中扫描所有 SQLCipher 密钥
-///
-/// 需要以 root/Administrator 权限运行（macOS ad-hoc 包的 LLDB hook 路径除外）
-#[allow(dead_code)] // 跨平台/外部入口保留；CLI 走 scan_keys_with_options
-pub fn scan_keys(db_dir: &Path) -> Result<Vec<KeyEntry>> {
-    scan_keys_with_options(db_dir, ScanOptions::default())
 }
 
 /// 密钥扫描选项（目前主要影响 macOS LLDB hook）
@@ -35,7 +24,8 @@ pub struct ScanOptions<'a> {
     pub hook_seconds: u64,
     /// 内存扫描未配齐时是否自动进入 hook
     pub auto_hook: bool,
-    /// 已有仍有效的密钥（避免已配齐时仍进入 hook）
+    /// 已有仍有效的密钥（避免已配齐时仍进入 hook）；只有 macOS 用
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub known: &'a [KeyEntry],
 }
 
@@ -141,7 +131,6 @@ pub(crate) fn match_key_hexes(
                 entries.push(KeyEntry {
                     db_name: db_name.clone(),
                     enc_key: key_hex.to_string(),
-                    salt: db_salt.clone(),
                 });
                 break;
             }
@@ -182,14 +171,6 @@ pub struct MissingDb {
     pub rel: String,
     /// 文件字节数；无法 stat 时为 0
     pub size: u64,
-}
-
-/// 列出磁盘上存在但尚未拿到密钥的加密 `.db` 相对路径。
-pub fn missing_encrypted_dbs(db_dir: &Path, known: &[KeyEntry]) -> Vec<String> {
-    list_missing_encrypted_dbs(db_dir, known)
-        .into_iter()
-        .map(|m| m.rel)
-        .collect()
 }
 
 /// 列出缺失密钥的加密 DB，附大小；**聊天分片优先**，其次按 size 降序。
@@ -284,12 +265,9 @@ pub(crate) fn decode_key_hex(value: &str) -> Option<[u8; 32]> {
     Some(key)
 }
 
-/// 公开给 init 等模块复用的 hex → 32-byte key 解码。
-pub fn decode_key_hex_pub(value: &str) -> Option<[u8; 32]> {
-    decode_key_hex(value)
-}
 
-/// 把 16 字节 salt 的 hex 解码为原始字节。
+/// 把 16 字节 salt 的 hex 解码为原始字节。只有 macOS 扫描器用。
+#[cfg(target_os = "macos")]
 pub(crate) fn decode_salt_hex(value: &str) -> Option<[u8; 16]> {
     if value.len() != 32 {
         return None;
@@ -407,7 +385,8 @@ pub(crate) fn scan_key_patterns(buf: &[u8], results: &mut Vec<(String, String)>)
 /// 在缓冲区中寻找与已知 DB salt 相邻的 32 字节 binary key。
 ///
 /// 微信 4.x 每个 DB 使用独立 AES-256 key；密钥材料常以「key || salt」或
-/// 「salt || key」形式出现在堆上（不一定是 `x'<hex>'` 字符串）。
+/// 「salt || key」形式出现在堆上（不一定是 `x'<hex>'` 字符串）。只有 macOS 扫描器用。
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn collect_salt_adjacent_keys(
     buf: &[u8],
     salts: &[[u8; 16]],
@@ -446,12 +425,14 @@ pub(crate) fn collect_salt_adjacent_keys(
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn find_slice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn push_raw_key(
     key: &[u8],
     out_keys: &mut Vec<String>,
@@ -757,7 +738,6 @@ mod tests {
         let known = vec![KeyEntry {
             db_name: "message/message_2.db".into(),
             enc_key: "00".repeat(32),
-            salt: String::new(),
         }];
         let miss = list_missing_encrypted_dbs(&dir, &known);
         assert_eq!(miss.len(), 2);

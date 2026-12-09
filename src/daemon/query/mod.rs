@@ -37,11 +37,10 @@ use sessions::*;
 use xml::*;
 
 use anyhow::{Context, Result};
-use regex::Regex;
 use roxmltree::{Document, Node};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use crate::attachment::{normalize_wxid, AttachmentId};
 use super::db::Db;

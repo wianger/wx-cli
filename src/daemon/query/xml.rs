@@ -97,10 +97,3 @@ pub(crate) fn xml_text<'a, 'input>(node: Option<Node<'a, 'input>>) -> Option<Str
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
-
-pub(crate) fn xml_attr<'a, 'input>(node: Option<Node<'a, 'input>>, attr: &str) -> Option<String> {
-    node.and_then(|n| n.attribute(attr))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}

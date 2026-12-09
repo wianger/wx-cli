@@ -76,7 +76,6 @@ async fn async_run() -> Result<()> {
     // 加载密钥
     let all_keys = config::load_keys(&cfg.keys_file)?;
     eprintln!("[daemon] 密钥数量: {}", all_keys.len());
-    warn_unknown_shards(&cfg.db_dir, &all_keys);
 
     // 打开数据库目录
     let db = Arc::new(db::Db::new(cfg.db_dir.clone(), all_keys.clone()));
@@ -114,32 +113,6 @@ async fn async_run() -> Result<()> {
     serve_result?;
 
     Ok(())
-}
-
-/// 磁盘上有加密分片但 all_keys 没有 → 查询结果可能不完整。
-fn warn_unknown_shards(db_dir: &std::path::Path, all_keys: &HashMap<String, String>) {
-    let disk = crate::scanner::collect_db_salts(db_dir);
-    let mut missing: Vec<String> = disk
-        .into_iter()
-        .map(|(_, name)| name)
-        .filter(|name| {
-            let n = name.replace('\\', "/");
-            let interesting = n.contains("message/message_")
-                || n.contains("message/biz_message_")
-                || n.contains("session/")
-                || n == "contact/contact.db";
-            interesting && !all_keys.contains_key(name) && !all_keys.contains_key(&n)
-        })
-        .collect();
-    missing.sort();
-    if missing.is_empty() {
-        return;
-    }
-    eprintln!(
-        "[wx] 警告：磁盘上发现 daemon 不认识的分片 {}，结果可能不完整；{}",
-        missing.join(", "),
-        crate::config::RECOMMENDED_KEY_EXTRACT_HINT
-    );
 }
 
 /// 设置信号处理（Unix: SIGTERM/SIGINT）

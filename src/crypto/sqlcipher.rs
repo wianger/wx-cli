@@ -1,6 +1,6 @@
 //! 用 SQLCipher 在线打开微信加密数据库（无需 full_decrypt）。
 //!
-//! 密钥来自 all_keys.json 的 32-byte raw page key（与我们的 AES 页解密一致）。
+//! 密钥来自 all_keys.json 的 32-byte raw page key（init 用第一页的 HMAC 校验过）。
 //! keyspec 使用 SQLCipher raw-key 语法：`x'<64hex>'`（跳过 PBKDF2）。
 
 use anyhow::{bail, Context, Result};
@@ -24,23 +24,10 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     )
     .with_context(|| format!("打开加密 DB 失败: {}", path.display()))?;
 
-    // Prefer raw key only (matches our page-AES keys). Fall back to key||salt
-    // for SQLCipher builds that expect the salt-suffixed form.
-    let key_only = format!("x'{}'", key_hex.to_lowercase());
-    if try_apply_key(&conn, &key_only).is_ok() {
-        let _ = conn.execute_batch("PRAGMA query_only = ON");
-        return Ok(conn);
-    }
-
-    let salt_hex = read_salt_hex(path).unwrap_or_default();
-    if salt_hex.len() == 32 {
-        let key_salt = format!("x'{}{}'", key_hex.to_lowercase(), salt_hex);
-        try_apply_key(&conn, &key_salt)
-            .with_context(|| format!("SQLCipher 密钥不匹配: {}", path.display()))?;
-    } else {
-        bail!("SQLCipher 密钥不匹配: {}", path.display());
-    }
-
+    // 原始密钥；salt 由 SQLCipher 从文件头读取
+    let key = format!("x'{}'", key_hex.to_lowercase());
+    try_apply_key(&conn, &key)
+        .with_context(|| format!("SQLCipher 密钥不匹配: {}", path.display()))?;
     let _ = conn.execute_batch("PRAGMA query_only = ON");
     Ok(conn)
 }
@@ -63,14 +50,6 @@ fn try_apply_key(conn: &Connection, keyspec: &str) -> Result<()> {
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .context("incorrect key or not SQLCipher DB")?;
     Ok(())
-}
-
-fn read_salt_hex(path: &Path) -> Option<String> {
-    let mut buf = [0u8; 16];
-    let mut f = std::fs::File::open(path).ok()?;
-    use std::io::Read;
-    f.read_exact(&mut buf).ok()?;
-    Some(buf.iter().map(|b| format!("{:02x}", b)).collect())
 }
 
 #[cfg(test)]

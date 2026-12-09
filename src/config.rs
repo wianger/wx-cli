@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -16,71 +16,36 @@ pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init --force（先登录微�
 pub const RECOMMENDED_KEY_EXTRACT_HINT: &str =
     "sudo wx init --force --hook-seconds 90（等待期间在微信中打开相关聊天）";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Config {
     pub db_dir: PathBuf,
     pub keys_file: PathBuf,
-    #[serde(default)]
-    pub wechat_process: String,
 }
 
-/// 从 <exe_dir> / $HOME/.wx-cli 加载配置
+/// 读取 ~/.wx-cli/config.json；密钥在同一目录的 all_keys.json
 pub fn load_config() -> Result<Config> {
     let config_path = config_path();
     let content = std::fs::read_to_string(&config_path)
         .with_context(|| format!("读取 config.json 失败: {}", config_path.display()))?;
     let raw: serde_json::Value =
         serde_json::from_str(&content).with_context(|| "config.json 格式错误")?;
-
     let db_dir = raw
         .get("db_dir")
         .and_then(|v| v.as_str())
         .map(PathBuf::from)
-        .unwrap_or_else(default_db_dir);
-
-    let base_dir = config_path.parent().unwrap_or(Path::new("."));
-
-    let keys_file = raw
-        .get("keys_file")
-        .and_then(|v| v.as_str())
-        .map(|s| {
-            let p = PathBuf::from(s);
-            if p.is_absolute() {
-                p
-            } else {
-                base_dir.join(p)
-            }
-        })
-        .unwrap_or_else(|| base_dir.join("all_keys.json"));
-
-    let wechat_process = raw
-        .get("wechat_process")
-        .and_then(|v| v.as_str())
-        .unwrap_or(default_wechat_process())
-        .to_string();
-
+        .context("config.json 里没有 db_dir，请运行 wx init")?;
     Ok(Config {
         db_dir,
-        keys_file,
-        wechat_process,
+        keys_file: keys_path(),
     })
 }
 
-/// config.json 的位置：可执行文件旁已有就用它（便携模式），否则是 ~/.wx-cli/config.json。
-///
-/// 不看当前目录：在别的项目里运行 wx 时，那里的 config.json 与本工具无关。
 pub fn config_path() -> PathBuf {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(PathBuf::from));
-    config_path_in(exe_dir.as_deref(), &cli_dir())
+    cli_dir().join("config.json")
 }
 
-fn config_path_in(exe_dir: Option<&Path>, cli_dir: &Path) -> PathBuf {
-    exe_dir
-        .map(|dir| dir.join("config.json"))
-        .filter(|path| path.exists())
-        .unwrap_or_else(|| cli_dir.join("config.json"))
+pub fn keys_path() -> PathBuf {
+    cli_dir().join("all_keys.json")
 }
 
 pub fn cli_dir() -> PathBuf {
@@ -143,48 +108,6 @@ pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
 
 pub fn log_path() -> PathBuf {
     cli_dir().join("daemon.log")
-}
-
-fn default_db_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        dirs::home_dir()
-            .unwrap_or_default()
-            .join("Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files")
-    }
-    #[cfg(target_os = "linux")]
-    {
-        dirs::home_dir()
-            .unwrap_or_default()
-            .join("Documents/xwechat_files")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Tencent/xwechat")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        PathBuf::from(".")
-    }
-}
-
-fn default_wechat_process() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        "WeChat"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        "wechat"
-    }
-    #[cfg(target_os = "windows")]
-    {
-        "Weixin.exe"
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        "WeChat"
-    }
 }
 
 /// 自动检测微信 db_storage 目录
@@ -376,27 +299,10 @@ fn detect_db_dir_impl() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{config_path_in, resolve_cli_home};
+    use super::resolve_cli_home;
     #[cfg(target_os = "windows")]
     use super::{known_documents_dir, resolve_windows_data_root};
-    use std::fs;
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let unique = format!(
-            "wx-cli-config-test-{}-{}-{}",
-            name,
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        );
-        let dir = std::env::temp_dir().join(unique);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn resolve_cli_home_prefers_sudo_home_when_present() {
@@ -408,18 +314,6 @@ mod tests {
     fn resolve_cli_home_falls_back_to_default_home() {
         let home = resolve_cli_home(PathBuf::from("/root"), None);
         assert_eq!(home, PathBuf::from("/root"));
-    }
-
-    #[test]
-    fn config_path_prefers_existing_file_next_to_exe() {
-        let exe = temp_dir("exe");
-        let home = temp_dir("home");
-        assert_eq!(config_path_in(Some(&exe), &home), home.join("config.json"));
-        fs::write(exe.join("config.json"), "{}").unwrap();
-        assert_eq!(config_path_in(Some(&exe), &home), exe.join("config.json"));
-
-        fs::remove_dir_all(exe).unwrap();
-        fs::remove_dir_all(home).unwrap();
     }
 
     #[cfg(target_os = "windows")]

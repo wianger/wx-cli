@@ -219,7 +219,7 @@ pub async fn q_search(
             .await??;
             let tables = tables
                 .into_iter()
-                .filter(|table| msg_table_re().is_match(table))
+                .filter(|table| is_msg_table(table))
                 .map(|table| {
                     let uname = names.md5_to_uname.get(&table[4..]).cloned();
                     (table, uname.unwrap_or_default())

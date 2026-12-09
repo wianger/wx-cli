@@ -15,13 +15,8 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
         if let Ok(content) = std::fs::read_to_string(&config_path) {
             if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&content) {
                 let db_dir = cfg.get("db_dir").and_then(|v| v.as_str()).unwrap_or("");
-                let keys_file = cfg
-                    .get("keys_file")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("all_keys.json");
-                let keys_path = resolve_keys_path(&config_path, keys_file);
+                let keys_path = config::keys_path();
                 if !db_dir.is_empty()
-                    && !db_dir.contains("your_wxid")
                     && Path::new(db_dir).exists()
                     && keys_path.exists()
                 {
@@ -29,7 +24,11 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
                     println!("如需重新扫描密钥，使用 --force");
                     // 仍检查磁盘上是否有未收录的分片
                     if let Ok(existing) = load_existing_entries(&keys_path, Path::new(db_dir)) {
-                        let missing = scanner::missing_encrypted_dbs(Path::new(db_dir), &existing);
+                        let missing: Vec<String> =
+                            scanner::list_missing_encrypted_dbs(Path::new(db_dir), &existing)
+                                .into_iter()
+                                .map(|m| m.rel)
+                                .collect();
                         if !missing.is_empty() {
                             let critical: Vec<_> = missing
                                 .iter()
@@ -61,10 +60,7 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     println!("数据目录: {}", db_dir.display());
 
     // 读取已有密钥（验证仍有效的保留，避免 force 扫描不全时丢 key）
-    let keys_file_path = config_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("all_keys.json");
+    let keys_file_path = config::keys_path();
     let existing_entries = load_existing_entries(&keys_file_path, &db_dir).unwrap_or_default();
     if !existing_entries.is_empty() {
         println!(
@@ -178,8 +174,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
         }
     }
     cfg.insert("db_dir".into(), json!(db_dir.to_string_lossy()));
-    cfg.entry("keys_file".into())
-        .or_insert_with(|| json!("all_keys.json"));
 
     std::fs::write(&config_path, serde_json::to_string_pretty(&cfg)?)
         .context("写入 config.json 失败")?;
@@ -203,17 +197,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     Ok(())
 }
 
-fn resolve_keys_path(config_path: &Path, keys_file: &str) -> PathBuf {
-    if Path::new(keys_file).is_absolute() {
-        PathBuf::from(keys_file)
-    } else {
-        config_path
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join(keys_file)
-    }
-}
-
 /// 优先使用 config 里已配置且仍存在的 `db_dir`；否则再 auto-detect。
 ///
 /// 多账号场景下，`auto_detect` 按 mtime 选最新目录可能切到闲置号，
@@ -224,9 +207,7 @@ fn resolve_db_dir(config_path: &Path) -> Result<PathBuf> {
             if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&content) {
                 if let Some(dir) = cfg.get("db_dir").and_then(|v| v.as_str()) {
                     let p = PathBuf::from(dir);
-                    if !dir.is_empty()
-                        && !dir.contains("your_wxid")
-                        && p.is_dir()
+                    if !dir.is_empty() && p.is_dir()
                     {
                         // 若磁盘上另有更新的账号目录，仅提示，不擅自切换
                         if let Some(detected) = config::auto_detect_db_dir() {
@@ -256,12 +237,11 @@ fn load_existing_entries(keys_path: &Path, db_dir: &Path) -> Result<Vec<KeyEntry
     let mut out = Vec::new();
     for (db_name, enc_key) in config::load_keys(keys_path)? {
         let db_path = db_dir.join(&db_name);
-        let Some(key) = scanner::decode_key_hex_pub(&enc_key) else {
+        let Some(key) = scanner::decode_key_hex(&enc_key) else {
             continue;
         };
         if db_path.exists() && crate::crypto::validate_raw_key_for_db(&db_path, &key) {
-            let salt = scanner::read_db_salt(&db_path).unwrap_or_default();
-            out.push(KeyEntry { db_name, enc_key, salt });
+            out.push(KeyEntry { db_name, enc_key });
         }
     }
     Ok(out)
