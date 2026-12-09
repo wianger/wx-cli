@@ -177,12 +177,30 @@ pub async fn q_search(
         None => None,
     };
 
-    // 优先走 message_fts.db 的 content 表（LIKE），避免解密/扫描所有 message_N
-    // 自定义 tokenizer 的 MATCH 路径需要 MMFtsTokenizer，这里用 content 表兜底。
-    // 指定了聊天时直接查它的消息表，比翻整个索引快
+    // 没指定聊天时，先用 message_fts.db 的 content 表（LIKE）找出命中的聊天和时间段，
+    // 不用逐表扫描所有 message_N；再到这些聊天的消息表里取原消息，
+    // 输出和 --in 一样（链接、文件路径、群昵称）。索引里的片段只在取不到原消息时用。
+    let (mut chats, mut since, mut until) = (chats, since, until);
+    let mut from_index = None;
     if msg_type.is_none() && chats.is_none() {
         match search_via_fts(db, names, keyword, limit, since, until).await {
-            Ok(Some(v)) => return Ok(v),
+            Ok(Some(v)) => {
+                let hits = v["results"].as_array().cloned().unwrap_or_default();
+                let times = hits.iter().filter_map(|hit| hit["timestamp"].as_i64());
+                let (Some(first), Some(last)) = (times.clone().min(), times.max()) else {
+                    return Ok(v);
+                };
+                let mut unames: Vec<String> = hits
+                    .iter()
+                    .filter_map(|hit| hit["username"].as_str())
+                    .filter(|uname| !uname.starts_with("session:"))
+                    .map(str::to_string)
+                    .collect();
+                unames.sort();
+                unames.dedup();
+                (chats, since, until) = (Some(unames), Some(first), Some(last));
+                from_index = Some(v);
+            }
             Ok(None) => {}
             Err(e) => {
                 eprintln!("[search] FTS 路径失败，回退全库扫描: {:#}", e);
@@ -271,6 +289,9 @@ pub async fn q_search(
         results.extend(found??);
     }
 
+    if let (true, Some(v)) = (results.is_empty(), from_index) {
+        return Ok(v);
+    }
     results.sort_by_key(|r| std::cmp::Reverse(r["timestamp"].as_i64().unwrap_or(0)));
     results.truncate(limit);
     Ok(json!({ "keyword": keyword, "count": results.len(), "results": results }))
