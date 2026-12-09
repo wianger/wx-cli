@@ -124,7 +124,7 @@ pub async fn q_sessions(
             "last_sender": sender_display,
             "summary": summary,
             "timestamp": ts,
-            "time": fmt_time(ts, "%m-%d %H:%M"),
+            "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
         }));
     }
     Ok(json!({ "sessions": results }))

@@ -28,7 +28,7 @@ pub async fn q_favorites(
             clauses.push("type = ?");
             params.push(Box::new(t));
         }
-        let like_str: Option<String> = query.map(|q| {
+        let like_str: Option<String> = query.as_deref().map(|q| {
             let esc = q
                 .replace('\\', "\\\\")
                 .replace('%', "\\%")
@@ -45,13 +45,13 @@ pub async fn q_favorites(
         } else {
             format!("WHERE {}", clauses.join(" AND "))
         };
-        params.push(Box::new(limit as i64));
-
+        // 有关键词时 SQL 只粗筛（XML 的标签名也会命中），够数在下面数
         let sql = format!(
             "SELECT local_id, type, update_time, content, fromusr, realchatname
-             FROM fav_db_item {} ORDER BY update_time DESC LIMIT ?",
+             FROM fav_db_item {} ORDER BY update_time DESC",
             where_clause
         );
+        let query_lower = query.as_deref().map(str::to_lowercase);
 
         let params_ref: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|p| p.as_ref()).collect();
@@ -68,7 +68,7 @@ pub async fn q_favorites(
                 ))
             })?
             .filter_map(|r| r.ok())
-            .map(|(local_id, ftype, ts, content, fromusr, chatname)| {
+            .filter_map(|(local_id, ftype, ts, content, fromusr, chatname)| {
                 let type_str = match ftype {
                     1 => "文本",
                     2 => "图片",
@@ -81,12 +81,18 @@ pub async fn q_favorites(
                     19 => "小程序",
                     _ => "其他",
                 };
-                let preview = ["desc", "pagetitle", "title", "datatitle", "datadesc"]
+                let texts: Vec<String> = ["desc", "pagetitle", "title", "datatitle", "datadesc"]
                     .iter()
                     .filter_map(|tag| extract_xml_text(&content, tag).map(display_text))
-                    .find(|text| !text.is_empty())
-                    .map(|text| collapse_text(&text, 100))
-                    .unwrap_or_default();
+                    .filter(|text| !text.is_empty())
+                    .collect();
+                // 只比对显示出来的文字，XML 的标签和参数不算
+                if let (Some(q), Some(q_lower)) = (query.as_deref(), query_lower.as_deref()) {
+                    if !texts.iter().any(|text| search::contains_search_text(text, q, q_lower)) {
+                        return None;
+                    }
+                }
+                let preview = texts.first().map(|text| collapse_text(text, 100)).unwrap_or_default();
                 // WeChat 部分版本的 update_time 为毫秒，10位以上判定为毫秒后转秒
                 let ts_secs = if ts > 9_999_999_999 { ts / 1000 } else { ts };
                 let mut item = json!({
@@ -104,8 +110,9 @@ pub async fn q_favorites(
                         item["url"] = Value::String(url);
                     }
                 }
-                item
+                Some(item)
             })
+            .take(limit)
             .collect();
 
         Ok::<_, anyhow::Error>(rows)

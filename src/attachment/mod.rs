@@ -74,11 +74,15 @@ fn image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<Exported> 
         .get_key(&wxid)
         .context("提取图片密钥失败")?;
     let image = decoder::v2::decode(&dat, &key)?;
+    let thumbnail = path.file_name().is_some_and(|name| name.to_string_lossy().ends_with("_t.dat"));
+    let note = thumbnail.then(|| {
+        "原图不在本机，导出的是缩略图。在微信里点开这张图看一次原图，再导出就是原图。".to_string()
+    });
     if image.format != "hevc" {
-        return Ok(Exported { data: image.data, format: image.format, note: None });
+        return Ok(Exported { data: image.data, format: image.format, note });
     }
     Ok(match decoder::wxgf::to_jpg(&image.data) {
-        Ok(data) => Exported { data, format: "jpg", note: None },
+        Ok(data) => Exported { data, format: "jpg", note },
         Err(e) => Exported {
             data: image.data,
             format: "hevc",
