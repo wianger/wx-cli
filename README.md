@@ -288,7 +288,7 @@ wx extract <attachment_id> -o voice.wav
 
 V2 image key 提取：
 - **macOS**：`kvcomm` cache（`key_<uin>_*.statistic` 文件名取 uin → `md5(str(uin) + wxid)[:16]`）+ brute-force fallback（`md5(str(uin))[:4] == wxid_suffix` 枚举 2^24）；xor_key = `uin & 0xff`，**不是硬编码 0x88**
-- **Windows**：扫 `Weixin.exe` 内存匹配 `[A-Za-z0-9]{32|16}` 候选，按 V2 template ciphertext-block 反验。密钥只在微信正在显示图片时才在内存里，所以导出前要先在电脑微信里点开一张图片看大图，保持窗口打开
+- **Windows**：扫 `Weixin.exe` 内存匹配 `[A-Za-z0-9]{32|16}` 候选，按 V2 template ciphertext-block 反验。密钥只在微信最近显示过图片时才在内存里（过一段时间会清掉），所以第一次导出前要先在电脑微信里点开一张图片看大图；找到后存进 `~/.wx-cli/image_keys.json`，以后直接用，解不开图片时再重新找
 - **Linux**：上游空白，遇到 V2 .dat 会报 unsupported
 
 ### 收到的文件
@@ -353,6 +353,7 @@ wx (CLI) ──Unix socket / Windows 命名管道──▶ wx-daemon (后台进�
 ~/.wx-cli/
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥
+├── image_keys.json   # 图片密钥（Windows）
 ├── daemon.sock       # Unix socket（Windows 用命名管道，没有这个文件）
 └── daemon.log
 ```
