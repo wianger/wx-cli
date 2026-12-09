@@ -230,6 +230,8 @@ pub(crate) fn timeline_top_needed_min_ts(timestamps: &[i64], needed: usize) -> O
 }
 
 /// 所有聊天的消息按时间合在一起。
+///
+/// 每个消息库只打开一次，各个聊天都用这几个连接查；联系人表也只复制一次。
 pub(crate) async fn history_of_all(
     db: &Db,
     names: &Names,
@@ -246,60 +248,106 @@ pub(crate) async fn history_of_all(
     sessions.retain(|(_, last)| since.map_or(true, |s| *last >= s));
     sessions.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
 
-    let mut all: Vec<Value> = Vec::new();
-    let mut sessions_queried = 0usize;
-    // 某个聊天自己就有超过一页的消息
-    let mut more_in_a_chat = false;
+    let mut conns = Vec::new();
+    for rel_key in &names.msg_db_keys {
+        conns.extend(db.open(rel_key).await?);
+    }
+    let groups = sessions
+        .iter()
+        .map(|(uname, _)| uname.clone())
+        .filter(|uname| uname.contains("@chatroom"))
+        .collect();
+    let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
+    let until = match (until, older_than) {
+        (Some(u), Some(a)) => Some(u.min(a.saturating_sub(1))),
+        (u, None) => u,
+        (None, Some(a)) => Some(a.saturating_sub(1)),
+    };
+    let names = names.clone();
 
-    for (idx, (uname, _)) in sessions.iter().enumerate() {
-        sessions_queried += 1;
-        // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
-        let hist = history_of(
-            db, names, uname, needed, since, until, older_than, msg_type,
-        )
-        .await?;
-        more_in_a_chat |= hist["has_more"].as_bool().unwrap_or(false);
-        if let Some(msgs) = hist["messages"].as_array() {
-            let chat_type = chat_type_of(uname, names);
-            for m in msgs {
-                let mut row = m.clone();
+    tokio::task::spawn_blocking(move || {
+        // 每个库里有哪些聊天的消息表
+        let mut shards = Vec::new();
+        for conn in &conns {
+            let tables: HashSet<String> = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            shards.push((conn, tables));
+        }
+        let empty = HashMap::new();
+        let mut all: Vec<Value> = Vec::new();
+        let mut sessions_queried = 0usize;
+        // 某个聊天自己就有超过一页的消息
+        let mut more_in_a_chat = false;
+
+        for (idx, (uname, _)) in sessions.iter().enumerate() {
+            sessions_queried += 1;
+            let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
+            let chat_type = chat_type_of(uname, &names);
+            let is_group = chat_type == "group";
+            let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
+            // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
+            let mut msgs = Vec::new();
+            for (conn, tables) in &shards {
+                if tables.contains(&table) {
+                    msgs.extend(query_messages_conn(
+                        conn,
+                        &table,
+                        uname,
+                        is_group,
+                        &names,
+                        nicknames,
+                        since,
+                        until,
+                        None,
+                        msg_type,
+                        needed + SAME_SECOND_MAX,
+                    )?);
+                }
+            }
+            msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+            let end = whole_seconds_end(&msgs, needed);
+            more_in_a_chat |= end < msgs.len();
+            msgs.truncate(end);
+            for mut row in msgs {
                 row["chat"] = json!(names.display(uname));
                 row["username"] = json!(uname);
-                row["is_group"] = json!(chat_type == "group");
+                row["is_group"] = json!(is_group);
                 row["chat_type"] = json!(chat_type);
                 all.push(row);
             }
+
+            // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
+            let ts: Vec<i64> = all
+                .iter()
+                .filter_map(|m| m["timestamp"].as_i64())
+                .collect();
+            let top_min = timeline_top_needed_min_ts(&ts, needed);
+            let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
+            if timeline_can_early_stop(needed, ts.len(), top_min, remaining_max) {
+                break;
+            }
         }
 
-        // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
-        let ts: Vec<i64> = all
-            .iter()
-            .filter_map(|m| m["timestamp"].as_i64())
-            .collect();
-        let top_min = timeline_top_needed_min_ts(&ts, needed);
-        let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
-        if timeline_can_early_stop(needed, ts.len(), top_min, remaining_max) {
-            break;
+        all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+        let has_more = whole_seconds_end(&all, needed) < all.len()
+            || sessions_queried < sessions.len()
+            || more_in_a_chat;
+        all.truncate(whole_seconds_end(&all, needed));
+        all.reverse();
+
+        let mut out = json!({
+            "count": all.len(),
+            "has_more": has_more,
+            "messages": all,
+        });
+        if has_more {
+            out["next"] = next_page(&out["messages"]);
         }
-    }
-
-    all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-    let has_more = whole_seconds_end(&all, needed) < all.len()
-        || sessions_queried < sessions.len()
-        || more_in_a_chat;
-    all.truncate(whole_seconds_end(&all, needed));
-    let mut paged = all;
-    paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
-
-    let mut out = json!({
-        "count": paged.len(),
-        "has_more": has_more,
-        "messages": paged,
-    });
-    if has_more {
-        out["next"] = next_page(&out["messages"]);
-    }
-    Ok(out)
+        Ok::<_, anyhow::Error>(out)
+    })
+    .await?
 }
 
 /// 继续翻页要加的参数
