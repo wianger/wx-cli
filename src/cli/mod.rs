@@ -90,12 +90,9 @@ enum Commands {
         /// 结束时间 YYYY-MM-DD
         #[arg(long)]
         until: Option<String>,
-        /// 游标：只返回比该时间更旧的消息（Unix 秒或日期；通常传上一页最旧 timestamp）
+        /// 翻页：只看比这个时间更旧的消息（Unix 秒或日期；没显示完时会提示怎么加）
         #[arg(long)]
-        after: Option<String>,
-        /// 游标：只返回比该时间更新的消息
-        #[arg(long)]
-        before: Option<String>,
+        older_than: Option<String>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
         msg_type: Option<String>,
         /// 存成文件，不显示在屏幕上
@@ -308,8 +305,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             limit,
             since,
             until,
-            after,
-            before,
+            older_than,
             msg_type,
             output,
             json,
@@ -318,8 +314,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             limit,
             since,
             until,
-            after,
-            before,
+            older_than,
             msg_type,
             output,
             json,
@@ -407,10 +402,10 @@ mod clap_msg_type_wiring_tests {
     #[test]
     fn history_needs_no_options() {
         let cli = Cli::try_parse_from(["wx", "history"]).unwrap();
-        let super::Commands::History { chat, since, until, after, before, .. } = cli.command else {
+        let super::Commands::History { chat, since, until, older_than, .. } = cli.command else {
             panic!("expected History");
         };
-        assert_eq!([chat, since, until, after, before], [const { None }; 5]);
+        assert_eq!([chat, since, until, older_than], [const { None }; 4]);
     }
 
     #[test]

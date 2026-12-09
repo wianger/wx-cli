@@ -150,7 +150,7 @@ async fn truncated_messages_are_returned_later() {
     assert!(f.check(&mut progress, 2).await.is_empty());
 }
 
-/// 按游标向前、向后翻页都要不重不漏，同一秒的消息保持原来的顺序。
+/// 按游标往前翻页要不重不漏，同一秒的消息保持原来的顺序。
 #[tokio::test]
 async fn history_pages_cover_every_message_once() {
     let f = Fixture::new("pages").await;
@@ -159,11 +159,11 @@ async fn history_pages_cover_every_message_once() {
     for (text, s) in all.iter().zip(seconds) {
         f.add("a", 1_700_000_000 + s, text);
     }
-    let page = |after, before| {
+    let page = |older_than| {
         let f = &f;
         async move {
             let v = q_history(
-                &f.db, &f.names, Some("a"), 2, None, None, after, before, None,
+                &f.db, &f.names, Some("a"), 2, None, None, older_than, None,
             )
             .await;
             v.unwrap()["messages"].as_array().unwrap().clone()
@@ -175,21 +175,12 @@ async fn history_pages_cover_every_message_once() {
 
     let (mut older, mut cursor) = (Vec::new(), None);
     loop {
-        let msgs = page(cursor, None).await;
+        let msgs = page(cursor).await;
         let Some(first) = msgs.first() else { break };
         cursor = first["timestamp"].as_i64();
         older.splice(0..0, texts(&msgs));
     }
     assert_eq!(older, all);
-
-    let (mut newer, mut cursor) = (Vec::new(), Some(1));
-    loop {
-        let msgs = page(None, cursor).await;
-        let Some(last) = msgs.last() else { break };
-        cursor = last["timestamp"].as_i64();
-        newer.extend(texts(&msgs));
-    }
-    assert_eq!(newer, all);
 }
 
 /// 较长的正文是 zstd 压缩存放的，按类型搜索时也要找得到。
@@ -265,7 +256,7 @@ async fn history_without_name_covers_all_chats() {
     for i in 0..100 {
         f.add("busy", t + 100 + i, "y");
     }
-    let run = |limit, after| q_history(&f.db, &f.names, None, limit, Some(t), None, after, None, None);
+    let run = |limit, older_than| q_history(&f.db, &f.names, None, limit, Some(t), None, older_than, None);
     let all = run(500, None).await.unwrap();
     assert_eq!((&all["count"], &all["has_more"]), (&json!(160), &json!(false)));
     let page = run(100, None).await.unwrap();

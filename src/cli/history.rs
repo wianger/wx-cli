@@ -10,16 +10,14 @@ pub fn cmd_history(
     limit: usize,
     since: Option<String>,
     until: Option<String>,
-    after: Option<String>,
-    before: Option<String>,
+    older_than: Option<String>,
     msg_type: Option<String>,
     file: Option<std::path::PathBuf>,
     json: bool,
 ) -> Result<()> {
     let since_ts = since.as_deref().map(parse_time).transpose()?;
     let until_ts = until.as_deref().map(parse_time_end).transpose()?;
-    let after_ts = after.as_deref().map(parse_time_or_unix).transpose()?;
-    let before_ts = before.as_deref().map(parse_time_or_unix).transpose()?;
+    let older_than = older_than.as_deref().map(parse_time_or_unix).transpose()?;
     let type_val = match msg_type.as_deref() {
         Some(s) => Some(parse_msg_type_required(s)?),
         None => None,
@@ -30,8 +28,7 @@ pub fn cmd_history(
         limit,
         since: since_ts,
         until: until_ts,
-        after_ts,
-        before_ts,
+        older_than,
         msg_type: type_val,
     };
     let resp = transport::send(req)?;

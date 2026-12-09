@@ -166,8 +166,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             limit,
             since,
             until,
-            after_ts,
-            before_ts,
+            older_than,
             msg_type,
         } => {
             match query::q_history(
@@ -177,8 +176,7 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
                 limit,
                 since,
                 until,
-                after_ts,
-                before_ts,
+                older_than,
                 msg_type,
             )
             .await

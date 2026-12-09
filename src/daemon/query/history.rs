@@ -25,19 +25,14 @@ pub async fn q_history(
     since: Option<i64>,
     until: Option<i64>,
     // 游标：create_time 严格小于该值（向更旧翻页）
-    after_ts: Option<i64>,
-    // 游标：create_time 严格大于该值（向更新翻页）
-    before_ts: Option<i64>,
+    older_than: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let Some(chat) = chat else {
-        if before_ts.is_some() {
-            anyhow::bail!("--before 要和聊天名一起用");
-        }
-        return history_of_all(db, names, limit, since, until, after_ts, msg_type).await;
+        return history_of_all(db, names, limit, since, until, older_than, msg_type).await;
     };
     let username = resolve_username(db, names, chat).await?;
-    history_of(db, names, &username, limit, since, until, after_ts, before_ts, msg_type).await
+    history_of(db, names, &username, limit, since, until, older_than, msg_type).await
 }
 
 /// 按用户名取一页聊天记录。
@@ -48,21 +43,16 @@ pub(crate) async fn history_of(
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
-    after_ts: Option<i64>,
-    before_ts: Option<i64>,
+    older_than: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let display = names.display(username);
     let chat_type = chat_type_of(username, names);
     let is_group = chat_type == "group";
 
-    // after_ts/before_ts 收紧时间窗，便于分片路由跳过无关库
-    let eff_since = match (since, before_ts) {
-        (Some(s), Some(b)) => Some(s.max(b.saturating_add(1))),
-        (s, None) => s,
-        (None, Some(b)) => Some(b.saturating_add(1)),
-    };
-    let eff_until = match (until, after_ts) {
+    // older_than 收紧时间窗，便于分片路由跳过无关库
+    let eff_since = since;
+    let eff_until = match (until, older_than) {
         (Some(u), Some(a)) => Some(u.min(a.saturating_sub(1))),
         (u, None) => u,
         (None, Some(a)) => Some(a.saturating_sub(1)),
@@ -83,8 +73,7 @@ pub(crate) async fn history_of(
     // 无时间窗/类型过滤时，可按分片 max_ts 做安全早停（见 history_can_early_stop）
     let allow_early_stop = since.is_none()
         && until.is_none()
-        && before_ts.is_none()
-        && after_ts.is_none()
+        && older_than.is_none()
         && msg_type.is_none();
     for (idx, shard) in shards.iter().enumerate() {
         let rel = shard.rel_key.clone();
@@ -95,8 +84,7 @@ pub(crate) async fn history_of(
         let group_nicknames2 = group_nicknames.clone();
         let since2 = eff_since;
         let until2 = eff_until;
-        let after2 = after_ts;
-        let before2 = before_ts;
+        let older2 = older_than;
         let limit2 = limit;
 
         let conn = match db.open(&rel).await? {
@@ -115,8 +103,7 @@ pub(crate) async fn history_of(
                 &group_nicknames2,
                 since2,
                 until2,
-                after2,
-                before2,
+                older2,
                 msg_type,
                 per_db_cap,
             )
@@ -140,29 +127,23 @@ pub(crate) async fn history_of(
         }
     }
 
-    let newer = pages_newer(after_ts, before_ts);
-    all_msgs.sort_by_key(|m| {
-        let ts = m["timestamp"].as_i64().unwrap_or(0);
-        if newer { ts } else { -ts }
-    });
+    all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
     let page_end = whole_seconds_end(&all_msgs, limit);
     has_more |= page_end < all_msgs.len();
     all_msgs.truncate(page_end);
-    if !newer {
-        all_msgs.reverse();
-    }
+    all_msgs.reverse();
     let mut out = json!({
         "chat": display,
         "username": username,
         "is_group": is_group,
         "chat_type": chat_type,
         "count": all_msgs.len(),
-        // 时间范围内还有没显示的：加大 -n，或用 --after 往前翻
+        // 时间范围内还有没显示的：加大 -n，或用 --older-than 往前翻
         "has_more": has_more,
         "messages": all_msgs,
     });
     if has_more {
-        out["next"] = next_page(&out["messages"], newer);
+        out["next"] = next_page(&out["messages"]);
     }
     // 会话列表里的时间比查到的最新一条晚很多，多半是漏了数据
     if allow_early_stop && !shards.is_empty() {
@@ -195,10 +176,6 @@ pub(crate) fn whole_seconds_end(msgs: &[Value], n: usize) -> usize {
     n + msgs[n..].iter().take_while(|m| &m["timestamp"] == last).count()
 }
 
-/// 只给了 before_ts：向更新的方向翻页，取紧接着游标的那一页，而不是最新的一页。
-pub(crate) fn pages_newer(after_ts: Option<i64>, before_ts: Option<i64>) -> bool {
-    before_ts.is_some() && after_ts.is_none()
-}
 
 /// history 跨分片早停：堆已满 `needed` 且下一分片 max_ts 严格小于堆内最旧消息。
 ///
@@ -259,7 +236,7 @@ pub(crate) async fn history_of_all(
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
-    after_ts: Option<i64>,
+    older_than: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let needed = limit.max(1);
@@ -276,7 +253,7 @@ pub(crate) async fn history_of_all(
         sessions_queried += 1;
         // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
         let hist = history_of(
-            db, names, uname, needed, since, until, after_ts, None, msg_type,
+            db, names, uname, needed, since, until, older_than, msg_type,
         )
         .await?;
         if let Some(msgs) = hist["messages"].as_array() {
@@ -315,18 +292,16 @@ pub(crate) async fn history_of_all(
         "messages": paged,
     });
     if has_more {
-        out["next"] = next_page(&out["messages"], false);
+        out["next"] = next_page(&out["messages"]);
     }
     Ok(out)
 }
 
 /// 继续翻页要加的参数
-pub(crate) fn next_page(messages: &Value, newer: bool) -> Value {
-    let messages = messages.as_array().map(Vec::as_slice).unwrap_or_default();
-    match (newer, messages.first(), messages.last()) {
-        (false, Some(oldest), _) => json!(format!("--after {}", oldest["timestamp"])),
-        (true, _, Some(newest)) => json!(format!("--before {}", newest["timestamp"])),
-        _ => Value::Null,
+pub(crate) fn next_page(messages: &Value) -> Value {
+    match messages.as_array().and_then(|messages| messages.first()) {
+        Some(oldest) => json!(format!("--older-than {}", oldest["timestamp"])),
+        None => Value::Null,
     }
 }
 
@@ -436,7 +411,6 @@ pub(crate) fn query_messages(
         since,
         until,
         None,
-        None,
         msg_type,
         limit,
     )
@@ -451,10 +425,8 @@ pub(crate) fn query_messages_conn(
     group_nicknames: &HashMap<String, String>,
     since: Option<i64>,
     until: Option<i64>,
-    // create_time < after_ts（向更旧翻页）
-    after_ts: Option<i64>,
-    // create_time > before_ts（向更新翻页）
-    before_ts: Option<i64>,
+    // create_time < older_than（向更旧翻页）
+    older_than: Option<i64>,
     msg_type: Option<i64>,
     limit: usize,
 ) -> Result<Vec<Value>> {
@@ -470,13 +442,9 @@ pub(crate) fn query_messages_conn(
         clauses.push("create_time <= ?".into());
         params.push(Box::new(u));
     }
-    if let Some(a) = after_ts {
+    if let Some(a) = older_than {
         clauses.push("create_time < ?".into());
         params.push(Box::new(a));
-    }
-    if let Some(b) = before_ts {
-        clauses.push("create_time > ?".into());
-        params.push(Box::new(b));
     }
     if let Some(t) = msg_type {
         push_msg_type_filter(&mut clauses, &mut params, t);
@@ -487,11 +455,10 @@ pub(crate) fn query_messages_conn(
         format!("WHERE {}", clauses.join(" AND "))
     };
 
-    let dir = if pages_newer(after_ts, before_ts) { "ASC" } else { "DESC" };
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
                 message_content, WCDB_CT_message_content
-         FROM [{}] {} ORDER BY create_time {dir}, local_id {dir} LIMIT ?",
+         FROM [{}] {} ORDER BY create_time DESC, local_id DESC LIMIT ?",
         table, where_clause
     );
 

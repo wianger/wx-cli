@@ -21,10 +21,8 @@ pub enum Request {
         limit: usize,
         since: Option<i64>,
         until: Option<i64>,
-        /// 游标：create_time < after_ts（向更旧翻页，传上一页最旧一条的 timestamp）
-        after_ts: Option<i64>,
-        /// 游标：create_time > before_ts（向更新翻页）
-        before_ts: Option<i64>,
+        /// 游标：create_time < older_than（向更旧翻页，传上一页最旧一条的 timestamp）
+        older_than: Option<i64>,
         msg_type: Option<i64>,
     },
     Search {
