@@ -169,7 +169,9 @@ impl VerificationWindow {
                     ]
                     .iter()
                     .any(|message| error.to_string().contains(message)) => {}
-                Err(error) => return Err(error).context("无法读取验证窗口，窗口可能已被关闭"),
+                Err(error) => {
+                    return Err(error).context("无法读取验证窗口，窗口可能已被关闭。请重新运行 wx read");
+                }
             }
             std::thread::sleep(
                 deadline
@@ -177,14 +179,17 @@ impl VerificationWindow {
                     .min(POLL_INTERVAL),
             );
         }
-        bail!("等待正文出现超时。请在浏览器中查看微信的验证结果")
+        bail!("等待正文出现超时，已关闭验证窗口。请重新运行 wx read")
     }
 
     pub(super) fn close(mut self) -> Result<()> {
         let only_article = matches!(self.has_other_pages(), Ok(false));
         self.connection
             .call("Target.closeTarget", json!({"targetId": self.target}), None)?;
-        if only_article && !matches!(self.has_other_pages(), Ok(true)) {
+        if !only_article || matches!(self.has_other_pages(), Ok(true)) {
+            // 用户在这个浏览器里另开了网页，留给用户自己关。
+            self.process = None;
+        } else {
             let _ = self.connection.call("Browser.close", json!({}), None);
             if let Some(mut process) = self.process.take() {
                 let deadline = Instant::now() + Duration::from_secs(3);
@@ -195,8 +200,6 @@ impl VerificationWindow {
                     // 释放仍被本次专用实例占用的资料目录，让下一篇可以继续读取。
                     process.kill()?;
                     process.wait()?;
-                } else {
-                    self.process = Some(process);
                 }
             }
         }
@@ -215,11 +218,17 @@ impl VerificationWindow {
 }
 
 impl Drop for VerificationWindow {
+    /// 没读成（超时、窗口被关、没有正文、输出失败）就关掉本次启动的浏览器，
+    /// 否则它会占着资料目录，下一次 wx read 打不开浏览器。
     fn drop(&mut self) {
         if let Some(mut process) = self.process.take() {
-            std::thread::spawn(move || {
-                let _ = process.wait();
-            });
+            let _ = self.connection.call("Browser.close", json!({}), None);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while matches!(process.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = process.kill();
+            let _ = process.wait();
         }
     }
 }
