@@ -1,14 +1,31 @@
 //! 默认输出给人和 AI 读的纯文本，每条一行；`--json` 输出完整数据
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::Value;
+use std::path::Path;
 
 pub fn print(data: &Value, json: bool) -> Result<()> {
+    warn(data);
+    print!("{}", render(data, json)?);
+    Ok(())
+}
+
+/// 存成文件（PowerShell 的 `>` 会弄乱中文）。警告和翻页提示照样显示在屏幕上。
+pub fn save(data: &Value, json: bool, path: &Path) -> Result<()> {
+    std::fs::write(path, render(data, json)?)
+        .with_context(|| format!("写入失败：{}", path.display()))?;
+    warn(data);
+    if let Some(next) = data["next"].as_str() {
+        eprintln!("[wx] 还有没保存的，继续看加 {next}");
+    }
+    println!("已保存到 {}", path.display());
+    Ok(())
+}
+
+fn warn(data: &Value) {
     if let Some(warning) = data["warning"].as_str() {
         eprintln!("[wx] 警告：{}", warning);
     }
-    print!("{}", render(data, json)?);
-    Ok(())
 }
 
 pub fn render(data: &Value, json: bool) -> Result<String> {

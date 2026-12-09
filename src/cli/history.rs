@@ -1,7 +1,7 @@
 use super::output;
 use super::transport;
 use crate::ipc::Request;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 
@@ -33,9 +33,7 @@ pub fn cmd_history(
     };
     let resp = transport::send(req)?;
     match file {
-        // PowerShell 的 `>` 会弄乱中文，所以自己写文件
-        Some(path) => std::fs::write(&path, output::render(&resp.data, json)?)
-            .with_context(|| format!("写入失败：{}", path.display())),
+        Some(path) => output::save(&resp.data, json, &path),
         None => output::print(&resp.data, json),
     }
 }
