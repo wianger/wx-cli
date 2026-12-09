@@ -47,7 +47,7 @@ pub enum Request {
     },
     Favorites {
         limit: usize,
-        /// 类型过滤：1=文本,2=图片,5=文章,19=名片,20=视频
+        /// 类型过滤：1=文本,2=图片,4=视频,5=文章,8=文件,14=聊天记录,18=笔记
         fav_type: Option<i64>,
         /// 内容关键词搜索
         query: Option<String>,

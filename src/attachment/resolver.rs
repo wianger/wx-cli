@@ -21,8 +21,7 @@ use std::path::{Path, PathBuf};
 
 use super::AttachmentId;
 
-/// 仅 schema lookup（不去找本地 .dat）。
-/// 用于 `wx attachments` 列表时填 `md5` 字段——文件可能根本不在本地。
+/// 只查数据库里记的 md5，不去找本地 .dat：文件可能根本不在本地。
 #[derive(Debug, Clone)]
 pub struct AttachmentMetadata {
     pub md5: String,

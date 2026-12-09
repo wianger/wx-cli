@@ -8,7 +8,7 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#安装)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](https://www.rust-lang.org)
 
-会话 · 聊天记录 · 搜索 · 联系人 · 群成员 · 群昵称 · 收藏
+会话 · 聊天记录 · 搜索 · 联系人 · 群成员 · 收藏 · 朋友圈 · 公众号文章 · 图片和语音导出
 
 </div>
 
@@ -218,14 +218,14 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 群聊里的 `last_sender` 和 `sender` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages`，在群聊上下文里还会附带稳定身份三件套：
+`history` / `search` / `new-messages` 的每条消息都带 `is_self`，群聊里的消息还带另外三个身份字段：
 
 - `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
 - `is_self`：是不是本机账号发的；`null` 表示无法确定。自己发的消息显示你的微信名，判断是不是你发的要看它，不要看显示名
 - `sender_contact_display`：通讯录里的显示名（备注 > 昵称 > wxid 兜底）
 - `sender_group_nickname`：群名片本身（同 `sender` 的来源，方便机器读取时不必再解析）
 
-解析不到 wxid 时（id2u 没命中且老格式 `wxid_xxx:\n...` 前缀也不存在）这三字段不会输出，避免伪造空字段污染下游过滤。
+解析不到发送者 wxid 时（id2u 没命中，老格式 `wxid_xxx:\n...` 前缀也不存在），这三个字段不输出，免得用空值误导下游过滤。
 
 有消息分片缺密钥，或查到的消息明显比会话列表旧时，结果里会带 `warning`（同时显示在 stderr），说明原因和要运行的命令。
 
@@ -315,7 +315,7 @@ wx members "AI交流群"        # 群成员列表
 
 ```bash
 wx favorites                          # 全部收藏
-wx favorites --type image             # 按类型筛选（text/image/article/card/video）
+wx favorites --type image             # 按类型筛选（text/image/video/article/file/chat/note）
 wx favorites --query "关键词"         # 搜索收藏内容
 ```
 
@@ -342,7 +342,7 @@ wx daemon logs
 ## 架构
 
 ```
-wx (CLI) ──Unix socket──▶ wx-daemon (后台进程)
+wx (CLI) ──Unix socket / Windows 命名管道──▶ wx-daemon (后台进程)
                               │
                     ┌─────────┴──────────┐
             SQLCipher              联系人缓存
@@ -353,7 +353,7 @@ wx (CLI) ──Unix socket──▶ wx-daemon (后台进程)
 ~/.wx-cli/
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥
-├── daemon.sock       # Unix socket
+├── daemon.sock       # Unix socket（Windows 用命名管道，没有这个文件）
 └── daemon.log
 ```
 
