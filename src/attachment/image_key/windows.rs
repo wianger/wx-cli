@@ -79,7 +79,7 @@ fn derive_key_for_paths(attach_dir: &std::path::Path, wxid: &str) -> Result<Imag
 
     let aes_key = scan_wechat_processes(|process| scan_memory_for_key(process, &templates))?
         .context(
-            "微信内存里现在没有图片密钥。请先在电脑微信里点开一张图片看大图，\
+            "微信内存里现在没有图片密钥。请确认电脑微信已登录，在微信里点开一张图片看大图，\
              再运行 wx extract（找到一次后会保存，以后不用）",
         )?;
 
