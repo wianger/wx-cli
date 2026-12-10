@@ -223,7 +223,6 @@ pub fn is_critical_missing_db(rel: &str) -> bool {
         n.as_str(),
         "session/session.db"
             | "contact/contact.db"
-            | "message/message_fts.db"
             | "message/media_0.db"
     ) || n.starts_with("message/biz_message_")
 }
@@ -664,7 +663,8 @@ mod tests {
     fn critical_missing_vs_optional() {
         assert!(is_critical_missing_db("message/message_1.db"));
         assert!(is_critical_missing_db("session/session.db"));
-        assert!(is_critical_missing_db("message/message_fts.db"));
+        // 没有全文索引也能搜，只是慢
+        assert!(!is_critical_missing_db("message/message_fts.db"));
         assert!(!is_critical_missing_db("migrate/unspportmsg.db"));
         assert!(!is_critical_missing_db("solitaire/solitaire.db"));
     }

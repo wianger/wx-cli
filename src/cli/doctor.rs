@@ -78,10 +78,11 @@ fn run_checks() -> Vec<Check> {
     let wechat_pid = find_wechat_pid();
     out.push(Check {
         name: "WeChat 进程".into(),
-        ok: wechat_pid.is_some(),
+        // 只有提取密钥（init）和 Windows 第一次导出图片需要微信开着，平时不算失败
+        ok: true,
         detail: wechat_pid
             .map(|p| format!("PID {p}"))
-            .unwrap_or_else(|| "当前环境未检测到微信进程".into()),
+            .unwrap_or_else(|| "未运行（查询不受影响；wx init 和第一次导出图片时需要）".into()),
         fix: Some(
             "请先登录并保持微信运行；如果微信已经打开，说明当前环境（如沙箱）看不到它，\
              请在普通终端里运行"
@@ -284,7 +285,8 @@ fn run_checks() -> Vec<Check> {
         let fts = keys.get("message/message_fts.db");
         out.push(Check {
             name: "message_fts 密钥".into(),
-            ok: fts.is_some(),
+            // 没有也能搜，只是慢一些
+            ok: true,
             detail: if fts.is_some() {
                 "已配置（search 可走 FTS）".into()
             } else {
