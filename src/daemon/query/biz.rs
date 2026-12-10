@@ -65,7 +65,12 @@ pub(crate) fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &
 
 /// 标签里的文字（去掉 CDATA、解开 HTML 转义）；空的算没有
 pub(crate) fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
-    let text = display_text(extract_xml_text(xml, tag)?);
+    let raw = extract_xml_text(xml, tag)?;
+    // CDATA 里是原样文字，不再去转义
+    let text = match raw.strip_prefix("<![CDATA[").and_then(|s| s.strip_suffix("]]>")) {
+        Some(inner) => inner.to_string(),
+        None => unescape_html(&raw),
+    };
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
 }
@@ -298,6 +303,12 @@ mod biz_tests {
         let url = result.unwrap();
         assert!(url.starts_with("http://mp.weixin.qq.com"));
         assert!(!url.contains("CDATA"));
+    }
+
+    #[test]
+    fn extract_cdata_keeps_cdata_text_as_is() {
+        assert_eq!(extract_cdata("<title><![CDATA[a &lt; b]]></title>", "title"), Some("a &lt; b".into()));
+        assert_eq!(extract_cdata("<title>a &lt; b</title>", "title"), Some("a < b".into()));
     }
 
     #[test]

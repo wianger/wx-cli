@@ -223,8 +223,13 @@ impl VerificationWindow {
 
 impl Drop for VerificationWindow {
     /// 没读成（超时、窗口被关、没有正文、输出失败）就关掉本次启动的浏览器，
-    /// 否则它会占着资料目录，下一次 wx read 打不开浏览器。
+    /// 否则它会占着资料目录，下一次 wx read 打不开浏览器。用户另开了网页时只关文章页。
     fn drop(&mut self) {
+        if self.process.is_some() && matches!(self.has_other_pages(), Ok(true)) {
+            // 用户在这个浏览器里另开了网页：只关文章这一页，浏览器留给用户
+            let _ = self.connection.call("Target.closeTarget", json!({"targetId": self.target}), None);
+            self.process = None;
+        }
         if let Some(mut process) = self.process.take() {
             let _ = self.connection.call("Browser.close", json!({}), None);
             let deadline = Instant::now() + Duration::from_secs(3);
