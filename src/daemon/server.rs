@@ -6,6 +6,9 @@ use super::db::Db;
 use super::query::Names;
 use crate::ipc::{Request, Response};
 
+/// 启动时的 exe_stamp：之后 wx 被替换了，命令行据此认出 daemon 是旧程序
+pub static EXE_STAMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// 启动 IPC server（Unix socket / Windows named pipe）
 pub async fn serve(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
     #[cfg(unix)]
@@ -149,7 +152,13 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
 
     // 不用等联系人重新加载：ping 只有 2 秒，超时会被当成 daemon 没在运行而再启动一个
     match req {
-        Ping => return Response::ok(serde_json::json!({ "pong": true, "pid": std::process::id() })),
+        Ping => {
+            return Response::ok(serde_json::json!({
+                "pong": true,
+                "pid": std::process::id(),
+                "exe": EXE_STAMP.get().map_or("", String::as_str),
+            }))
+        }
         Shutdown => return Response::ok(serde_json::json!({ "stopping": true })),
         _ => {}
     }

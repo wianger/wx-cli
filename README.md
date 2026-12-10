@@ -79,8 +79,11 @@ cargo build --release --locked
 ```bash
 git pull
 cargo build --release --locked
+wx daemon stop   # 后台 daemon 占着旧程序，不停掉就覆盖不了
 cp target/release/wx ~/.local/bin/wx
 ```
+
+换了新程序后，下一次查询发现后台 daemon 还是旧程序，会自动重启它。
 
 <details>
 <summary>其他方式（需仓库权限 / 发布配置）</summary>

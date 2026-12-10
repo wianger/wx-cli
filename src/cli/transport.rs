@@ -8,30 +8,51 @@ use crate::ipc::{Request, Response};
 const STARTUP_TIMEOUT_SECS: u64 = 15;
 const STOP_TIMEOUT_SECS: u64 = 5;
 
-/// 检查 daemon 是否存活
-pub fn is_alive() -> bool {
-    #[cfg(unix)]
-    {
-        ping_unix().unwrap_or(false)
-    }
-    #[cfg(windows)]
-    {
-        ping_windows().unwrap_or(false)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        false
-    }
+/// 本程序文件的版本、大小和修改时间。只替换了 wx 而没改版本号，也能认出 daemon 是旧程序
+pub fn exe_stamp() -> String {
+    let Ok(meta) = std::env::current_exe().and_then(std::fs::metadata) else {
+        return String::new();
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{} {} {}", env!("CARGO_PKG_VERSION"), meta.len(), modified)
 }
 
-/// 确保 daemon 运行，必要时自动启动
+/// daemon 在运行时返回它启动时的 exe_stamp
+fn ping() -> Option<String> {
+    #[cfg(unix)]
+    let resp = ping_unix();
+    #[cfg(windows)]
+    let resp = ping_windows();
+    #[cfg(not(any(unix, windows)))]
+    let resp: Result<Response> = Err(anyhow::anyhow!("不支持当前平台"));
+    let resp = resp.ok()?;
+    (resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true))
+        .then(|| resp.data["exe"].as_str().unwrap_or_default().to_string())
+}
+
+/// 检查 daemon 是否存活
+pub fn is_alive() -> bool {
+    ping().is_some()
+}
+
+/// 确保 daemon 运行，必要时自动启动；wx 升级或替换过就换掉旧的 daemon
 pub fn ensure_daemon() -> Result<()> {
-    if is_alive() {
-        return Ok(());
+    match ping() {
+        None => eprintln!("启动 wx-daemon..."),
+        Some(stamp) => {
+            let own = exe_stamp();
+            if own.is_empty() || stamp == own {
+                return Ok(());
+            }
+            eprintln!("wx 已更新，重启 wx-daemon...");
+            stop_daemon()?;
+        }
     }
-    eprintln!("启动 wx-daemon...");
-    start_daemon()?;
-    Ok(())
+    start_daemon()
 }
 
 /// 停止 daemon（如果正在运行），等它退出后返回
@@ -137,12 +158,9 @@ fn disinherit_std_handles() {
 }
 
 #[cfg(unix)]
-fn ping_unix() -> Result<bool> {
+fn ping_unix() -> Result<Response> {
     use std::os::unix::net::UnixStream;
     let sock_path = config::sock_path();
-    if !sock_path.exists() {
-        return Ok(false);
-    }
     let mut stream = UnixStream::connect(&sock_path)?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
     stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
@@ -154,12 +172,11 @@ fn ping_unix() -> Result<bool> {
     let mut reader = BufReader::new(&stream);
     reader.read_line(&mut line)?;
 
-    let resp: Response = serde_json::from_str(&line)?;
-    Ok(resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true))
+    Ok(serde_json::from_str(&line)?)
 }
 
 #[cfg(windows)]
-fn ping_windows() -> Result<bool> {
+fn ping_windows() -> Result<Response> {
     use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
 
     let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;
@@ -172,8 +189,7 @@ fn ping_windows() -> Result<bool> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
 
-    let resp: Response = serde_json::from_str(&line)?;
-    Ok(resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true))
+    Ok(serde_json::from_str(&line)?)
 }
 
 /// 向 daemon 发送请求并返回响应

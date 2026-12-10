@@ -56,6 +56,7 @@ pub fn run() {
 }
 
 async fn async_run() -> Result<()> {
+    server::EXE_STAMP.get_or_init(crate::cli::transport::exe_stamp);
     // 确保工作目录存在
     let cli_dir = config::cli_dir();
     tokio::fs::create_dir_all(&cli_dir).await?;
