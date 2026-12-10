@@ -139,11 +139,10 @@ pub async fn q_sns_notifications(
     Ok(json!({ "notifications": out, "total": total }))
 }
 
-// 朋友圈扫描的硬上限：单次查询最多解析这么多行 SnsTimeLine，
-// 防止用户传超大 limit 或者底层数据异常时把 daemon 卡住。
-// 当前账号 ~10k+ 帖子，5w 上限留足缓冲。
+/// 一次最多返回的朋友圈条数
 pub(crate) const SNS_MAX_LIMIT: usize = 10_000;
 
+/// 一次最多读的 SnsTimeLine 行数，防止数据异常时把 daemon 卡住
 pub(crate) const SNS_MAX_SCAN: usize = 50_000;
 
 /// 帖子里的图片和视频数（`<mediaList>/<media>`）
@@ -280,7 +279,7 @@ pub async fn q_sns_feed(
     // 真正作者只在 XML <username> 里。SQL 层 `user_name = ?` 会把这部分提前漏掉，
     // 让 parse_post_xml 的 fallback 失效。所以扫全表 → parse → 用 ParsedPost.author_username 过滤。
     // (createTime 也不是列，本来就要扫全表 parse XML 才能正确按时间排序。)
-    let (parsed, newest, capped): (Vec<ParsedPost>, i64, bool) = tokio::task::spawn_blocking(move || {
+    let (parsed, newest, capped, truncated) = tokio::task::spawn_blocking(move || {
         let sql = "SELECT tid, user_name, content FROM SnsTimeLine ORDER BY tid DESC";
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], |row| Ok((
@@ -311,8 +310,9 @@ pub async fn q_sns_feed(
         // tid DESC 不严格等于 createTime DESC（不同账号 tid 生成算法不同），
         // 所以要先收齐全部匹配的、按 create_time 排序，再 truncate —— 否则会丢帖。
         out.sort_by_key(|p| std::cmp::Reverse(p.create_time));
+        let truncated = out.len() > limit;
         out.truncate(limit);
-        Ok::<_, anyhow::Error>((out, newest, capped))
+        Ok::<_, anyhow::Error>((out, newest, capped, truncated))
     }).await??;
 
     let posts: Vec<Value> = parsed
@@ -320,29 +320,49 @@ pub async fn q_sns_feed(
         .map(|p| post_to_value(p, names))
         .collect();
     let total = posts.len();
-    // 微信只在打开朋友圈时下载，所以要说明本地的有多新
-    let newest_time = fmt_time(newest, "%Y-%m-%d %H:%M");
-    let mut out = json!({ "latest_local_post": newest_time, "posts": posts, "total": total });
-    let mut warnings = Vec::new();
-    if capped {
-        warnings.push(format!(
-            "只看了最近的 {SNS_MAX_SCAN} 条朋友圈，结果可能不完整，可以加 --user 或 --since 缩小范围"
-        ));
-    }
-    if jiff::Timestamp::now().as_second() - newest > STALE_SECS {
-        warnings.push(format!(
-            "本地最新的朋友圈是 {} 的，想看更新的要先在电脑微信里打开朋友圈翻一翻",
-            newest_time
-        ));
-    }
-    if !warnings.is_empty() {
-        out["warning"] = json!(warnings.join("；"));
+    let latest = (newest > 0).then(|| fmt_time(newest, "%Y-%m-%d %H:%M"));
+    let mut out = json!({
+        "latest_local_post": latest,
+        "posts": posts,
+        "total": total,
+        "truncated": truncated,
+    });
+    if let Some(warning) = feed_warning(newest, capped, jiff::Timestamp::now().as_second()) {
+        out["warning"] = json!(warning);
     }
     Ok(out)
 }
 
+/// 微信只在打开朋友圈时下载，所以要说明本地的有多新
+fn feed_warning(newest: i64, capped: bool, now: i64) -> Option<String> {
+    let mut warnings = Vec::new();
+    if capped {
+        warnings.push(format!("只看了最近的 {SNS_MAX_SCAN} 条朋友圈，更早的没有查"));
+    }
+    if newest <= 0 {
+        warnings.push("本地没有朋友圈，要先在电脑微信里打开朋友圈翻一翻".to_string());
+    } else if now - newest > STALE_SECS {
+        warnings.push(format!(
+            "本地最新的朋友圈是 {} 的，想看更新的要先在电脑微信里打开朋友圈翻一翻",
+            fmt_time(newest, "%Y-%m-%d %H:%M")
+        ));
+    }
+    (!warnings.is_empty()).then(|| warnings.join("；"))
+}
+
 #[cfg(test)]
 mod sns_tests {
+    #[test]
+    fn feed_warning_cases() {
+        let now = 1_800_000_000;
+        assert_eq!(feed_warning(now - 60, false, now), None);
+        let empty = feed_warning(0, false, now).unwrap();
+        assert!(empty.contains("本地没有朋友圈") && !empty.contains("1970"));
+        assert!(feed_warning(now - 3 * 86400, false, now).unwrap().contains("本地最新的朋友圈是"));
+        let capped = feed_warning(now - 60, true, now).unwrap();
+        assert!(capped.contains("更早的没有查") && !capped.contains("--user"));
+    }
+
     use super::*;
 
     fn make_post_xml(

@@ -38,7 +38,7 @@ npx skills add wianger/wx-cli -g
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
 - **毫秒级响应** — 后台 daemon 直接读取加密数据库，不在磁盘上留解密副本
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `new-messages` 被 `-n` 截断时带 `"truncated": true`
+- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `sns` / `new-messages` 被 `-n` 截断时带 `"truncated": true`
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---
@@ -250,7 +250,7 @@ wx sns --user "张三" --since 2026-04-01       # 只看某个人的
 wx sns --notifications                        # 别人给你的点赞和评论
 ```
 
-只有在电脑微信里刷到过的朋友圈才查得到。结果里的 `latest_local_post` 是本地最新一条的时间，超过一天会给出 `warning`。
+只有在电脑微信里刷到过的朋友圈才查得到。结果里的 `latest_local_post` 是本地最新一条的时间（本地没有朋友圈时为空），超过一天或本地没有时会给出 `warning`。
 
 ### 公众号文章
 
