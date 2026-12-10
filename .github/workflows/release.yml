@@ -1,6 +1,6 @@
 name: Release
 
-# 推送到 main 时，Cargo.toml 的版本号还没有发布过就自动发布；也可以手动打 v* 标签
+# 推送到 main 时先测试；Cargo.toml 的版本号还没有发布过就接着编译、发布。也可以手动打 v* 标签
 on:
   push:
     branches: [main]
@@ -43,12 +43,11 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
   test:
-    needs: version
-    if: needs.version.outputs.build == 'true'
     uses: ./.github/workflows/ci.yml
 
   build:
     needs: [version, test]
+    if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
