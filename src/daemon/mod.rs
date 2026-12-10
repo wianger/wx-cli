@@ -11,33 +11,11 @@ use std::sync::Arc;
 
 use crate::config;
 
-fn normalized_rel_key(rel_key: &str) -> String {
-    rel_key.replace('\\', "/")
-}
-
-pub(crate) fn is_msg_db_key(rel_key: &str) -> bool {
-    let rel_key = normalized_rel_key(rel_key);
-    rel_key.starts_with("message/message_")
-        && rel_key.ends_with(".db")
-        && !rel_key.contains("_fts")
-        && !rel_key.contains("_resource")
-}
-
-pub(crate) fn is_biz_msg_db_key(rel_key: &str) -> bool {
-    let rel_key = normalized_rel_key(rel_key);
-    rel_key.starts_with("message/biz_message_")
-        && rel_key.ends_with(".db")
-        && !rel_key.contains("_fts")
-        && !rel_key.contains("_resource")
-}
-
-pub(crate) fn collect_db_keys(
-    all_keys: &HashMap<String, String>,
-    predicate: fn(&str) -> bool,
-) -> Vec<String> {
+/// 密钥里属于某一类分片（`meta::MESSAGE_SHARD` / `meta::BIZ_SHARD`）的数据库
+fn collect_db_keys(all_keys: &HashMap<String, String>, prefix: &str) -> Vec<String> {
     let mut keys: Vec<String> = all_keys
         .keys()
-        .filter(|k| predicate(k))
+        .filter(|k| meta::is_shard_key(k, prefix))
         .cloned()
         .collect();
     keys.sort();
@@ -82,8 +60,8 @@ async fn async_run() -> Result<()> {
     let db = Arc::new(db::Db::new(cfg.db_dir.clone(), all_keys.clone()));
 
     // 收集消息 DB 列表
-    let msg_db_keys = collect_db_keys(&all_keys, is_msg_db_key);
-    let biz_msg_db_keys = collect_db_keys(&all_keys, is_biz_msg_db_key);
+    let msg_db_keys = collect_db_keys(&all_keys, meta::MESSAGE_SHARD);
+    let biz_msg_db_keys = collect_db_keys(&all_keys, meta::BIZ_SHARD);
 
     // 预热：加载联系人 + 解密 session.db
     eprintln!("[daemon] 预热...");
@@ -138,29 +116,4 @@ fn cleanup_and_exit() -> ! {
 
 fn cleanup_ipc_files() {
     let _ = std::fs::remove_file(config::sock_path());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{is_biz_msg_db_key, is_msg_db_key};
-
-    #[test]
-    fn message_db_key_filter_ignores_biz_and_auxiliary_files() {
-        assert!(is_msg_db_key("message/message_0.db"));
-        assert!(is_msg_db_key("message\\message_12.db"));
-        assert!(!is_msg_db_key("message/biz_message_0.db"));
-        assert!(!is_msg_db_key("message/message_0.db-wal"));
-        assert!(!is_msg_db_key("message/message_0_fts.db"));
-        assert!(!is_msg_db_key("message/message_0_resource.db"));
-    }
-
-    #[test]
-    fn biz_message_db_key_filter_matches_only_biz_shards() {
-        assert!(is_biz_msg_db_key("message/biz_message_0.db"));
-        assert!(is_biz_msg_db_key("message\\biz_message_3.db"));
-        assert!(!is_biz_msg_db_key("message/message_0.db"));
-        assert!(!is_biz_msg_db_key("message/biz_message_0.db-wal"));
-        assert!(!is_biz_msg_db_key("message/biz_message_0_fts.db"));
-        assert!(!is_biz_msg_db_key("message/biz_message_0_resource.db"));
-    }
 }

@@ -21,13 +21,8 @@ use std::path::{Path, PathBuf};
 
 use super::AttachmentId;
 
-/// 只查数据库里记的 md5，不去找本地 .dat：文件可能根本不在本地。
-#[derive(Debug, Clone)]
-pub struct AttachmentMetadata {
-    pub md5: String,
-}
-
 /// 用 `(chat, local_id)` 查 message_resource.db 拿 file md5。
+/// 只查数据库里记的 md5，不去找本地 .dat：文件可能根本不在本地。
 ///
 /// `conn` 是 `message_resource.db` 的连接。
 /// 同步函数 — caller 在 `spawn_blocking` 里跑。
@@ -37,7 +32,7 @@ pub fn lookup_md5_blocking(
     local_id: i64,
     create_time: i64,
     msg_local_type_lo32: i64,
-) -> Result<Option<AttachmentMetadata>> {
+) -> Result<Option<String>> {
     // 1) ChatName2Id: user_name -> rowid
     let chat_id: Option<i64> = conn
         .query_row(
@@ -70,7 +65,7 @@ pub fn lookup_md5_blocking(
     let Some(blob) = packed else {
         return Ok(None);
     };
-    Ok(extract_md5_from_packed_info(&blob).map(|md5| AttachmentMetadata { md5 }))
+    Ok(extract_md5_from_packed_info(&blob))
 }
 
 /// 从 `MessageResourceInfo.packed_info` (protobuf) 提取 32 字节 ASCII hex md5。
@@ -192,10 +187,10 @@ fn three_month_candidates(unix_ts: i64) -> Vec<String> {
 
 /// 找到图片消息对应的本地 .dat 文件。`base` 是账号目录 `xwechat_files/<wxid>`。
 pub fn find_image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<PathBuf> {
-    let meta = lookup_md5_blocking(conn, &id.chat, id.local_id, id.create_time, 3)?
+    let md5 = lookup_md5_blocking(conn, &id.chat, id.local_id, id.create_time, 3)?
         .context("微信的资源库里没有这张图")?;
     let attach_root = base.join("msg").join("attach");
-    find_dat_file(&attach_root, &id.chat, &meta.md5, id.create_time)
+    find_dat_file(&attach_root, &id.chat, &md5, id.create_time)
         .context("本地没有这张图，可能还没在微信里点开过，或已被清理")
 }
 
@@ -306,8 +301,8 @@ mod tests {
             .unwrap();
         let other = lookup_md5_blocking(&conn, "room@chatroom", 7, 1500, 3).unwrap();
         assert!(other.is_none());
-        assert_eq!(old.md5, "11111111111111111111111111111111");
-        assert_eq!(new.md5, "22222222222222222222222222222222");
+        assert_eq!(old, "11111111111111111111111111111111");
+        assert_eq!(new, "22222222222222222222222222222222");
     }
 
     #[test]

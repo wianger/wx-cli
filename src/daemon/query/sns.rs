@@ -13,7 +13,7 @@ pub async fn q_sns_notifications(
 ) -> Result<Value> {
     let conn = db.open_required("sns/sns.db").await?;
 
-    type Row = (i64, i64, i64, i64, String, String, String);
+    type Row = (i64, i64, String, String, String);
     let rows: Vec<Row> = tokio::task::spawn_blocking(move || {
         let mut clauses: Vec<&str> = Vec::new();
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -31,7 +31,7 @@ pub async fn q_sns_notifications(
             format!("WHERE {}", clauses.join(" AND "))
         };
         let sql = format!(
-            "SELECT local_id, create_time, type, feed_id, from_username, from_nickname, content
+            "SELECT create_time, feed_id, from_username, from_nickname, content
              FROM SnsMessage_tmp3 {} ORDER BY create_time DESC LIMIT ?",
             where_clause
         );
@@ -43,12 +43,10 @@ pub async fn q_sns_notifications(
             .query_map(params_ref.as_slice(), |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2).unwrap_or(0),
-                    row.get::<_, i64>(3).unwrap_or(0),
+                    row.get::<_, i64>(1).unwrap_or(0),
+                    row.get::<_, String>(2).unwrap_or_default(),
+                    row.get::<_, String>(3).unwrap_or_default(),
                     row.get::<_, String>(4).unwrap_or_default(),
-                    row.get::<_, String>(5).unwrap_or_default(),
-                    row.get::<_, String>(6).unwrap_or_default(),
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -58,26 +56,25 @@ pub async fn q_sns_notifications(
 
     // 一次性取出涉及的 feed 原帖，避免 N+1 查询
     let feed_ids: Vec<i64> = {
-        let mut v: Vec<i64> = rows.iter().map(|r| r.3).collect();
+        let mut v: Vec<i64> = rows.iter().map(|r| r.1).collect();
         v.sort_unstable();
         v.dedup();
         v
     };
     let conn = db.open_required("sns/sns.db").await?;
-    let feed_ids_clone = feed_ids.clone();
     let feeds: HashMap<i64, (String, String)> = tokio::task::spawn_blocking(move || {
-        if feed_ids_clone.is_empty() {
+        if feed_ids.is_empty() {
             return Ok::<_, anyhow::Error>(HashMap::new());
         }
         let placeholders = std::iter::repeat("?")
-            .take(feed_ids_clone.len())
+            .take(feed_ids.len())
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
             "SELECT tid, user_name, content FROM SnsTimeLine WHERE tid IN ({})",
             placeholders
         );
-        let params: Vec<&dyn rusqlite::types::ToSql> = feed_ids_clone
+        let params: Vec<&dyn rusqlite::types::ToSql> = feed_ids
             .iter()
             .map(|id| id as &dyn rusqlite::types::ToSql)
             .collect();
@@ -105,7 +102,7 @@ pub async fn q_sns_notifications(
     .await??;
 
     let mut out = Vec::with_capacity(rows.len());
-    for (_local_id, ct, _typ, fid, from_u, from_nick, content) in rows {
+    for (ct, fid, from_u, from_nick, content) in rows {
         let kind = if content.trim().is_empty() {
             "like"
         } else {

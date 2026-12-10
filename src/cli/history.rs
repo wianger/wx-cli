@@ -11,25 +11,20 @@ pub fn cmd_history(
     since: Option<String>,
     until: Option<String>,
     older_than: Option<String>,
-    msg_type: Option<String>,
+    msg_type: Option<i64>,
     file: Option<std::path::PathBuf>,
     json: bool,
 ) -> Result<()> {
     let since_ts = since.as_deref().map(parse_time).transpose()?;
     let until_ts = until.as_deref().map(parse_time_end).transpose()?;
     let older_than = older_than.as_deref().map(parse_time_or_unix).transpose()?;
-    let type_val = match msg_type.as_deref() {
-        Some(s) => Some(parse_msg_type_required(s)?),
-        None => None,
-    };
-
     let req = Request::History {
         chat,
         limit,
         since: since_ts,
         until: until_ts,
         older_than,
-        msg_type: type_val,
+        msg_type,
     };
     let resp = transport::send(req)?;
     match file {

@@ -1,62 +1,60 @@
 use anyhow::{bail, Context, Result};
 use serde_json::json;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::config;
 use crate::scanner::{self, KeyEntry, ScanOptions};
 
 pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
-    // 查找 config.json
     let config_path = config::config_path();
+    // 已有的 config.json；保存时保留其中别的设置
+    let mut cfg: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&config_path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default();
+    let configured = cfg.get("db_dir").and_then(|v| v.as_str()).filter(|dir| !dir.is_empty());
 
     // 检查是否已初始化
-    if !force && config_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&config_path) {
-            if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&content) {
-                let db_dir = cfg.get("db_dir").and_then(|v| v.as_str()).unwrap_or("");
-                let keys_path = config::keys_path();
-                if !db_dir.is_empty()
-                    && Path::new(db_dir).exists()
-                    && keys_path.exists()
-                {
-                    println!("已初始化，数据目录: {}", db_dir);
-                    println!("如需重新扫描密钥，使用 --force");
-                    // 仍检查磁盘上是否有未收录的分片
-                    if let Ok(existing) = load_existing_entries(&keys_path, Path::new(db_dir)) {
-                        let missing: Vec<String> =
-                            scanner::list_missing_encrypted_dbs(Path::new(db_dir), &existing)
-                                .into_iter()
-                                .map(|m| m.rel)
-                                .collect();
-                        if !missing.is_empty() {
-                            let critical: Vec<_> = missing
-                                .iter()
-                                .filter(|n| scanner::is_critical_missing_db(n))
-                                .collect();
-                            println!(
-                                "[wx] 警告：磁盘上仍有 {} 个加密 DB 没有密钥（关键 {} 个，例如 {}）。\n\
-                                 运行 {} 重新提取，并在等待期间打开对应聊天以触发冷分片解密。",
-                                missing.len(),
-                                critical.len(),
-                                critical
-                                    .first()
-                                    .copied()
-                                    .or(missing.first())
-                                    .map(|s| s.as_str())
-                                    .unwrap_or(""),
-                                config::RECOMMENDED_KEY_EXTRACT
-                            );
-                        }
+    if !force {
+        if let Some(db_dir) = configured {
+            let keys_path = config::keys_path();
+            if Path::new(db_dir).exists() && keys_path.exists() {
+                println!("已初始化，数据目录: {}", db_dir);
+                println!("如需重新扫描密钥，使用 --force");
+                // 仍检查磁盘上是否有未收录的分片
+                if let Ok(existing) = load_existing_entries(&keys_path, Path::new(db_dir)) {
+                    let missing: Vec<String> =
+                        scanner::list_missing_encrypted_dbs(Path::new(db_dir), &existing)
+                            .into_iter()
+                            .map(|m| m.rel)
+                            .collect();
+                    if !missing.is_empty() {
+                        let critical: Vec<_> = missing
+                            .iter()
+                            .filter(|n| scanner::is_critical_missing_db(n))
+                            .collect();
+                        println!(
+                            "[wx] 警告：磁盘上仍有 {} 个加密 DB 没有密钥（关键 {} 个，例如 {}）。\n\
+                             运行 {} 重新提取，并在等待期间打开对应聊天以触发冷分片解密。",
+                            missing.len(),
+                            critical.len(),
+                            critical
+                                .first()
+                                .copied()
+                                .or(missing.first())
+                                .map(|s| s.as_str())
+                                .unwrap_or(""),
+                            config::RECOMMENDED_KEY_EXTRACT
+                        );
                     }
-                    return Ok(());
                 }
+                return Ok(());
             }
         }
     }
 
     // Step 1: 解析 db_dir —— 已有有效配置时优先沿用，避免多账号下 auto-detect 切错库。
-    let db_dir = resolve_db_dir(&config_path)?;
+    let db_dir = resolve_db_dir(configured.map(PathBuf::from))?;
     println!("数据目录: {}", db_dir.display());
 
     // 读取已有密钥（验证仍有效的保留，避免 force 扫描不全时丢 key）
@@ -163,16 +161,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     }
 
     // Step 4: 保存 config.json
-    let mut cfg = HashMap::new();
-    if config_path.exists() {
-        if let Ok(c) = std::fs::read_to_string(&config_path) {
-            if let Ok(v) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&c) {
-                for (k, val) in v {
-                    cfg.insert(k, val);
-                }
-            }
-        }
-    }
     cfg.insert("db_dir".into(), json!(db_dir.to_string_lossy()));
 
     std::fs::write(&config_path, serde_json::to_string_pretty(&cfg)?)
@@ -201,30 +189,22 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
 ///
 /// 多账号场景下，`auto_detect` 按 mtime 选最新目录可能切到闲置号，
 /// 导致 force 提取时已有密钥全部校验失败、用户误以为密钥丢了。
-fn resolve_db_dir(config_path: &Path) -> Result<PathBuf> {
-    if config_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(config_path) {
-            if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&content) {
-                if let Some(dir) = cfg.get("db_dir").and_then(|v| v.as_str()) {
-                    let p = PathBuf::from(dir);
-                    if !dir.is_empty() && p.is_dir()
-                    {
-                        // 若磁盘上另有更新的账号目录，仅提示，不擅自切换
-                        if let Some(detected) = config::auto_detect_db_dir() {
-                            if detected != p {
-                                eprintln!(
-                                    "[wx] 提示：检测到更新的微信数据目录 {}，\n\
-                                     当前仍使用已配置的 {}。\n\
-                                     若要切换账号，请编辑 config.json 的 db_dir 后重新 init。",
-                                    detected.display(),
-                                    p.display()
-                                );
-                            }
-                        }
-                        return Ok(p);
-                    }
+fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(p) = configured {
+        if p.is_dir() {
+            // 若磁盘上另有更新的账号目录，仅提示，不擅自切换
+            if let Some(detected) = config::auto_detect_db_dir() {
+                if detected != p {
+                    eprintln!(
+                        "[wx] 提示：检测到更新的微信数据目录 {}，\n\
+                         当前仍使用已配置的 {}。\n\
+                         若要切换账号，请编辑 config.json 的 db_dir 后重新 init。",
+                        detected.display(),
+                        p.display()
+                    );
                 }
             }
+            return Ok(p);
         }
     }
     println!("检测微信数据目录...");

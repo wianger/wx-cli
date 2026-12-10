@@ -54,6 +54,14 @@ pub fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) ->
     unknown
 }
 
+/// 密钥里的 `message/<文件名>`（Windows 上可能是反斜杠）是不是这一类分片
+pub fn is_shard_key(rel_key: &str, prefix: &str) -> bool {
+    rel_key
+        .replace('\\', "/")
+        .strip_prefix("message/")
+        .is_some_and(|name| is_shard(name, prefix))
+}
+
 fn is_shard(file_name: &str, prefix: &str) -> bool {
     file_name
         .strip_prefix(prefix)
@@ -85,6 +93,21 @@ mod tests {
         assert!(!is_shard("message_.db", MESSAGE_SHARD));
         assert!(!is_shard("session.db", MESSAGE_SHARD));
         assert!(!is_shard("message_0.db.bak", MESSAGE_SHARD));
+    }
+
+    #[test]
+    fn shard_key_filter_matches_only_its_kind() {
+        assert!(is_shard_key("message/message_0.db", MESSAGE_SHARD));
+        assert!(is_shard_key("message\\message_12.db", MESSAGE_SHARD));
+        assert!(!is_shard_key("message/biz_message_0.db", MESSAGE_SHARD));
+        assert!(!is_shard_key("message/message_0.db-wal", MESSAGE_SHARD));
+        assert!(!is_shard_key("message/message_0_fts.db", MESSAGE_SHARD));
+        assert!(!is_shard_key("message/message_0_resource.db", MESSAGE_SHARD));
+        assert!(!is_shard_key("message_0.db", MESSAGE_SHARD));
+        assert!(is_shard_key("message/biz_message_0.db", BIZ_SHARD));
+        assert!(is_shard_key("message\\biz_message_3.db", BIZ_SHARD));
+        assert!(!is_shard_key("message/message_0.db", BIZ_SHARD));
+        assert!(!is_shard_key("message/biz_message_0_fts.db", BIZ_SHARD));
     }
 
     #[test]

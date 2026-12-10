@@ -21,14 +21,6 @@ pub mod watch;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-/// Clap `value_parser` for `--type`: must accept every slug/`type_id` and numeric codes
-/// that `history::parse_msg_type` knows — closed string lists reject agent round-trips.
-fn clap_parse_msg_type(s: &str) -> std::result::Result<String, String> {
-    history::parse_msg_type_required(s)
-        .map(|_| s.to_string())
-        .map_err(|e| e.to_string())
-}
-
 const MSG_TYPE_HELP: &str = "消息类型过滤 [text|image|voice|video|card|sticker|location|link|file|appmsg|call|system|revoke|数字code]";
 
 /// wx — 微信本地数据 CLI
@@ -93,8 +85,8 @@ enum Commands {
         /// 翻页：只看比这个时间更旧的消息（Unix 秒或日期；没显示完时会提示怎么加）
         #[arg(long)]
         older_than: Option<String>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
+        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
+        msg_type: Option<i64>,
         /// 存成文件，不显示在屏幕上
         #[arg(short = 'o', long)]
         output: Option<std::path::PathBuf>,
@@ -118,8 +110,8 @@ enum Commands {
         /// 结束时间 YYYY-MM-DD
         #[arg(long)]
         until: Option<String>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = clap_parse_msg_type)]
-        msg_type: Option<String>,
+        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
+        msg_type: Option<i64>,
         /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
@@ -389,7 +381,7 @@ mod clap_msg_type_wiring_tests {
                 .unwrap_or_else(|e| panic!("--type {ty} must parse: {e}"));
             match cli.command {
                 super::Commands::History { msg_type, .. } => {
-                    assert_eq!(msg_type.as_deref(), Some(ty));
+                    assert_eq!(msg_type, super::history::parse_msg_type(ty));
                 }
                 _ => panic!("expected History for --type {ty}"),
             }
@@ -411,7 +403,7 @@ mod clap_msg_type_wiring_tests {
             .expect("search --type appmsg");
         match s.command {
             super::Commands::Search { msg_type, .. } => {
-                assert_eq!(msg_type.as_deref(), Some("appmsg"));
+                assert_eq!(msg_type, Some(49));
             }
             _ => panic!("expected Search"),
         }
