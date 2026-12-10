@@ -262,7 +262,7 @@ wx biz-articles -n 200                            # 更多
 wx biz-articles --account "返朴"                  # 限定公众号（名称模糊匹配）
 wx biz-articles --since 2026-05-01 --until 2026-05-10
 wx biz-articles --unread                          # 仅有未读的公众号，每号取最新 1 篇
-wx biz-articles --json | jq '.[].url'             # 下游消费 URL
+wx biz-articles --json | jq '.articles[].url'     # 下游消费 URL
 ```
 
 读文章正文（用 Edge 或 Chrome 打开网页，不登录微信）：
