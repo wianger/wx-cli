@@ -2,24 +2,6 @@
 
 use super::*;
 
-#[cfg(test)]
-mod group_prefix_tests {
-    use super::fmt_content;
-
-    #[test]
-    fn only_the_sender_line_is_removed() {
-        let text = |content, is_group, sender| fmt_content(1, content, is_group, sender);
-        assert_eq!(text("wxid_a1:\n你好", true, "wxid_a1"), "你好");
-        assert_eq!(text("zhangsan:\nTODO:\n买票", true, "zhangsan"), "TODO:\n买票");
-        assert_eq!(text("zhangsan:\n你好", true, ""), "你好"); // 发送者未知
-        // 自己发的没有前缀，第一行是正文
-        assert_eq!(text("TODO:\n买票", true, "wxid_me"), "TODO:\n买票");
-        assert_eq!(text("Shopping:\n牛奶", true, "wxid_me"), "Shopping:\n牛奶");
-        assert_eq!(text("明天 安排:\n开会", true, ""), "明天 安排:\n开会");
-        assert_eq!(text("wxid_a1:\n你好", false, ""), "wxid_a1:\n你好");
-    }
-}
-
 /// 消息表里的一行，正文已解压。
 pub(crate) struct RawMessage {
     pub local_id: i64,
@@ -507,5 +489,23 @@ pub(crate) fn fmt_time(ts: i64, fmt: &str) -> String {
     match jiff::Timestamp::from_second(ts) {
         Ok(time) => time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime(fmt).to_string(),
         Err(_) => ts.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod group_prefix_tests {
+    use super::fmt_content;
+
+    #[test]
+    fn only_the_sender_line_is_removed() {
+        let text = |content, is_group, sender| fmt_content(1, content, is_group, sender);
+        assert_eq!(text("wxid_a1:\n你好", true, "wxid_a1"), "你好");
+        assert_eq!(text("zhangsan:\nTODO:\n买票", true, "zhangsan"), "TODO:\n买票");
+        assert_eq!(text("zhangsan:\n你好", true, ""), "你好"); // 发送者未知
+        // 自己发的没有前缀，第一行是正文
+        assert_eq!(text("TODO:\n买票", true, "wxid_me"), "TODO:\n买票");
+        assert_eq!(text("Shopping:\n牛奶", true, "wxid_me"), "Shopping:\n牛奶");
+        assert_eq!(text("明天 安排:\n开会", true, ""), "明天 安排:\n开会");
+        assert_eq!(text("wxid_a1:\n你好", false, ""), "wxid_a1:\n你好");
     }
 }
