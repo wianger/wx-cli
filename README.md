@@ -38,7 +38,7 @@ npx skills add wianger/wx-cli -g
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
 - **毫秒级响应** — 后台 daemon 直接读取加密数据库，不在磁盘上留解密副本
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`
+- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `new-messages` 被 `-n` 截断时带 `"truncated": true`
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---

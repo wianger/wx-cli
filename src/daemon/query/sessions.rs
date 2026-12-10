@@ -54,14 +54,16 @@ pub async fn q_sessions(
         .await??;
 
     let mut results = Vec::new();
+    let mut truncated = false;
     let mut group_nickname_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
     for (username, unread, summary_bytes, ts, msg_type, sender, sender_name) in rows {
-        if results.len() >= limit {
-            break;
-        }
         let chat_type = chat_type_of(&username, names);
         if !chat_types.is_empty() && !chat_types.iter().any(|t| t == chat_type) {
             continue;
+        }
+        if results.len() >= limit {
+            truncated = true;
+            break;
         }
         let display = names.display(&username);
         let is_group = chat_type == "group";
@@ -97,5 +99,5 @@ pub async fn q_sessions(
             "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
         }));
     }
-    Ok(json!({ "sessions": results }))
+    Ok(json!({ "sessions": results, "truncated": truncated }))
 }

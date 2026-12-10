@@ -185,7 +185,7 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
 
     let total = contacts.len();
     contacts.truncate(limit);
-    Ok(json!({ "contacts": contacts, "total": total }))
+    Ok(json!({ "contacts": contacts, "total": total, "truncated": total > limit }))
 }
 
 /// 当前的联系人；contact.db 有变化（新好友、改备注）时先重新读取。

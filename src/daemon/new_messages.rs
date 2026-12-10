@@ -146,6 +146,7 @@ pub async fn new_messages(
         let key = |f: &Found| f.message["timestamp"].as_i64();
         key(a).cmp(&key(b)).then_with(|| (&a.table, a.local_id).cmp(&(&b.table, b.local_id)))
     });
+    let truncated = found.len() > limit;
     // 这次放不下的：把那张表的进度退回去，下次再返回
     for rest in found.drain(limit.min(found.len())..) {
         if let Some(seen) = next.seen.get_mut(&rest.shard).and_then(|s| s.get_mut(&rest.table)) {
@@ -153,5 +154,10 @@ pub async fn new_messages(
         }
     }
     let messages: Vec<Value> = found.into_iter().map(|f| f.message).collect();
-    Ok(json!({ "count": messages.len(), "messages": messages, "progress": next }))
+    Ok(json!({
+        "count": messages.len(),
+        "messages": messages,
+        "truncated": truncated,
+        "progress": next,
+    }))
 }

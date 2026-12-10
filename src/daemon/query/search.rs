@@ -29,7 +29,7 @@ pub(crate) async fn search_via_fts(
     let names_map = names.map.clone();
     let me = names.me.clone();
 
-    let results: Vec<Value> = tokio::task::spawn_blocking(move || {
+    let (results, truncated) = tokio::task::spawn_blocking(move || {
         let mut id2name: HashMap<i64, String> = HashMap::new();
         {
             let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
@@ -108,6 +108,7 @@ pub(crate) async fn search_via_fts(
         }
 
         hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let truncated = hits.len() > limit2;
         hits.truncate(limit2);
 
         let mut out = Vec::new();
@@ -145,7 +146,7 @@ pub(crate) async fn search_via_fts(
             attach_type_fields(&mut row, local_type, &snippet);
             out.push(row);
         }
-        Ok::<_, anyhow::Error>(out)
+        Ok::<_, anyhow::Error>((out, truncated))
     })
     .await??;
 
@@ -153,6 +154,7 @@ pub(crate) async fn search_via_fts(
         "keyword": keyword,
         "count": results.len(),
         "results": results,
+        "truncated": truncated,
     })))
 }
 
@@ -260,7 +262,8 @@ pub async fn q_search(
                     since,
                     until,
                     msg_type,
-                    limit,
+                    // 多取一条，才知道是不是还有
+                    limit + 1,
                 )
                 .with_context(|| format!("搜索 {} 失败", rel_key))?;
                 let chat = names.map.get(uname).unwrap_or(uname);
@@ -279,8 +282,14 @@ pub async fn q_search(
     }
 
     results.sort_by_key(|r| std::cmp::Reverse(r["timestamp"].as_i64().unwrap_or(0)));
+    let truncated = results.len() > limit;
     results.truncate(limit);
-    Ok(json!({ "keyword": keyword, "count": results.len(), "results": results }))
+    Ok(json!({
+        "keyword": keyword,
+        "count": results.len(),
+        "results": results,
+        "truncated": truncated,
+    }))
 }
 
 /// 把全文索引的命中换成原消息；找不到原消息的留着索引里的片段。

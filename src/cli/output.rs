@@ -26,6 +26,15 @@ fn warn(data: &Value) {
     if let Some(warning) = data["warning"].as_str() {
         eprintln!("[wx] 警告：{}", warning);
     }
+    if data["truncated"] == true {
+        // 带 truncated 的命令里只有 new-messages 返回 messages，没显示的留到下次
+        if data["messages"].is_array() {
+            eprintln!("[wx] 还有没显示的，再运行一次继续看");
+        } else {
+            let shown = LISTS.iter().find_map(|(key, _)| data[*key].as_array()).map_or(0, Vec::len);
+            eprintln!("[wx] 只显示了前 {shown} 条，看更多请调大 -n");
+        }
+    }
 }
 
 pub fn render(data: &Value, json: bool) -> Result<String> {
