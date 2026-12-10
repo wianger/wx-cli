@@ -1,10 +1,15 @@
-//! 微信随时可能新建消息分片；没有密钥的分片查不到，要提醒用户。
+//! 微信随时可能新建消息分片和公众号分片；没有密钥的分片查不到，要提醒用户。
 
 use std::path::Path;
 
-/// 有分片没密钥时的提醒
-pub fn missing_keys_warning(db_dir: &Path, known: &[String]) -> Option<String> {
-    let unknown = discover_unknown_shards(db_dir, known);
+/// 聊天消息分片 `message_N.db`
+pub const MESSAGE_SHARD: &str = "message_";
+/// 公众号分片 `biz_message_N.db`
+pub const BIZ_SHARD: &str = "biz_message_";
+
+/// 有分片没密钥时的提醒；`prefix` 是分片文件名的开头
+pub fn missing_keys_warning(db_dir: &Path, known: &[String], prefix: &str) -> Option<String> {
+    let unknown = discover_unknown_shards(db_dir, known, prefix);
     (!unknown.is_empty()).then(|| {
         format!(
             "{} 没有密钥，结果可能不完整；请运行 {}",
@@ -21,7 +26,7 @@ pub fn missing_keys_warning(db_dir: &Path, known: &[String]) -> Option<String> {
 /// - 返回值一律是 `/` 分隔的 rel_key（如 `message/message_3.db`），与 `all_keys.json` 对齐
 /// - 结果按字典序排序，方便测试和 CLI 稳定显示
 /// - 排除 `_fts*` / `_resource*`，因为它们是索引/附件库，不属于消息分片真相
-pub fn discover_unknown_shards(db_dir: &Path, known: &[String]) -> Vec<String> {
+pub fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) -> Vec<String> {
     let known_set: std::collections::HashSet<String> =
         known.iter().map(|k| k.replace('\\', "/")).collect();
 
@@ -37,7 +42,7 @@ pub fn discover_unknown_shards(db_dir: &Path, known: &[String]) -> Vec<String> {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if !is_message_shard(name_str) {
+        if !is_shard(name_str, prefix) {
             continue;
         }
         let rel = format!("message/{}", name_str);
@@ -49,15 +54,11 @@ pub fn discover_unknown_shards(db_dir: &Path, known: &[String]) -> Vec<String> {
     unknown
 }
 
-fn is_message_shard(file_name: &str) -> bool {
-    if !file_name.starts_with("message_") || !file_name.ends_with(".db") {
-        return false;
-    }
-    if file_name.contains("_fts") || file_name.contains("_resource") {
-        return false;
-    }
-    let stem = &file_name["message_".len()..file_name.len() - ".db".len()];
-    !stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit())
+fn is_shard(file_name: &str, prefix: &str) -> bool {
+    file_name
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(".db"))
+        .is_some_and(|stem| !stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -66,24 +67,24 @@ mod tests {
 
     #[test]
     fn is_message_shard_accepts_normal_shards() {
-        assert!(is_message_shard("message_0.db"));
-        assert!(is_message_shard("message_12.db"));
+        assert!(is_shard("message_0.db", MESSAGE_SHARD));
+        assert!(is_shard("message_12.db", MESSAGE_SHARD));
     }
 
     #[test]
     fn is_message_shard_rejects_fts_and_resource() {
-        assert!(!is_message_shard("message_0_fts.db"));
-        assert!(!is_message_shard("message_fts.db"));
-        assert!(!is_message_shard("message_0_resource.db"));
-        assert!(!is_message_shard("message_resource.db"));
+        assert!(!is_shard("message_0_fts.db", MESSAGE_SHARD));
+        assert!(!is_shard("message_fts.db", MESSAGE_SHARD));
+        assert!(!is_shard("message_0_resource.db", MESSAGE_SHARD));
+        assert!(!is_shard("message_resource.db", MESSAGE_SHARD));
     }
 
     #[test]
     fn is_message_shard_rejects_non_digits() {
-        assert!(!is_message_shard("message_a.db"));
-        assert!(!is_message_shard("message_.db"));
-        assert!(!is_message_shard("session.db"));
-        assert!(!is_message_shard("message_0.db.bak"));
+        assert!(!is_shard("message_a.db", MESSAGE_SHARD));
+        assert!(!is_shard("message_.db", MESSAGE_SHARD));
+        assert!(!is_shard("session.db", MESSAGE_SHARD));
+        assert!(!is_shard("message_0.db.bak", MESSAGE_SHARD));
     }
 
     #[test]
@@ -96,6 +97,8 @@ mod tests {
             "message_1.db",
             "message_2.db",
             "message_0_fts.db",
+            "biz_message_0.db",
+            "biz_message_1.db",
         ] {
             std::fs::write(msg_dir.join(f), b"").unwrap();
         }
@@ -103,8 +106,11 @@ mod tests {
             "message/message_0.db".to_string(),
             "message/message_1.db".to_string(),
         ];
-        let unknown = discover_unknown_shards(&dir, &known);
+        let unknown = discover_unknown_shards(&dir, &known, MESSAGE_SHARD);
         assert_eq!(unknown, vec!["message/message_2.db".to_string()]);
+        let known_biz = vec!["message/biz_message_0.db".to_string()];
+        let unknown_biz = discover_unknown_shards(&dir, &known_biz, BIZ_SHARD);
+        assert_eq!(unknown_biz, vec!["message/biz_message_1.db".to_string()]);
     }
 
     #[test]
@@ -115,12 +121,12 @@ mod tests {
         std::fs::write(msg_dir.join("message_0.db"), b"").unwrap();
 
         let known = vec!["message\\message_0.db".to_string()];
-        assert!(discover_unknown_shards(&dir, &known).is_empty());
+        assert!(discover_unknown_shards(&dir, &known, MESSAGE_SHARD).is_empty());
     }
 
     #[test]
     fn discover_unknown_shards_returns_empty_when_message_dir_missing() {
         let dir = crate::test_dir::TempDir::new("meta");
-        assert!(discover_unknown_shards(&dir, &[]).is_empty());
+        assert!(discover_unknown_shards(&dir, &[], MESSAGE_SHARD).is_empty());
     }
 }

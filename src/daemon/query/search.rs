@@ -251,11 +251,12 @@ pub async fn q_search(
             let empty = HashMap::new();
             let mut found = Vec::new();
             for (table, uname) in &tables {
+                let chat_type = chat_type_of(uname, &names);
                 let rows = search_in_table(
                     &conn,
                     table,
                     uname,
-                    uname.contains("@chatroom"),
+                    chat_type == "group",
                     &names,
                     group_nicknames.get(uname).unwrap_or(&empty),
                     &keyword,
@@ -270,6 +271,8 @@ pub async fn q_search(
                 for mut row in rows {
                     row["chat"] = json!(chat);
                     row["username"] = json!(uname);
+                    row["chat_type"] = json!(chat_type);
+                    row["is_group"] = json!(chat_type == "group");
                     found.push(row);
                 }
             }

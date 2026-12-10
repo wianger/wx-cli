@@ -21,29 +21,49 @@ pub fn exe_stamp() -> String {
     format!("{} {} {}", env!("CARGO_PKG_VERSION"), meta.len(), modified)
 }
 
-/// daemon 在运行时返回它启动时的 exe_stamp
-fn ping() -> Option<String> {
+const HUNG: &str = "wx-daemon 没有响应。请结束卡住的 wx 进程（Windows：任务管理器里结束 wx.exe；\
+                    Mac/Linux：pkill -x wx）后重试";
+
+/// 检查 daemon 时最多等这么久
+const PING_TIMEOUT: Duration = Duration::from_secs(2);
+
+enum Ping {
+    NotRunning,
+    /// 连上了但没在 PING_TIMEOUT 内回复
+    Hung,
+    /// 在运行，带着它启动时的 exe_stamp
+    Alive(String),
+}
+
+fn ping() -> Ping {
     #[cfg(unix)]
     let resp = ping_unix();
     #[cfg(windows)]
     let resp = ping_windows();
     #[cfg(not(any(unix, windows)))]
     let resp: Result<Response> = Err(anyhow::anyhow!("不支持当前平台"));
-    let resp = resp.ok()?;
-    (resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true))
-        .then(|| resp.data["exe"].as_str().unwrap_or_default().to_string())
+    match resp {
+        Ok(resp) if resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true) => {
+            Ping::Alive(resp.data["exe"].as_str().unwrap_or_default().to_string())
+        }
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+        }) => Ping::Hung,
+        _ => Ping::NotRunning,
+    }
 }
 
-/// 检查 daemon 是否存活
+/// 检查 daemon 是否存活（卡住的也算，免得再启动一个）
 pub fn is_alive() -> bool {
-    ping().is_some()
+    !matches!(ping(), Ping::NotRunning)
 }
 
 /// 确保 daemon 运行，必要时自动启动；wx 升级或替换过就换掉旧的 daemon
 pub fn ensure_daemon() -> Result<()> {
     match ping() {
-        None => eprintln!("启动 wx-daemon..."),
-        Some(stamp) => {
+        Ping::NotRunning => eprintln!("启动 wx-daemon..."),
+        Ping::Hung => bail!(HUNG),
+        Ping::Alive(stamp) => {
             let own = exe_stamp();
             if own.is_empty() || stamp == own {
                 return Ok(());
@@ -57,8 +77,11 @@ pub fn ensure_daemon() -> Result<()> {
 
 /// 停止 daemon（如果正在运行），等它退出后返回
 pub fn stop_daemon() -> Result<()> {
-    if !is_alive() {
-        return Ok(());
+    match ping() {
+        Ping::NotRunning => return Ok(()),
+        // 卡住的 daemon 收不到退出请求，发了也只会一直等
+        Ping::Hung => bail!(HUNG),
+        Ping::Alive(_) => {}
     }
     // daemon 回应后立即退出，连接可能先断开，所以只看它是不是真的停了
     let _ = send_raw(Request::Shutdown);
@@ -162,8 +185,8 @@ fn ping_unix() -> Result<Response> {
     use std::os::unix::net::UnixStream;
     let sock_path = config::sock_path();
     let mut stream = UnixStream::connect(&sock_path)?;
-    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
-    stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+    stream.set_read_timeout(Some(PING_TIMEOUT)).ok();
+    stream.set_write_timeout(Some(PING_TIMEOUT)).ok();
 
     let req = serde_json::to_string(&Request::Ping)? + "\n";
     stream.write_all(req.as_bytes())?;
@@ -177,6 +200,17 @@ fn ping_unix() -> Result<Response> {
 
 #[cfg(windows)]
 fn ping_windows() -> Result<Response> {
+    // named pipe 没有读超时，放到线程里等；超时就不管那个线程了，本进程很快会退出
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(ping_windows_blocking());
+    });
+    rx.recv_timeout(PING_TIMEOUT)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+}
+
+#[cfg(windows)]
+fn ping_windows_blocking() -> Result<Response> {
     use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
 
     let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;

@@ -147,10 +147,10 @@ async fn handle_connection_windows(
 }
 
 async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>) -> Response {
-    use super::{meta::missing_keys_warning, query};
+    use super::{meta, query};
     use crate::ipc::Request::*;
 
-    // 不用等联系人重新加载：ping 只有 2 秒，超时会被当成 daemon 没在运行而再启动一个
+    // 不用等联系人重新加载：ping 只有 2 秒，超时会被当成 daemon 卡住而报错
     match req {
         Ping => {
             return Response::ok(serde_json::json!({
@@ -165,6 +165,13 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
 
     // 共享 Arc，后续 await 期间不持有锁，多个 IPC 请求可以并行
     let names_arc = query::fresh_names(db, names).await;
+
+    // 缺哪一类分片的密钥会让这次的结果不完整
+    let shards = match &req {
+        Sessions { .. } | History { .. } | Search { .. } | NewMessages { .. } => Some(meta::MESSAGE_SHARD),
+        BizArticles { .. } => Some(meta::BIZ_SHARD),
+        _ => None,
+    };
 
     let mut resp = match req {
         Ping | Shutdown => unreachable!("上面已经回复"),
@@ -298,7 +305,11 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
             }
         }
     }
-    if let Some(missing) = missing_keys_warning(db.db_dir(), &names_arc.msg_db_keys) {
+    let missing = shards.and_then(|prefix| {
+        let known = if prefix == meta::BIZ_SHARD { &names_arc.biz_msg_db_keys } else { &names_arc.msg_db_keys };
+        meta::missing_keys_warning(db.db_dir(), known, prefix)
+    });
+    if let Some(missing) = missing {
         if let Some(data) = resp.data.as_object_mut() {
             let warning = data.entry("warning").or_insert_with(|| "".into());
             *warning = format!("{}；{}", missing, warning.as_str().unwrap_or(""))

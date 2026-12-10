@@ -384,7 +384,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 | `wx --version` 偏旧 | `git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
-| daemon 无响应 | `wx daemon stop` 后任意查询会自动重启 |
+| 提示 wx-daemon 没有响应 | 结束卡住的 wx 进程（Windows 任务管理器里结束 wx.exe，Mac/Linux `pkill -x wx`），之后任意查询会自动重启 |
 
 ---
 
