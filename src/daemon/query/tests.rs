@@ -153,11 +153,11 @@ async fn history_pages_cover_every_message_once() {
     for (text, s) in all.iter().zip(seconds) {
         f.add("a", 1_700_000_000 + s, text);
     }
-    let page = |older_than| {
+    let page = |older_than: Option<i64>| {
         let f = &f;
         async move {
             let v = q_history(
-                &f.db, &f.names, Some("a"), 2, None, None, older_than, None,
+                &f.db, &f.names, Some("a"), 2, None, older_than.map(|t| t - 1), None,
             )
             .await;
             v.unwrap()["messages"].as_array().unwrap().clone()
@@ -266,7 +266,7 @@ async fn history_without_name_covers_all_chats() {
     for i in 0..100 {
         f.add("busy", t + 100 + i, "y");
     }
-    let run = |limit, older_than| q_history(&f.db, &f.names, None, limit, Some(t), None, older_than, None);
+    let run = |limit, older_than: Option<i64>| q_history(&f.db, &f.names, None, limit, Some(t), older_than.map(|t| t - 1), None);
     let all = run(500, None).await.unwrap();
     assert_eq!((&all["count"], &all["has_more"]), (&json!(160), &json!(false)));
     let page = run(100, None).await.unwrap();
@@ -283,7 +283,7 @@ async fn history_without_name_says_one_chat_has_more() {
     for i in 0..120 {
         f.add("busy", t + i, "y");
     }
-    let page = q_history(&f.db, &f.names, None, 50, Some(t), None, None, None).await.unwrap();
+    let page = q_history(&f.db, &f.names, None, 50, Some(t), None, None).await.unwrap();
     assert_eq!((&page["count"], &page["has_more"]), (&json!(50), &json!(true)));
     assert_eq!(page["next"], json!(format!("--older-than {}", t + 70)));
 }

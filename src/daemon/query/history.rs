@@ -25,15 +25,13 @@ pub async fn q_history(
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
-    // 游标：create_time 严格小于该值（向更旧翻页）
-    older_than: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let Some(chat) = chat else {
-        return history_of_all(db, names, limit, since, until, older_than, msg_type).await;
+        return history_of_all(db, names, limit, since, until, msg_type).await;
     };
     let username = resolve_username(db, names, chat).await?;
-    history_of(db, names, &username, limit, since, until, older_than, msg_type).await
+    history_of(db, names, &username, limit, since, until, msg_type).await
 }
 
 /// 按用户名取一页聊天记录。
@@ -44,23 +42,14 @@ pub(crate) async fn history_of(
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
-    older_than: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let display = names.display(username);
     let chat_type = chat_type_of(username, names);
     let is_group = chat_type == "group";
 
-    // older_than 收紧时间窗，便于分片路由跳过无关库
-    let eff_since = since;
-    let eff_until = match (until, older_than) {
-        (Some(u), Some(a)) => Some(u.min(a.saturating_sub(1))),
-        (u, None) => u,
-        (None, Some(a)) => Some(a.saturating_sub(1)),
-    };
-
     // 按时间路由分片：避免为「最近 N 条」解密全部 message_*.db
-    let shards = find_msg_shards(db, names, username, eff_since, eff_until).await?;
+    let shards = find_msg_shards(db, names, username, since, until).await?;
 
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut has_more = false;
@@ -72,10 +61,7 @@ pub(crate) async fn history_of(
         HashMap::new()
     };
     // 无时间窗/类型过滤时，可按分片 max_ts 做安全早停（见 history_can_early_stop）
-    let allow_early_stop = since.is_none()
-        && until.is_none()
-        && older_than.is_none()
-        && msg_type.is_none();
+    let allow_early_stop = since.is_none() && until.is_none() && msg_type.is_none();
     for (idx, shard) in shards.iter().enumerate() {
         let rel = shard.rel_key.clone();
         let tname = shard.table.clone();
@@ -83,9 +69,6 @@ pub(crate) async fn history_of(
         let is_group2 = is_group;
         let names = names.clone();
         let group_nicknames2 = group_nicknames.clone();
-        let since2 = eff_since;
-        let until2 = eff_until;
-        let older2 = older_than;
         let limit2 = limit;
 
         let conn = match db.open(&rel).await? {
@@ -102,9 +85,8 @@ pub(crate) async fn history_of(
                 is_group2,
                 &names,
                 &group_nicknames2,
-                since2,
-                until2,
-                older2,
+                since,
+                until,
                 msg_type,
                 per_db_cap,
             )
@@ -239,7 +221,6 @@ pub(crate) async fn history_of_all(
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
-    older_than: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let needed = limit.max(1);
@@ -259,11 +240,6 @@ pub(crate) async fn history_of_all(
         .filter(|uname| uname.contains("@chatroom"))
         .collect();
     let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
-    let until = match (until, older_than) {
-        (Some(u), Some(a)) => Some(u.min(a.saturating_sub(1))),
-        (u, None) => u,
-        (None, Some(a)) => Some(a.saturating_sub(1)),
-    };
     let names = names.clone();
 
     tokio::task::spawn_blocking(move || {
@@ -301,7 +277,6 @@ pub(crate) async fn history_of_all(
                         nicknames,
                         since,
                         until,
-                        None,
                         msg_type,
                         needed + SAME_SECOND_MAX,
                     )?);
@@ -437,8 +412,6 @@ pub(crate) fn query_messages_conn(
     group_nicknames: &HashMap<String, String>,
     since: Option<i64>,
     until: Option<i64>,
-    // create_time < older_than（向更旧翻页）
-    older_than: Option<i64>,
     msg_type: Option<i64>,
     limit: usize,
 ) -> Result<Vec<Value>> {
@@ -453,10 +426,6 @@ pub(crate) fn query_messages_conn(
     if let Some(u) = until {
         clauses.push("create_time <= ?".into());
         params.push(Box::new(u));
-    }
-    if let Some(a) = older_than {
-        clauses.push("create_time < ?".into());
-        params.push(Box::new(a));
     }
     if let Some(t) = msg_type {
         push_msg_type_filter(&mut clauses, &mut params, t);
@@ -589,7 +558,6 @@ mod query_messages_tests {
             &HashMap::new(),
             None,
             None,
-            None,
             Some(49),
             10,
         )
@@ -655,7 +623,6 @@ mod query_messages_tests {
             true,
             &Names { map: names, ..Default::default() },
             &group_nicknames,
-            None,
             None,
             None,
             None,

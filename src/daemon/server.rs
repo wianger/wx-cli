@@ -139,9 +139,9 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         Sessions { limit, unread, filter } => {
             query::q_sessions(db, &names_arc, limit, unread, &filter).await
         }
-        History { chat, limit, since, until, older_than, msg_type } => {
+        History { chat, limit, since, until, msg_type } => {
             let chat = chat.as_deref();
-            query::q_history(db, &names_arc, chat, limit, since, until, older_than, msg_type).await
+            query::q_history(db, &names_arc, chat, limit, since, until, msg_type).await
         }
         Search { keyword, chats, limit, since, until, msg_type } => {
             query::q_search(db, &names_arc, &keyword, chats, limit, since, until, msg_type).await

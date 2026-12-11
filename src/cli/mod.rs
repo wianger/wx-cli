@@ -305,7 +305,12 @@ fn dispatch(cli: Cli) -> Result<()> {
             show(Request::Sessions { limit, unread, filter }, json)
         }
         Commands::History { chat, limit, since, until, older_than, msg_type, output, json } => {
-            let req = Request::History { chat, limit, since, until, older_than, msg_type };
+            // 翻页：只要比上一页最旧那一秒更早的
+            let until = match (until, older_than) {
+                (Some(u), Some(a)) => Some(u.min(a - 1)),
+                (u, a) => u.or(a.map(|a| a - 1)),
+            };
+            let req = Request::History { chat, limit, since, until, msg_type };
             let data = transport::send(req)?.data;
             match output {
                 Some(path) => output::save(&data, json, &path),
