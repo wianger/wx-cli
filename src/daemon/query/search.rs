@@ -256,10 +256,12 @@ pub async fn q_search(
         tasks.spawn_blocking(move || {
             let empty = HashMap::new();
             let mut found = Vec::new();
+            let id2u = load_id2u(&conn); // 同一分片的表共用一份
             for (table, uname) in &tables {
                 let chat_type = chat_type_of(uname, &names);
                 let rows = search_in_table(
                     &conn,
+                    &id2u,
                     table,
                     uname,
                     chat_type == "group",
@@ -365,6 +367,7 @@ async fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result
 
 pub(crate) fn search_in_table(
     conn: &Connection,
+    id2u: &HashMap<i64, String>,
     table: &str,
     chat_username: &str,
     is_group: bool,
@@ -376,7 +379,6 @@ pub(crate) fn search_in_table(
     msg_type: Option<i64>,
     limit: usize,
 ) -> Result<Vec<Value>> {
-    let id2u = load_id2u(conn);
     let escaped_kw = escape_like_pattern(keyword);
     let keyword_lower = keyword.to_lowercase();
     let mut clauses: Vec<String> = Vec::new();
@@ -423,7 +425,7 @@ pub(crate) fn search_in_table(
     let chat = ChatContext {
         username: chat_username,
         is_group,
-        id2u: &id2u,
+        id2u,
         names,
         group_nicknames,
     };
@@ -525,6 +527,7 @@ mod tests {
         let group_nicknames = HashMap::from([("wxid_alice".to_string(), "同名".to_string())]);
         let rows = search_in_table(
             &conn,
+            &load_id2u(&conn),
             "Msg_test",
             "123@chatroom",
             true,
@@ -579,6 +582,7 @@ mod tests {
 
         let rows = search_in_table(
             &conn,
+            &load_id2u(&conn),
             "Msg_test",
             "wxid_r605h38n08mv22",
             false,
@@ -631,6 +635,7 @@ mod tests {
 
         let rows = search_in_table(
             &conn,
+            &load_id2u(&conn),
             "Msg_test",
             "wxid_r605h38n08mv22",
             false,
