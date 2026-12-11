@@ -222,7 +222,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 群聊里的 `last_sender` 和 `sender` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` 的每条消息都带 `is_self`，群聊里的消息还带另外三个身份字段：
+`history` / `search` / `new-messages` 的每条消息都带 `is_self`，群聊里的消息还带另外三个身份字段（`sender_username` / `sender_contact_display` / `sender_group_nickname`）：
 
 - `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
 - `is_self`：是不是本机账号发的；`null` 表示无法确定。自己发的消息显示你的微信名，判断是不是你发的要看它，不要看显示名
@@ -266,7 +266,7 @@ wx biz-articles --unread                          # 仅有未读的公众号，�
 wx biz-articles --json | jq '.articles[].url'     # 下游消费 URL
 ```
 
-读文章正文（用 Edge 或 Chrome 打开网页，不登录微信）：
+读文章正文（Windows 用 Edge，macOS 和 Linux 用 Chrome，Linux 上要能运行 `google-chrome` 命令；不登录微信）：
 
 ```bash
 wx read                        # 关注的公众号今天发的文章
@@ -276,7 +276,7 @@ wx read -o 文件夹              # 存成 Markdown，存过的跳过
 
 微信要求验证时，会打开浏览器窗口等待手工验证。正文出现后，`wx read` 会从当前页读取，并在输出或保存成功后自动关窗；最多等 10 分钟，超时或没读到正文也会关窗，重新运行即可。
 
-每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time_str`。多图文推送会展开成多行。
+每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time` / `recv_time_str`。多图文推送会展开成多行。
 
 ### 图片和语音
 
@@ -381,8 +381,8 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 | 问题 | 处理 |
 |------|------|
-| 有 `warning` / doctor 缺关键分片 | `sudo wx init --force --hook-seconds 90`，等待时打开相关聊天 |
-| `wx --version` 偏旧 | `git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx` |
+| 有 `warning` / doctor 缺关键分片 | 按 `wx doctor` 给的命令补密钥（各平台命令见上面「验证」一节），等待时打开相关聊天 |
+| `wx --version` 偏旧 | 见上面「已有 clone 时升级」，覆盖前先 `wx daemon stop` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
 | 提示 wx-daemon 没有响应 | 结束卡住的 wx 进程（Windows 任务管理器里结束 wx.exe，Mac/Linux `pkill -x wx`），之后任意查询会自动重启 |
