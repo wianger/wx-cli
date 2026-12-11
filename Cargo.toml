@@ -51,10 +51,6 @@ md5 = "0.8"
 
 roxmltree = "0.21"
 
-# 公众号文章网页转 Markdown
-dom_query = { version = "0.30", features = ["markdown"] }
-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-
 # IPC Windows named pipe（Unix 直接用 tokio::net::UnixListener）
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2", features = ["tokio"] }
