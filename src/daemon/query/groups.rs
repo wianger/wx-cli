@@ -65,34 +65,18 @@ pub(crate) fn load_group_nickname_map_from_conn(
 }
 
 pub(crate) fn load_group_ext_buffer(conn: &Connection, chat_username: &str) -> Option<Vec<u8>> {
-    [
-        "SELECT ext_buffer FROM chat_room WHERE username = ? LIMIT 1",
-        "SELECT ext_buffer FROM chat_room WHERE chat_room_name = ? LIMIT 1",
-        "SELECT ext_buffer FROM chat_room WHERE name = ? LIMIT 1",
-    ]
-    .iter()
-    .find_map(|sql| {
-        conn.query_row(sql, [chat_username], |row| row.get::<_, Option<Vec<u8>>>(0))
-            .ok()
-            .flatten()
-    })
+    conn.query_row("SELECT ext_buffer FROM chat_room WHERE username = ?", [chat_username], |row| row.get(0))
+        .ok()
+        .flatten()
 }
 
 pub(crate) fn load_group_member_username_set(
     conn: &Connection,
     chat_username: &str,
 ) -> Option<HashSet<String>> {
-    let room_id: i64 = [
-        "SELECT id FROM chat_room WHERE username = ?",
-        "SELECT id FROM chat_room WHERE chat_room_name = ?",
-        "SELECT id FROM chat_room WHERE name = ?",
-    ]
-    .iter()
-    .find_map(|sql| {
-        conn.query_row(sql, [chat_username], |row| row.get::<_, i64>(0))
-            .ok()
-    })
-    .unwrap_or(0);
+    let room_id: i64 = conn
+        .query_row("SELECT id FROM chat_room WHERE username = ?", [chat_username], |row| row.get(0))
+        .unwrap_or(0);
 
     if room_id == 0 {
         return None;
@@ -376,23 +360,11 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             }
 
             // 从 chat_room 表获取整数 room_id 和群主
-            // WeChat 不同版本列名可能不同：username / chat_room_name / name
-            let (room_id, owner): (i64, String) = [
-                "SELECT id, owner FROM chat_room WHERE username = ?",
-                "SELECT id, owner FROM chat_room WHERE chat_room_name = ?",
-                "SELECT id, owner FROM chat_room WHERE name = ?",
-            ]
-            .iter()
-            .find_map(|sql| {
-                conn.query_row(sql, [&uname2], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1).unwrap_or_default(),
-                    ))
+            let (room_id, owner): (i64, String) = conn
+                .query_row("SELECT id, owner FROM chat_room WHERE username = ?", [&uname2], |row| {
+                    Ok((row.get(0)?, row.get::<_, String>(1).unwrap_or_default()))
                 })
-                .ok()
-            })
-            .unwrap_or((0, String::new()));
+                .unwrap_or((0, String::new()));
 
             if room_id == 0 {
                 return Ok::<_, anyhow::Error>(None);

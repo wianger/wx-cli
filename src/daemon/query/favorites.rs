@@ -88,14 +88,12 @@ pub async fn q_favorites(
                     }
                 }
                 let preview = texts.first().map(|text| collapse_text(text, 100)).unwrap_or_default();
-                // WeChat 部分版本的 update_time 为毫秒，10位以上判定为毫秒后转秒
-                let ts_secs = if ts > 9_999_999_999 { ts / 1000 } else { ts };
                 let mut item = json!({
                     "id": local_id,
                     "type": type_str,
                     "type_num": ftype,
-                    "time": fmt_time(ts_secs, "%Y-%m-%d %H:%M"),
-                    "timestamp": ts_secs,
+                    "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
+                    "timestamp": ts,
                     "preview": preview,
                     "from": fromusr,
                     "chat": chatname,

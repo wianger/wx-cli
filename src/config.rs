@@ -156,10 +156,6 @@ fn detect_db_dir_impl() -> Option<PathBuf> {
                 }
             }
         }
-        let old = base_home.join(".local/share/weixin/data/db_storage");
-        if old.is_dir() {
-            candidates.push(old);
-        }
     }
     candidates.sort_by_key(|p| {
         // 排序：取 db_storage 目录下所有 .db 文件的最新 mtime，而非目录自身的 mtime
