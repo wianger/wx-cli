@@ -15,32 +15,18 @@ pub async fn q_sns_notifications(
 
     type Row = (i64, i64, String, String, String);
     let rows: Vec<Row> = tokio::task::spawn_blocking(move || {
-        let mut clauses: Vec<&str> = Vec::new();
-        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-        if let Some(s) = since {
-            clauses.push("create_time >= ?");
-            params.push(Box::new(s));
-        }
-        if let Some(u) = until {
-            clauses.push("create_time <= ?");
-            params.push(Box::new(u));
-        }
-        let where_clause = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", clauses.join(" AND "))
-        };
+        let mut filter = Filter::default();
+        filter.and("create_time >= ?", since);
+        filter.and("create_time <= ?", until);
         let sql = format!(
             "SELECT create_time, feed_id, from_username, from_nickname, content
              FROM SnsMessage_tmp3 {} ORDER BY create_time DESC LIMIT ?",
-            where_clause
+            filter.sql()
         );
-        params.push(Box::new(limit as i64 + 1)); // 多取一条，看还有没有
-        let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
+        // 多取一条，看还有没有
         let rows = stmt
-            .query_map(params_ref.as_slice(), |row| {
+            .query_map(filter.params(&[limit as i64 + 1]).as_slice(), |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1).unwrap_or(0),

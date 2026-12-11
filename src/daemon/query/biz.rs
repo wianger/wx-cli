@@ -160,17 +160,10 @@ pub async fn q_biz_articles(
                     continue;
                 };
 
-                // 构建过滤条件
-                let mut clauses: Vec<String> = Vec::new();
-                let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-                // local_type & 0xFFFFFFFF = 49 是 appmsg（公众号文章）
-                clauses.push("(local_type & 4294967295) = 49".to_string());
-                // 收到的时间不会早于发布时间，先用它缩小范围
-                if let Some(s) = since {
-                    clauses.push("create_time >= ?".to_string());
-                    params.push(Box::new(s));
-                }
-                let where_clause = format!("WHERE {}", clauses.join(" AND "));
+                // 类型 49 是 appmsg（公众号文章）；收到的时间不会早于发布时间，先用它缩小范围
+                let mut filter = Filter::default();
+                filter.msg_type(49);
+                filter.and("create_time >= ?", since);
 
                 // 不限时间时只看每个号最近的 limit 条推送：每条至少一篇，够取最新的 limit 篇
                 // （发布时间一般和收到时间同序；只有晚收到的推送里夹着更早发布的旧文时才会有出入）
@@ -178,15 +171,13 @@ pub async fn q_biz_articles(
                     "SELECT create_time, WCDB_CT_message_content, message_content \
                      FROM [{}] {} ORDER BY create_time DESC{}",
                     tname,
-                    where_clause,
+                    filter.sql(),
                     if since.is_none() && until.is_none() { format!(" LIMIT {limit}") } else { String::new() }
                 );
 
-                let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-                    params.iter().map(|p| p.as_ref()).collect();
                 if let Ok(mut inner_stmt) = conn.prepare(&sql) {
                     let msg_rows: Vec<_> = inner_stmt
-                        .query_map(params_ref.as_slice(), |row| {
+                        .query_map(filter.params(&[]).as_slice(), |row| {
                             Ok((
                                 username.clone(),
                                 row.get::<_, i64>(0)?,

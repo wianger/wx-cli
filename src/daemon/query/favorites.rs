@@ -20,39 +20,21 @@ pub async fn q_favorites(
     let conn = db.open_required("favorite/favorite.db").await?;
 
     let rows: Vec<Value> = tokio::task::spawn_blocking(move || {
-
-        let mut clauses: Vec<&'static str> = Vec::new();
-        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-
-        if let Some(t) = fav_type {
-            clauses.push("type = ?");
-            params.push(Box::new(t));
-        }
-        let like_str: Option<String> =
-            query.as_deref().map(|q| format!("%{}%", search::escape_like_pattern(q)));
-        if let Some(ref s) = like_str {
-            clauses.push("content LIKE ? ESCAPE '\\'");
-            params.push(Box::new(s.clone()));
-        }
-
-        let where_clause = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", clauses.join(" AND "))
-        };
+        let mut filter = Filter::default();
+        filter.and("type = ?", fav_type);
+        let like = query.as_deref().map(|q| format!("%{}%", search::escape_like_pattern(q)));
+        filter.and("content LIKE ? ESCAPE '\\'", like);
         // 有关键词时 SQL 只粗筛（XML 的标签名也会命中），够数在下面数
         let sql = format!(
             "SELECT local_id, type, update_time, content, fromusr, realchatname
              FROM fav_db_item {} ORDER BY update_time DESC",
-            where_clause
+            filter.sql()
         );
         let query_lower = query.as_deref().map(str::to_lowercase);
 
-        let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
         let rows: Vec<Value> = stmt
-            .query_map(params_ref.as_slice(), |row| {
+            .query_map(filter.params(&[]).as_slice(), |row| {
                 Ok((
                     row.get::<_, i64>(0).unwrap_or(0),
                     row.get::<_, i64>(1).unwrap_or(0),

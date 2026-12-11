@@ -417,38 +417,23 @@ pub(crate) fn query_messages_conn(
 ) -> Result<Vec<Value>> {
     let id2u = load_id2u(conn);
 
-    let mut clauses: Vec<String> = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    if let Some(s) = since {
-        clauses.push("create_time >= ?".into());
-        params.push(Box::new(s));
-    }
-    if let Some(u) = until {
-        clauses.push("create_time <= ?".into());
-        params.push(Box::new(u));
-    }
+    let mut filter = Filter::default();
+    filter.and("create_time >= ?", since);
+    filter.and("create_time <= ?", until);
     if let Some(t) = msg_type {
-        push_msg_type_filter(&mut clauses, &mut params, t);
+        filter.msg_type(t);
     }
-    let where_clause = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", clauses.join(" AND "))
-    };
 
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
                 message_content, WCDB_CT_message_content
          FROM [{}] {} ORDER BY create_time DESC, local_id DESC LIMIT ?",
-        table, where_clause
+        table,
+        filter.sql()
     );
-
-    params.push(Box::new(limit as i64));
-
-    let params_ref: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map(params_ref.as_slice(), read_message)?
+        .query_map(filter.params(&[limit as i64]).as_slice(), read_message)?
         .filter_map(|r| r.ok())
         .collect::<Vec<_>>();
 
@@ -462,19 +447,6 @@ pub(crate) fn query_messages_conn(
     Ok(rows.into_iter().map(|row| chat.message(&row)).collect())
 }
 
-pub(crate) fn push_msg_type_filter(
-    clauses: &mut Vec<String>,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
-    msg_type: i64,
-) {
-    // 带子类型（如文件、链接）的精确匹配；只有低 32 位时按大类匹配
-    if msg_type >> 32 != 0 {
-        clauses.push("local_type = ?".into());
-    } else {
-        clauses.push("(local_type & 4294967295) = ?".into());
-    }
-    params.push(Box::new(msg_type));
-}
 
 #[cfg(test)]
 mod timeline_helpers_tests {

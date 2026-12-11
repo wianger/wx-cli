@@ -42,26 +42,19 @@ pub(crate) async fn search_via_fts(
         // (snippet, local_id, sort_seq, local_type, session_id, sender_id, create_time)
         let mut hits: Vec<(String, i64, i64, i64, i64, i64, i64)> = Vec::new();
         for table in content_tables {
-            let mut clauses = vec!["c0 LIKE ? ESCAPE '\\'".to_string()];
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(like.clone())];
-            if let Some(s) = since {
-                clauses.push("c6 >= ?".into());
-                params.push(Box::new(s));
-            }
-            if let Some(u) = until {
-                clauses.push("c6 <= ?".into());
-                params.push(Box::new(u));
-            }
+            let mut filter = Filter::default();
+            filter.and("c0 LIKE ? ESCAPE '\\'", Some(like.clone()));
+            filter.and("c6 >= ?", since);
+            filter.and("c6 <= ?", until);
             let sql = format!(
-                "SELECT c0, c1, c2, c3, c4, c5, c6 FROM [{}] WHERE {} ORDER BY c6 DESC LIMIT ?",
+                "SELECT c0, c1, c2, c3, c4, c5, c6 FROM [{}] {} ORDER BY c6 DESC LIMIT ?",
                 table,
-                clauses.join(" AND ")
+                filter.sql()
             );
-            // 每张表都取够 limit 条，合起来再截
-            params.push(Box::new(limit as i64 + 1));
             // 这一版微信没有这张表时跳过
             let Ok(mut stmt) = conn.prepare(&sql) else { continue };
-            let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+            // 每张表都取够 limit 条，合起来再截
+            let rows = stmt.query_map(filter.params(&[limit as i64 + 1]).as_slice(), |r| {
                 Ok((
                     r.get::<_, String>(0).unwrap_or_default(),
                     r.get::<_, i64>(1).unwrap_or(0),
@@ -358,45 +351,32 @@ pub(crate) fn search_in_table(
 ) -> Result<Vec<Value>> {
     let escaped_kw = escape_like_pattern(keyword);
     let keyword_lower = keyword.to_lowercase();
-    let mut clauses: Vec<String> = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut filter = Filter::default();
     // 链接、文件等（49）显示的是从 XML 里取出的标题，压缩过的正文（ct=4）SQL 里看不到，
     // 这两种都取出来再比对
-    clauses.push(
+    filter.and(
         "(message_content LIKE ? ESCAPE '\\' OR WCDB_CT_message_content = 4
-          OR (local_type & 4294967295) = 49)"
-            .into(),
+          OR (local_type & 4294967295) = 49)",
+        Some(format!("%{}%", escaped_kw)),
     );
-    params.push(Box::new(format!("%{}%", escaped_kw)));
-    if let Some(s) = since {
-        clauses.push("create_time >= ?".into());
-        params.push(Box::new(s));
-    }
-    if let Some(u) = until {
-        clauses.push("create_time <= ?".into());
-        params.push(Box::new(u));
-    }
+    filter.and("create_time >= ?", since);
+    filter.and("create_time <= ?", until);
     match msg_type {
-        Some(t) => push_msg_type_filter(&mut clauses, &mut params, t),
+        Some(t) => filter.msg_type(t),
         // 文字、名片、位置、链接和文件；图片等没有可搜的文字
-        None => clauses.push("(local_type & 4294967295) IN (1, 42, 48, 49)".into()),
+        None => filter.and_sql("(local_type & 4294967295) IN (1, 42, 48, 49)"),
     }
-    let where_clause = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", clauses.join(" AND "))
-    };
     let sql = format!(
         "SELECT local_id, local_type, create_time, real_sender_id,
                 message_content, WCDB_CT_message_content
          FROM [{}] {} ORDER BY create_time DESC",
-        table, where_clause
+        table,
+        filter.sql()
     );
-    let params_ref: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
     let mut stmt = conn.prepare(&sql)?;
     // 逐行读取，够数就停，不把整张表读进内存
     let rows = stmt
-        .query_map(params_ref.as_slice(), read_message)?
+        .query_map(filter.params(&[]).as_slice(), read_message)?
         .filter_map(|r| r.ok());
 
     let chat = ChatContext {
