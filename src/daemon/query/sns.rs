@@ -35,7 +35,7 @@ pub async fn q_sns_notifications(
              FROM SnsMessage_tmp3 {} ORDER BY create_time DESC LIMIT ?",
             where_clause
         );
-        params.push(Box::new(limit as i64));
+        params.push(Box::new(limit as i64 + 1)); // 多取一条，看还有没有
         let params_ref: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|p| p.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
@@ -132,8 +132,9 @@ pub async fn q_sns_notifications(
             "feed_preview": feed_preview,
         }));
     }
-    let total = out.len();
-    Ok(json!({ "notifications": out, "total": total }))
+    let truncated = out.len() > limit;
+    out.truncate(limit);
+    Ok(json!({ "count": out.len(), "notifications": out, "truncated": truncated }))
 }
 
 /// 一次最多返回的朋友圈条数

@@ -107,16 +107,19 @@ pub async fn q_favorites(
                 }
                 Some(item)
             })
-            .take(limit)
+            .take(limit + 1) // 多取一条，看还有没有
             .collect();
 
         Ok::<_, anyhow::Error>(rows)
     })
     .await??;
 
+    let truncated = rows.len() > limit;
+    let rows = &rows[..rows.len().min(limit)];
     Ok(json!({
         "count": rows.len(),
         "items": rows,
+        "truncated": truncated,
     }))
 }
 

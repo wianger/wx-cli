@@ -255,6 +255,7 @@ pub async fn q_biz_articles(
         articles.retain(|a| seen.insert(a.account_username.clone()));
     }
 
+    let truncated = articles.len() > limit;
     articles.truncate(limit);
 
     let results: Vec<Value> = articles
@@ -276,7 +277,7 @@ pub async fn q_biz_articles(
         })
         .collect();
 
-    Ok(json!({ "count": results.len(), "articles": results }))
+    Ok(json!({ "count": results.len(), "articles": results, "truncated": truncated }))
 }
 
 #[cfg(test)]
