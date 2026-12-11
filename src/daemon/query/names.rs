@@ -218,7 +218,7 @@ pub async fn fresh_names(
 
 /// 把用户输入的聊天名（或 username）换成 username；找不到、对得上多个时报错。
 pub(crate) async fn resolve_username(db: &Db, names: &Names, chat: &str) -> Result<String> {
-    if names.map.contains_key(chat) || chat.contains("@chatroom") || chat.starts_with("wxid_") {
+    if names.map.contains_key(chat) || chat.contains("@chatroom") {
         return Ok(chat.to_string());
     }
     let sessions = session_timestamps(db).await.unwrap_or_default();

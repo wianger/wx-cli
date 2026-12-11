@@ -58,8 +58,14 @@ pub async fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result
         "output_size": exported.data.len(),
         "format": exported.format,
     });
-    if let Some(note) = exported.note {
-        report["note"] = json!(note);
+    let mut notes: Vec<String> = exported.note.into_iter().collect();
+    let ext = output.extension().map(|ext| ext.to_string_lossy().to_lowercase());
+    let same = |ext: &str| ext == exported.format || (ext == "jpeg" && exported.format == "jpg");
+    if ext.as_deref().is_some_and(|ext| !same(ext)) {
+        notes.push(format!("文件实际是 {} 格式，和扩展名不一致，打不开时改成 .{}", exported.format, exported.format));
+    }
+    if !notes.is_empty() {
+        report["note"] = json!(notes.join("；"));
     }
     Ok(report)
 }

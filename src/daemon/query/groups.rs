@@ -481,6 +481,7 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             "username": username,
             "count": 0,
             "members": [],
+            "warning": "本地没有这个群的成员表，也没有这个群的消息",
         }));
     }
 
@@ -549,6 +550,7 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         "username": username,
         "count": members.len(),
         "members": members,
+        "warning": "本地没有这个群的成员表，只列出了在本地消息里说过话的人",
     }))
 }
 
