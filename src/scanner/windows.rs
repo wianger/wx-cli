@@ -106,8 +106,21 @@ pub fn scan_keys(db_dir: &Path) -> Result<Vec<KeyEntry>> {
 }
 
 fn scan_memory(process: HANDLE, results: &mut Vec<(String, String)>) {
-    let mut addr: usize = 0;
+    scan_readable_memory(process, MAX_PATTERN_BYTES, |_, _| true, |buf| {
+        scan_key_patterns(buf, results);
+        None::<()>
+    });
+}
 
+/// 逐块读取进程里已提交、可读写的内存交给 `scan`，它返回 Some 就停。
+/// 相邻两块重叠 `overlap` 字节，跨块的目标也找得到；`accept(保护属性, 区域大小)` 再筛一遍区域。
+pub(crate) fn scan_readable_memory<T>(
+    process: HANDLE,
+    overlap: usize,
+    accept: impl Fn(u32, usize) -> bool,
+    mut scan: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
+    let mut addr = 0usize;
     loop {
         let mut mbi = MEMORY_BASIC_INFORMATION::default();
         // SAFETY: VirtualQueryEx 枚举进程内存区域
@@ -120,63 +133,39 @@ fn scan_memory(process: HANDLE, results: &mut Vec<(String, String)>) {
             )
         };
         if ret == 0 {
-            break;
+            return None;
         }
-
-        let region_size = mbi.RegionSize;
-        let base = mbi.BaseAddress as usize;
-
-        // 只扫描已提交的可读可写页面（含 WRITECOPY / EXECUTE_*WRITE*；见
-        // `is_writable_readable_page`，从 old-main #54 捞回）。
-        if mbi.State == MEM_COMMIT && is_writable_readable_page(mbi.Protect.0) {
-            scan_region(process, base, region_size, results);
+        let (base, size) = (mbi.BaseAddress as usize, mbi.RegionSize);
+        let protect = mbi.Protect.0;
+        if mbi.State == MEM_COMMIT && is_writable_readable_page(protect) && accept(protect, size) {
+            let mut offset = 0usize;
+            while offset < size {
+                let chunk_size = std::cmp::min(CHUNK_SIZE, size - offset);
+                let mut buf = vec![0u8; chunk_size];
+                let mut bytes_read = 0usize;
+                // SAFETY: ReadProcessMemory 读取目标进程内存，写进自己的缓冲区
+                let ok = unsafe {
+                    ReadProcessMemory(
+                        process,
+                        (base + offset) as *const _,
+                        buf.as_mut_ptr() as *mut _,
+                        chunk_size,
+                        Some(&mut bytes_read),
+                    )
+                    .is_ok()
+                };
+                if ok && bytes_read > 0 {
+                    buf.truncate(bytes_read);
+                    if let Some(found) = scan(&buf) {
+                        return Some(found);
+                    }
+                }
+                offset += if chunk_size > overlap { chunk_size - overlap } else { chunk_size };
+            }
         }
-
-        addr = base.saturating_add(region_size);
+        addr = base.saturating_add(size);
         if addr == 0 {
-            break; // overflow
+            return None; // overflow
         }
     }
-}
-
-fn scan_region(process: HANDLE, base: usize, size: usize, results: &mut Vec<(String, String)>) {
-    let overlap = MAX_PATTERN_BYTES;
-    let mut offset = 0usize;
-
-    loop {
-        if offset >= size {
-            break;
-        }
-        let chunk_size = std::cmp::min(CHUNK_SIZE, size - offset);
-        let addr = base + offset;
-        let mut buf = vec![0u8; chunk_size];
-        let mut bytes_read: usize = 0;
-
-        // SAFETY: ReadProcessMemory 读取目标进程内存
-        let ok = unsafe {
-            ReadProcessMemory(
-                process,
-                addr as *const _,
-                buf.as_mut_ptr() as *mut _,
-                chunk_size,
-                Some(&mut bytes_read),
-            )
-            .is_ok()
-        };
-
-        if ok && bytes_read > 0 {
-            buf.truncate(bytes_read);
-            search_pattern(&buf, results);
-        }
-
-        if chunk_size > overlap {
-            offset += chunk_size - overlap;
-        } else {
-            offset += chunk_size;
-        }
-    }
-}
-
-fn search_pattern(buf: &[u8], results: &mut Vec<(String, String)>) {
-    scan_key_patterns(buf, results);
 }

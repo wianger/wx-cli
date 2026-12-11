@@ -9,15 +9,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows::Win32::System::Memory::{
-    VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READWRITE,
-    PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOCACHE, PAGE_NOACCESS, PAGE_READWRITE,
-    PAGE_WRITECOMBINE, PAGE_WRITECOPY,
-};
+use windows::Win32::System::Memory::PAGE_GUARD;
 
 use crate::config;
-use crate::scanner::windows::scan_wechat_processes;
+use crate::scanner::windows::{scan_readable_memory, scan_wechat_processes};
 
 use super::{
     ascii_alnum_candidates, attach_root_for_db_dir, configured_db_dir_for_wxid,
@@ -25,7 +20,6 @@ use super::{
     ImageKeyProvider,
 };
 
-const CHUNK_SIZE: usize = 2 * 1024 * 1024;
 const MAX_REGION_SIZE: usize = 50 * 1024 * 1024;
 
 pub struct WindowsImageKeyProvider {
@@ -119,81 +113,9 @@ fn save_key(wxid: &str, key: ImageKeyMaterial) -> Result<()> {
 
 fn scan_memory_for_key(process: HANDLE, templates: &[[u8; 16]]) -> Option<[u8; 16]> {
     let mut seen = HashSet::<[u8; 16]>::new();
-    let mut address = 0usize;
-
-    loop {
-        let mut mbi = MEMORY_BASIC_INFORMATION::default();
-        let ret = unsafe {
-            VirtualQueryEx(
-                process,
-                Some(address as *const _),
-                &mut mbi,
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            )
-        };
-        if ret == 0 {
-            break;
-        }
-
-        let base = mbi.BaseAddress as usize;
-        let size = mbi.RegionSize;
-        if mbi.State == MEM_COMMIT && is_candidate_page(mbi.Protect.0) && size <= MAX_REGION_SIZE {
-            if let Some(aes_key) = scan_region(process, base, size, templates, &mut seen) {
-                return Some(aes_key);
-            }
-        }
-
-        address = base.saturating_add(size);
-        if address == 0 {
-            break;
-        }
-    }
-
-    None
-}
-
-fn scan_region(
-    process: HANDLE,
-    base: usize,
-    size: usize,
-    templates: &[[u8; 16]],
-    seen: &mut HashSet<[u8; 16]>,
-) -> Option<[u8; 16]> {
-    let overlap = 31usize;
-    let mut offset = 0usize;
-
-    while offset < size {
-        let chunk_size = std::cmp::min(CHUNK_SIZE, size - offset);
-        let addr = base + offset;
-        let mut buf = vec![0u8; chunk_size];
-        let mut bytes_read = 0usize;
-
-        let ok = unsafe {
-            ReadProcessMemory(
-                process,
-                addr as *const _,
-                buf.as_mut_ptr() as *mut _,
-                chunk_size,
-                Some(&mut bytes_read),
-            )
-            .is_ok()
-        };
-
-        if ok && bytes_read > 0 {
-            buf.truncate(bytes_read);
-            if let Some(key) = scan_candidate_buffer(&buf, templates, seen) {
-                return Some(key);
-            }
-        }
-
-        offset += if chunk_size > overlap {
-            chunk_size - overlap
-        } else {
-            chunk_size
-        };
-    }
-
-    None
+    // 候选串最长 32 字节；跳过保护页和过大的区域
+    let accept = |protect: u32, size: usize| protect & PAGE_GUARD.0 == 0 && size <= MAX_REGION_SIZE;
+    scan_readable_memory(process, 31, accept, |buf| scan_candidate_buffer(buf, templates, &mut seen))
 }
 
 fn scan_candidate_buffer(
@@ -218,16 +140,3 @@ fn scan_candidate_buffer(
     None
 }
 
-fn is_candidate_page(protect: u32) -> bool {
-    if protect == PAGE_NOACCESS.0 || (protect & PAGE_GUARD.0) != 0 {
-        return false;
-    }
-    let base = protect & !(PAGE_GUARD.0 | PAGE_NOCACHE.0 | PAGE_WRITECOMBINE.0);
-    matches!(
-        base,
-        value if value == PAGE_READWRITE.0
-            || value == PAGE_WRITECOPY.0
-            || value == PAGE_EXECUTE_READWRITE.0
-            || value == PAGE_EXECUTE_WRITECOPY.0
-    )
-}
