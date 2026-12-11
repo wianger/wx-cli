@@ -24,32 +24,13 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     )
     .with_context(|| format!("打开加密 DB 失败: {}", path.display()))?;
 
-    // 原始密钥；salt 由 SQLCipher 从文件头读取
-    let key = format!("x'{}'", key_hex.to_lowercase());
-    try_apply_key(&conn, &key)
+    // 原始密钥 x'<hex>'（跳过 PBKDF2）；salt 由 SQLCipher 从文件头读取。上面已确认全是 hex，拼进来是安全的
+    conn.pragma_update(None, "key", format!("x'{}'", key_hex.to_lowercase()))?;
+    // 密钥不对时第一次读才会报错
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .with_context(|| format!("SQLCipher 密钥不匹配: {}", path.display()))?;
     let _ = conn.execute_batch("PRAGMA query_only = ON");
     Ok(conn)
-}
-
-fn try_apply_key(conn: &Connection, keyspec: &str) -> Result<()> {
-    let bytes = keyspec.as_bytes();
-    // SAFETY: sqlite3_key is provided by SQLCipher; keyspec is a valid UTF-8 buffer
-    // owned by us for the duration of the call.
-    let rc = unsafe {
-        rusqlite::ffi::sqlite3_key(
-            conn.handle(),
-            bytes.as_ptr() as *const std::ffi::c_void,
-            bytes.len() as i32,
-        )
-    };
-    if rc != 0 {
-        bail!("sqlite3_key rc={}", rc);
-    }
-    // Probe: wrong key → SQLITE_NOTADB / error on first read
-    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
-        .context("incorrect key or not SQLCipher DB")?;
-    Ok(())
 }
 
 #[cfg(test)]
