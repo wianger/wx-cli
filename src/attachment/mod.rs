@@ -61,7 +61,8 @@ pub async fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result
     let mut notes: Vec<String> = exported.note.into_iter().collect();
     let ext = output.extension().map(|ext| ext.to_string_lossy().to_lowercase());
     let same = |ext: &str| ext == exported.format || (ext == "jpeg" && exported.format == "jpg");
-    if ext.as_deref().is_some_and(|ext| !same(ext)) {
+    // hevc 是没转成功的原文件，上面的说明已经说了打不开，不用再提改扩展名
+    if exported.format != "hevc" && ext.as_deref().is_some_and(|ext| !same(ext)) {
         notes.push(format!("文件实际是 {} 格式，和扩展名不一致，打不开时改成 .{}", exported.format, exported.format));
     }
     if !notes.is_empty() {
