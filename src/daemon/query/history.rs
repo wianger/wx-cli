@@ -393,23 +393,13 @@ pub(crate) async fn find_msg_shards(
                 if !table_exists {
                     return Ok::<_, anyhow::Error>((None, None));
                 }
-                let max_ts: Option<i64> = conn
-                    .query_row(
-                        &format!("SELECT MAX(create_time) FROM [{}]", tname),
-                        [],
-                        |row| row.get(0),
-                    )
-                    .ok()
-                    .flatten();
-                let min_ts: Option<i64> = conn
-                    .query_row(
-                        &format!("SELECT MIN(create_time) FROM [{}]", tname),
-                        [],
-                        |row| row.get(0),
-                    )
-                    .ok()
-                    .flatten();
-                Ok((min_ts, max_ts))
+                // create_time 没有索引，MAX/MIN 要整表扫，大群一次就是零点几秒；
+                // sort_seq 有索引，顺序和 create_time 一致（真实数据 1389 张表核对过）
+                let edge = |order: &str| -> Option<i64> {
+                    let sql = format!("SELECT create_time FROM [{tname}] ORDER BY sort_seq {order} LIMIT 1");
+                    conn.query_row(&sql, [], |row| row.get(0)).ok()
+                };
+                Ok((edge("ASC"), edge("DESC")))
             })
             .await??;
 

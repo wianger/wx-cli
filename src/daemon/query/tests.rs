@@ -53,10 +53,10 @@ impl Fixture {
         self.msg
             .execute_batch(&format!(
                 "CREATE TABLE IF NOT EXISTS [{t}](local_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    local_type INTEGER, create_time INTEGER, real_sender_id INTEGER,
+                    local_type INTEGER, sort_seq INTEGER, create_time INTEGER, real_sender_id INTEGER,
                     message_content TEXT, WCDB_CT_message_content INTEGER);
-                 INSERT INTO [{t}](local_type, create_time, real_sender_id,
-                    message_content, WCDB_CT_message_content) VALUES (1, {ts}, 0, '{text}', 0);"
+                 INSERT INTO [{t}](local_type, sort_seq, create_time, real_sender_id,
+                    message_content, WCDB_CT_message_content) VALUES (1, {ts}000, {ts}, 0, '{text}', 0);"
             ))
             .unwrap();
         self.session
