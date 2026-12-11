@@ -219,17 +219,25 @@ pub async fn q_search(
             let Some(conn) = db.open(rel_key).await? else {
                 continue;
             };
-            let tables: Vec<String> = tokio::task::spawn_blocking(move || {
-                conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
+            let (tables, id2u) = tokio::task::spawn_blocking(move || {
+                let tables: Vec<String> = conn
+                    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
                     .query_map([], |row| row.get(0))?
-                    .collect::<rusqlite::Result<_>>()
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok::<_, anyhow::Error>((tables, load_id2u(&conn)))
             })
             .await??;
+            // 没保存到通讯录的群不在联系人表里，用这个库自己的 Name2Id 认出是哪个聊天
+            let unknown: HashMap<String, String> = id2u
+                .into_values()
+                .map(|uname| (format!("{:x}", md5::compute(&uname)), uname))
+                .collect();
             let tables = tables
                 .into_iter()
                 .filter(|table| is_msg_table(table))
                 .map(|table| {
-                    let uname = names.md5_to_uname.get(&table[4..]).cloned();
+                    let hash = &table[4..];
+                    let uname = names.md5_to_uname.get(hash).or_else(|| unknown.get(hash)).cloned();
                     (table, uname.unwrap_or_default())
                 });
             targets.insert(rel_key.clone(), tables.collect());

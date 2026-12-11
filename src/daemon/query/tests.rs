@@ -206,6 +206,22 @@ async fn typed_search_finds_compressed_text() {
     assert_eq!(texts, ["long keyword", "plain KEYword"]);
 }
 
+/// 没保存到通讯录的群不在联系人表里，不指定聊天按类型搜时也要认出是哪个群。
+#[tokio::test]
+async fn typed_search_names_unsaved_group() {
+    let f = Fixture::new("unsaved-group").await;
+    let group = "123@chatroom";
+    f.add(group, 100, "wxid_x:\nhello keyword");
+    f.msg
+        .execute_batch(&format!(
+            "CREATE TABLE Name2Id(user_name TEXT); INSERT INTO Name2Id VALUES ('{group}');"
+        ))
+        .unwrap();
+    let v = q_search(&f.db, &f.names, "keyword", None, 10, None, None, Some(1)).await.unwrap();
+    let hit = &v["results"][0];
+    assert_eq!((&hit["username"], &hit["is_group"], &hit["content"]), (&json!(group), &json!(true), &json!("hello keyword")));
+}
+
 /// 启动后新加的好友、改过的备注，不重启也要认得。
 #[tokio::test]
 async fn contacts_are_reloaded_after_change() {
