@@ -6,7 +6,7 @@ use super::*;
 ///
 /// 列布局：c0=acontent, c1=message_local_id, c2=sort_seq, c3=local_type,
 /// c4=session_id, c5=sender_id, c6=create_time
-pub(crate) async fn search_via_fts(
+pub(crate) fn search_via_fts(
     db: &Db,
     names: &Names,
     keyword: &str,
@@ -14,15 +14,13 @@ pub(crate) async fn search_via_fts(
     since: Option<i64>,
     until: Option<i64>,
 ) -> Result<Option<Value>> {
-    let Some(conn) = db.open("message/message_fts.db").await? else {
+    let Some(conn) = db.open("message/message_fts.db")? else {
         return Ok(None);
     };
 
-    let kw = keyword.to_string();
-    let names_map = names.map.clone();
-    let me = names.me.clone();
+    let (kw, names_map, me) = (keyword, &names.map, &names.me);
 
-    let (mut results, truncated) = tokio::task::spawn_blocking(move || {
+    let (mut results, truncated) = {
         let mut id2name: HashMap<i64, String> = HashMap::new();
         {
             let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
@@ -98,7 +96,7 @@ pub(crate) async fn search_via_fts(
                 "chat": display,
                 "username": talker,
                 "sender": sender_display,
-                "is_self": (!me.is_empty() && !sender_u.is_empty()).then(|| sender_u == me),
+                "is_self": (!me.is_empty() && !sender_u.is_empty()).then(|| sender_u == *me),
                 "content": snippet,
                 "type": fmt_type(local_type),
                 "source": "message_fts",
@@ -108,9 +106,8 @@ pub(crate) async fn search_via_fts(
             attach_type_fields(&mut row, local_type, &snippet);
             out.push(row);
         }
-        Ok::<_, anyhow::Error>((out, truncated))
-    })
-    .await??;
+        (out, truncated)
+    };
     // 和逐个分片扫描的结果一样带上会话类型
     for row in &mut results {
         let chat_type = chat_type_of(row["username"].as_str().unwrap_or_default(), names);
@@ -127,7 +124,7 @@ pub(crate) async fn search_via_fts(
 }
 
 /// 搜索消息
-pub async fn q_search(
+pub fn q_search(
     db: &Db,
     names: &Names,
     keyword: &str,
@@ -142,7 +139,7 @@ pub async fn q_search(
         Some(list) => {
             let mut unames = Vec::new();
             for chat in &list {
-                unames.push(resolve_username(db, names, chat).await?);
+                unames.push(resolve_username(db, names, chat)?);
             }
             Some(unames)
         }
@@ -153,10 +150,10 @@ pub async fn q_search(
     // 再按索引里的消息编号取原消息，输出和 --in 一样（链接、文件路径、群昵称）。
     // 自定义 tokenizer 的 MATCH 路径需要 MMFtsTokenizer，这里用 content 表兜底。
     if msg_type.is_none() && chats.is_none() {
-        match search_via_fts(db, names, keyword, limit, since, until).await {
+        match search_via_fts(db, names, keyword, limit, since, until) {
             Ok(Some(mut v)) => {
                 if let Some(hits) = v["results"].as_array_mut() {
-                    original_messages(db, names, hits).await?;
+                    original_messages(db, names, hits)?;
                 }
                 return Ok(v);
             }
@@ -171,24 +168,23 @@ pub async fn q_search(
     let mut targets: HashMap<String, Vec<(String, String)>> = HashMap::new();
     if let Some(unames) = chats {
         for uname in unames {
-            for shard in find_msg_shards(db, names, &uname, None, None).await? {
+            for shard in find_msg_shards(db, names, &uname, None, None)? {
                 let tables = targets.entry(shard.rel_key).or_default();
                 tables.push((shard.table, uname.clone()));
             }
         }
     } else {
         for rel_key in &names.msg_db_keys {
-            let Some(conn) = db.open(rel_key).await? else {
+            let Some(conn) = db.open(rel_key)? else {
                 continue;
             };
-            let (tables, id2u) = tokio::task::spawn_blocking(move || {
+            let (tables, id2u) = {
                 let tables: Vec<String> = conn
                     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
                     .query_map([], |row| row.get(0))?
                     .collect::<rusqlite::Result<_>>()?;
-                Ok::<_, anyhow::Error>((tables, load_id2u(&conn)))
-            })
-            .await??;
+                (tables, load_id2u(&conn))
+            };
             // 没保存到通讯录的群不在联系人表里，用这个库自己的 Name2Id 认出是哪个聊天
             let unknown: HashMap<String, String> = id2u
                 .into_values()
@@ -212,54 +208,60 @@ pub async fn q_search(
         .map(|(_, uname)| uname.clone())
         .filter(|uname| uname.contains("@chatroom"))
         .collect();
-    let group_nicknames = Arc::new(load_group_nickname_maps(db, groups).await.unwrap_or_default());
+    let group_nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
 
-    // 各分片并发查询
-    let mut tasks = tokio::task::JoinSet::new();
+    let mut shards = Vec::new();
     for (rel_key, tables) in targets {
-        let Some(conn) = db.open(&rel_key).await? else {
-            continue;
-        };
-        let keyword = keyword.to_string();
-        let names = names.clone();
-        let group_nicknames = Arc::clone(&group_nicknames);
-        tasks.spawn_blocking(move || {
-            let empty = HashMap::new();
-            let mut found = Vec::new();
-            let id2u = load_id2u(&conn); // 同一分片的表共用一份
-            for (table, uname) in &tables {
-                let chat_type = chat_type_of(uname, &names);
-                let rows = search_in_table(
-                    &conn,
-                    &id2u,
-                    table,
-                    uname,
-                    chat_type == "group",
-                    &names,
-                    group_nicknames.get(uname).unwrap_or(&empty),
-                    &keyword,
-                    since,
-                    until,
-                    msg_type,
-                    // 多取一条，才知道是不是还有
-                    limit + 1,
-                )
-                .with_context(|| format!("搜索 {} 失败", rel_key))?;
-                let chat = names.map.get(uname).unwrap_or(uname);
-                for mut row in rows {
-                    row["chat"] = json!(chat);
-                    row["username"] = json!(uname);
-                    row["chat_type"] = json!(chat_type);
-                    row["is_group"] = json!(chat_type == "group");
-                    found.push(row);
-                }
-            }
-            Ok::<_, anyhow::Error>(found)
-        });
+        if let Some(conn) = db.open(&rel_key)? {
+            shards.push((rel_key, tables, conn));
+        }
     }
+    // 各分片并发查询；连接不能跨线程共享，移进各自的线程
+    let (names, group_nicknames) = (names, &group_nicknames);
+    let found: Vec<Result<Vec<Value>>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = shards
+            .into_iter()
+            .map(|(rel_key, tables, conn)| {
+                scope.spawn(move || {
+                    let empty = HashMap::new();
+                    let mut found = Vec::new();
+                    let id2u = load_id2u(&conn); // 同一分片的表共用一份
+                    for (table, uname) in &tables {
+                        let chat_type = chat_type_of(uname, names);
+                        let rows = search_in_table(
+                            &conn,
+                            &id2u,
+                            table,
+                            uname,
+                            chat_type == "group",
+                            names,
+                            group_nicknames.get(uname).unwrap_or(&empty),
+                            keyword,
+                            since,
+                            until,
+                            msg_type,
+                            // 多取一条，才知道是不是还有
+                            limit + 1,
+                        )
+                        .with_context(|| format!("搜索 {} 失败", rel_key))?;
+                        let chat = names.map.get(uname).unwrap_or(uname);
+                        for mut row in rows {
+                            row["chat"] = json!(chat);
+                            row["username"] = json!(uname);
+                            row["chat_type"] = json!(chat_type);
+                            row["is_group"] = json!(chat_type == "group");
+                            found.push(row);
+                        }
+                    }
+                    Ok(found)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|thread| thread.join().expect("搜索线程出错")).collect()
+    });
     let mut results: Vec<Value> = Vec::new();
-    while let Some(found) = tasks.join_next().await {
-        results.extend(found??);
+    for rows in found {
+        results.extend(rows?);
     }
 
     results.sort_by_key(|r| std::cmp::Reverse(r["timestamp"].as_i64().unwrap_or(0)));
@@ -274,10 +276,10 @@ pub async fn q_search(
 }
 
 /// 把全文索引的命中换成原消息；找不到原消息的留着索引里的片段。
-async fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
+fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
     let mut conns = Vec::new();
     for rel_key in &names.msg_db_keys {
-        conns.extend(db.open(rel_key).await?);
+        conns.extend(db.open(rel_key)?);
     }
     let groups = hits
         .iter()
@@ -285,53 +287,46 @@ async fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result
         .filter(|uname| uname.contains("@chatroom"))
         .map(str::to_string)
         .collect();
-    let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
-    let names = names.clone();
-    let mut owned = hits.to_vec();
-    let owned = tokio::task::spawn_blocking(move || {
-        let empty = HashMap::new();
-        let mut id2u: HashMap<usize, HashMap<i64, String>> = HashMap::new();
-        for hit in owned.iter_mut() {
-            let local_id = hit.as_object_mut().and_then(|row| row.remove("local_id"));
-            let (Some(uname), Some(local_id), Some(ts)) = (
-                hit["username"].as_str().map(str::to_string),
-                local_id.and_then(|id| id.as_i64()),
-                hit["timestamp"].as_i64(),
-            ) else {
-                continue;
+    let group_nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
+    let empty = HashMap::new();
+    let mut id2u: HashMap<usize, HashMap<i64, String>> = HashMap::new();
+    for hit in hits.iter_mut() {
+        let local_id = hit.as_object_mut().and_then(|row| row.remove("local_id"));
+        let (Some(uname), Some(local_id), Some(ts)) = (
+            hit["username"].as_str().map(str::to_string),
+            local_id.and_then(|id| id.as_i64()),
+            hit["timestamp"].as_i64(),
+        ) else {
+            continue;
+        };
+        let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
+        for (index, conn) in conns.iter().enumerate() {
+            let sql = format!(
+                "SELECT local_id, local_type, create_time, real_sender_id,
+                        message_content, WCDB_CT_message_content
+                 FROM [{table}] WHERE local_id = ? AND create_time = ?"
+            );
+            // 这个库里没有这个聊天的表时 prepare 会失败，换下一个库
+            let Ok(mut stmt) = conn.prepare(&sql) else { continue };
+            let Ok(raw) = stmt.query_row([local_id, ts], read_message) else { continue };
+            let id2u = id2u.entry(index).or_insert_with(|| load_id2u(conn));
+            let chat_type = chat_type_of(&uname, names);
+            let chat = ChatContext {
+                username: &uname,
+                is_group: chat_type == "group",
+                id2u,
+                names,
+                group_nicknames: group_nicknames.get(&uname).unwrap_or(&empty),
             };
-            let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
-            for (index, conn) in conns.iter().enumerate() {
-                let sql = format!(
-                    "SELECT local_id, local_type, create_time, real_sender_id,
-                            message_content, WCDB_CT_message_content
-                     FROM [{table}] WHERE local_id = ? AND create_time = ?"
-                );
-                // 这个库里没有这个聊天的表时 prepare 会失败，换下一个库
-                let Ok(mut stmt) = conn.prepare(&sql) else { continue };
-                let Ok(raw) = stmt.query_row([local_id, ts], read_message) else { continue };
-                let id2u = id2u.entry(index).or_insert_with(|| load_id2u(conn));
-                let chat_type = chat_type_of(&uname, &names);
-                let chat = ChatContext {
-                    username: &uname,
-                    is_group: chat_type == "group",
-                    id2u,
-                    names: &names,
-                    group_nicknames: group_nicknames.get(&uname).unwrap_or(&empty),
-                };
-                let mut row = chat.message(&raw);
-                row["chat"] = hit["chat"].clone();
-                row["username"] = json!(uname);
-                row["chat_type"] = json!(chat_type);
-                row["is_group"] = json!(chat_type == "group");
-                *hit = row;
-                break;
-            }
+            let mut row = chat.message(&raw);
+            row["chat"] = hit["chat"].clone();
+            row["username"] = json!(uname);
+            row["chat_type"] = json!(chat_type);
+            row["is_group"] = json!(chat_type == "group");
+            *hit = row;
+            break;
         }
-        owned
-    })
-    .await?;
-    hits.clone_from_slice(&owned);
+    }
     Ok(())
 }
 

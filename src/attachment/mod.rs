@@ -27,7 +27,7 @@ struct Exported {
 }
 
 /// 把编号对应的图片或语音写到 `output`。
-pub async fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value> {
+pub fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value> {
     let id: AttachmentId = id.parse()?;
     let output = PathBuf::from(output);
     if output.exists() && !overwrite {
@@ -35,16 +35,16 @@ pub async fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result
     }
     let exported = match id.kind {
         AttachmentKind::Image => {
-            let conn = db.open_required("message/message_resource.db").await?;
+            let conn = db.open_required("message/message_resource.db")?;
             let base = db.db_dir().parent().context("数据目录不对")?.to_path_buf();
-            tokio::task::spawn_blocking(move || image(&conn, &base, &id)).await??
+            image(&conn, &base, &id)?
         }
         AttachmentKind::Voice => {
             let mut conns = Vec::new();
             for rel_key in db.rel_keys().filter(|key| key.starts_with("message/media_")) {
-                conns.extend(db.open(rel_key).await?);
+                conns.extend(db.open(rel_key)?);
             }
-            tokio::task::spawn_blocking(move || voice(&conns, &id)).await??
+            voice(&conns, &id)?
         }
     };
     if let Some(parent) = output.parent() {

@@ -4,17 +4,17 @@ use super::*;
 
 /// 查询朋友圈互动通知（点赞 + 评论），对应微信 app 右上角的红点入口。
 /// 空 `content` 是点赞，非空是评论正文。
-pub async fn q_sns_notifications(
+pub fn q_sns_notifications(
     db: &Db,
     names: &Names,
     limit: usize,
     since: Option<i64>,
     until: Option<i64>,
 ) -> Result<Value> {
-    let conn = db.open_required("sns/sns.db").await?;
+    let conn = db.open_required("sns/sns.db")?;
 
     type Row = (i64, i64, String, String, String);
-    let rows: Vec<Row> = tokio::task::spawn_blocking(move || {
+    let rows: Vec<Row> = {
         let mut filter = Filter::default();
         filter.and("create_time >= ?", since);
         filter.and("create_time <= ?", until);
@@ -36,9 +36,8 @@ pub async fn q_sns_notifications(
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok::<_, anyhow::Error>(rows)
-    })
-    .await??;
+        rows
+    };
 
     // 一次性取出涉及的 feed 原帖，避免 N+1 查询
     let feed_ids: Vec<i64> = {
@@ -47,11 +46,9 @@ pub async fn q_sns_notifications(
         v.dedup();
         v
     };
-    let conn = db.open_required("sns/sns.db").await?;
-    let feeds: HashMap<i64, (String, String)> = tokio::task::spawn_blocking(move || {
-        if feed_ids.is_empty() {
-            return Ok::<_, anyhow::Error>(HashMap::new());
-        }
+    let conn = db.open_required("sns/sns.db")?;
+    let mut feeds: HashMap<i64, (String, String)> = HashMap::new();
+    if !feed_ids.is_empty() {
         let placeholders = std::iter::repeat("?")
             .take(feed_ids.len())
             .collect::<Vec<_>>()
@@ -65,7 +62,6 @@ pub async fn q_sns_notifications(
             .map(|id| id as &dyn rusqlite::types::ToSql)
             .collect();
         let mut stmt = conn.prepare(&sql)?;
-        let mut map = HashMap::new();
         let mut rows2 = stmt.query(params.as_slice())?;
         while let Some(row) = rows2.next()? {
             let tid: i64 = row.get(0)?;
@@ -81,11 +77,9 @@ pub async fn q_sns_notifications(
             } else {
                 author
             };
-            map.insert(tid, (author, preview));
+            feeds.insert(tid, (author, preview));
         }
-        Ok(map)
-    })
-    .await??;
+    }
 
     let mut out = Vec::with_capacity(rows.len());
     for (ct, fid, from_u, from_nick, content) in rows {
@@ -140,7 +134,7 @@ pub(crate) fn media_count(timeline: Node) -> usize {
         })
 }
 
-/// SnsTimeLine 行解析产物。不含 display name（依赖 Names，需要出 spawn_blocking 再补）。
+/// SnsTimeLine 行解析产物。不含 display name（之后用 Names 补）。
 pub(crate) struct ParsedPost {
     pub tid: i64,
     pub create_time: i64,
@@ -178,7 +172,7 @@ pub(crate) fn parse_post_xml_fallback(tid: i64, user_name_column: &str, content:
     }
 }
 
-/// 纯 XML 解析，无 Names 依赖，可以在 spawn_blocking 里跑。
+/// 纯 XML 解析，不依赖 Names。
 /// user_name_column 为空时从 TimelineObject/<username> 兜底（转发帖）。
 ///
 /// 单 roxmltree DOM 解析一次出全部字段（createTime / contentDesc / username / media / location），
@@ -240,7 +234,7 @@ pub(crate) fn post_to_value(p: ParsedPost, names: &Names) -> Value {
 }
 
 /// 查询朋友圈时间线：按时间/作者筛选。用于浏览自己或好友的朋友圈。
-pub async fn q_sns_feed(
+pub fn q_sns_feed(
     db: &Db,
     names: &Names,
     keyword: Option<&str>,
@@ -249,11 +243,11 @@ pub async fn q_sns_feed(
     until: Option<i64>,
     user: Option<&str>,
 ) -> Result<Value> {
-    let conn = db.open_required("sns/sns.db").await?;
+    let conn = db.open_required("sns/sns.db")?;
 
     let limit = limit.min(SNS_MAX_LIMIT);
     let user_uname = match user {
-        Some(q) => Some(resolve_username(db, names, q).await?),
+        Some(q) => Some(resolve_username(db, names, q)?),
         None => None,
     };
 
@@ -263,7 +257,7 @@ pub async fn q_sns_feed(
     // 真正作者只在 XML <username> 里。SQL 层 `user_name = ?` 会把这部分提前漏掉，
     // 让 parse_post_xml 的 fallback 失效。所以扫全表 → parse → 用 ParsedPost.author_username 过滤。
     // (createTime 也不是列，本来就要扫全表 parse XML 才能正确按时间排序。)
-    let (parsed, newest, capped, truncated) = tokio::task::spawn_blocking(move || {
+    let (parsed, newest, capped, truncated) = {
         let sql = "SELECT tid, user_name, content FROM SnsTimeLine ORDER BY tid DESC";
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], |row| Ok((
@@ -296,8 +290,8 @@ pub async fn q_sns_feed(
         out.sort_by_key(|p| std::cmp::Reverse(p.create_time));
         let truncated = out.len() > limit;
         out.truncate(limit);
-        Ok::<_, anyhow::Error>((out, newest, capped, truncated))
-    }).await??;
+        (out, newest, capped, truncated)
+    };
 
     let posts: Vec<Value> = parsed
         .into_iter()

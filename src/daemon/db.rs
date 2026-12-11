@@ -50,7 +50,7 @@ impl Db {
     }
 
     /// 打开查询用连接；没有密钥或文件不存在时返回 None。
-    pub async fn open(&self, rel_key: &str) -> Result<Option<Connection>> {
+    pub fn open(&self, rel_key: &str) -> Result<Option<Connection>> {
         let Some(key_hex) = self.key_hex(rel_key) else {
             return Ok(None);
         };
@@ -58,16 +58,12 @@ impl Db {
         if !src.exists() {
             return Ok(None);
         }
-        tokio::task::spawn_blocking(move || sqlcipher::open_encrypted_readonly(&src, &key_hex))
-            .await
-            .context("打开数据库的任务失败")?
-            .map(Some)
+        sqlcipher::open_encrypted_readonly(&src, &key_hex).map(Some)
     }
 
     /// 同 `open`，打不开就报错。
-    pub async fn open_required(&self, rel_key: &str) -> Result<Connection> {
-        self.open(rel_key)
-            .await?
+    pub fn open_required(&self, rel_key: &str) -> Result<Connection> {
+        self.open(rel_key)?
             .with_context(|| format!("无法打开 {}（没有密钥或文件不存在）", rel_key))
     }
 }

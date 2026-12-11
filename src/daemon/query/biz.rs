@@ -78,7 +78,7 @@ pub(crate) fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
 /// 查询公众号文章推送（biz_message_*.db 分片）
 ///
 /// 每条消息可能包含多篇文章（多图文推送）。返回所有文章展开就的平底列表。
-pub async fn q_biz_articles(
+pub fn q_biz_articles(
     db: &Db,
     names: &Names,
     limit: usize,
@@ -89,7 +89,7 @@ pub async fn q_biz_articles(
 ) -> Result<Value> {
     let mut biz_conns = Vec::new();
     for rel_key in &names.biz_msg_db_keys {
-        if let Some(conn) = db.open(rel_key).await? {
+        if let Some(conn) = db.open(rel_key)? {
             biz_conns.push(conn);
         }
     }
@@ -102,17 +102,16 @@ pub async fn q_biz_articles(
     // 开启 --unread：从 session.db 拿“公众号 + unread_count>0”的 username 子集，
     // 作为合集过滤（与 --account 取交集），后续结果按 account_username 去重取顶 1 篇。
     let unread_usernames: Option<std::collections::HashSet<String>> = if unread {
-        let conn = db.open_required(SESSION_DB).await?;
-        let unread_rows: Vec<String> = tokio::task::spawn_blocking(move || {
+        let conn = db.open_required(SESSION_DB)?;
+        let unread_rows: Vec<String> = {
             let mut stmt =
                 conn.prepare("SELECT username FROM SessionTable WHERE unread_count > 0")?;
             let rows: Vec<String> = stmt
                 .query_map([], |row| row.get::<_, String>(0))?
                 .filter_map(|r| r.ok())
                 .collect();
-            Ok::<_, anyhow::Error>(rows)
-        })
-        .await??;
+            rows
+        };
         // 仅保留公众号类型的未读会话
         let set: std::collections::HashSet<String> = unread_rows
             .into_iter()
@@ -140,7 +139,7 @@ pub async fn q_biz_articles(
         .collect();
 
     // 查询每个号的推送
-    let rows: Vec<(String, i64, i64, Vec<u8>)> = tokio::task::spawn_blocking(move || {
+    let rows: Vec<(String, i64, i64, Vec<u8>)> = {
         let mut all_rows: Vec<(String, i64, i64, Vec<u8>)> = Vec::new();
 
         for conn in biz_conns {
@@ -191,9 +190,8 @@ pub async fn q_biz_articles(
                 }
             }
         }
-        Ok::<_, anyhow::Error>(all_rows)
-    })
-    .await??;
+        all_rows
+    };
 
     // 4. 解压并解析 XML
     let mut articles: Vec<BizArticle> = Vec::new();

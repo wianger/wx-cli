@@ -2,33 +2,27 @@
 
 use super::*;
 
-pub(crate) async fn session_last_timestamp(db: &Db, username: &str) -> Option<i64> {
-    let conn = db.open(SESSION_DB).await.ok()??;
-    let username = username.to_string();
-    tokio::task::spawn_blocking(move || {
-        conn.query_row(
-            "SELECT last_timestamp FROM SessionTable WHERE username = ?",
-            [&username],
-            |row| row.get::<_, i64>(0),
-        )
-        .ok()
-    })
-    .await
-    .ok()?
+pub(crate) fn session_last_timestamp(db: &Db, username: &str) -> Option<i64> {
+    let conn = db.open(SESSION_DB).ok()??;
+    conn.query_row(
+        "SELECT last_timestamp FROM SessionTable WHERE username = ?",
+        [username],
+        |row| row.get::<_, i64>(0),
+    )
+    .ok()
 }
 
 /// 查询最近会话列表
-pub async fn q_sessions(
+pub fn q_sessions(
     db: &Db,
     names: &Names,
     limit: usize,
     unread_only: bool,
     chat_types: &[String],
 ) -> Result<Value> {
-    let conn = db.open_required(SESSION_DB).await?;
+    let conn = db.open_required(SESSION_DB)?;
 
-    let rows: Vec<(String, i64, Vec<u8>, i64, i64, String, String)> =
-        tokio::task::spawn_blocking(move || {
+    let rows: Vec<(String, i64, Vec<u8>, i64, i64, String, String)> = {
             let mut stmt = conn.prepare(
                 "SELECT username, unread_count, summary, last_timestamp,
                     last_msg_type, last_msg_sender, last_sender_display_name
@@ -49,9 +43,8 @@ pub async fn q_sessions(
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok::<_, anyhow::Error>(rows)
-        })
-        .await??;
+            rows
+        };
 
     let mut rows: Vec<_> = rows
         .into_iter()
@@ -66,7 +59,7 @@ pub async fn q_sessions(
         .filter(|row| row.0.contains("@chatroom") && !row.5.is_empty())
         .map(|row| row.0.clone())
         .collect();
-    let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
+    let group_nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
 
     let empty = HashMap::new();
     let mut results = Vec::new();

@@ -77,15 +77,15 @@ pub(crate) const CONTACT_DB: &str = "contact/contact.db";
 /// 自己的显示名
 pub(crate) const ME: &str = "我";
 
-pub async fn load_names(db: &Db) -> Result<Names> {
+pub fn load_names(db: &Db) -> Result<Names> {
     let contact_stamp = db.source_stamp(CONTACT_DB);
     let mut map = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();
     let mut friends = HashSet::new();
     let mut nicknames = HashMap::new();
-    if let Some(conn) = db.open(CONTACT_DB).await? {
+    if let Some(conn) = db.open(CONTACT_DB)? {
         let rows: Vec<(String, String, String, i64, i64)> =
-            tokio::task::spawn_blocking(move || {
+            {
                 let mut stmt = conn.prepare(
                     "SELECT username, nick_name, remark, verify_flag, flag FROM contact",
                 )?;
@@ -100,9 +100,8 @@ pub async fn load_names(db: &Db) -> Result<Names> {
                         ))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok::<_, anyhow::Error>(rows)
-            })
-            .await??;
+                rows
+            };
 
         for (uname, nick, remark, vf, flag) in rows {
             let display = if !remark.is_empty() {
@@ -162,7 +161,7 @@ pub async fn load_names(db: &Db) -> Result<Names> {
 /// 全量加载的，里面同时包含群（`@chatroom`）、公众号（`gh_*` / `biz_*` / verify_flag != 0）、
 /// 折叠入口（`brandsessionholder` / `@placeholder_foldgroup`）以及微信内部 `@xxx` 系统账号。
 /// 这些都不应该出现在 `wx contacts` 输出里，统一走 `chat_type_of` 这条同样的真相判定。
-pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Result<Value> {
+pub fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Result<Value> {
     let mut contacts: Vec<Value> = names
         .map
         .iter()
@@ -193,17 +192,18 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
 }
 
 /// 当前的联系人；contact.db 有变化（新好友、改备注）时先重新读取。
-pub async fn fresh_names(
+pub fn fresh_names(
     db: &Db,
-    names: &tokio::sync::RwLock<Arc<Names>>,
+    names: &RwLock<Arc<Names>>,
 ) -> Arc<Names> {
-    let current = Arc::clone(&*names.read().await);
+    // 别的线程拿着锁时 panic 了，锁里的数据仍然完整，照常用
+    let current = Arc::clone(&names.read().unwrap_or_else(|e| e.into_inner()));
     if current.contact_stamp == db.source_stamp(CONTACT_DB) {
         return current;
     }
-    match load_names(db).await {
+    match load_names(db) {
         Ok(mut new) => {
-            let mut guard = names.write().await;
+            let mut guard = names.write().unwrap_or_else(|e| e.into_inner());
             new.msg_db_keys = guard.msg_db_keys.clone();
             new.biz_msg_db_keys = guard.biz_msg_db_keys.clone();
             *guard = Arc::new(new);
@@ -217,11 +217,11 @@ pub async fn fresh_names(
 }
 
 /// 把用户输入的聊天名（或 username）换成 username；找不到、对得上多个时报错。
-pub(crate) async fn resolve_username(db: &Db, names: &Names, chat: &str) -> Result<String> {
+pub(crate) fn resolve_username(db: &Db, names: &Names, chat: &str) -> Result<String> {
     if names.map.contains_key(chat) || chat.contains("@chatroom") {
         return Ok(chat.to_string());
     }
-    let sessions = session_timestamps(db).await.unwrap_or_default();
+    let sessions = session_timestamps(db).unwrap_or_default();
     pick_username(chat, names, &sessions.into_iter().collect())
 }
 
@@ -318,19 +318,16 @@ mod pick_username_tests {
 }
 
 /// 会话列表里每个会话的 (username, last_timestamp)。
-pub(crate) async fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
-    let conn = db.open_required(SESSION_DB).await?;
+pub(crate) fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
+    let conn = db.open_required(SESSION_DB)?;
 
-    tokio::task::spawn_blocking(move || {
-        let mut stmt = conn.prepare(
-            "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
-        )?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1).unwrap_or(0)))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok::<_, anyhow::Error>(rows)
-    })
-    .await?
+    let mut stmt = conn.prepare(
+        "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1).unwrap_or(0)))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }

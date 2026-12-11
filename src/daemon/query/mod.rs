@@ -41,7 +41,7 @@ use roxmltree::{Document, Node};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use crate::attachment::{normalize_wxid, AttachmentId};
 use super::db::Db;
 

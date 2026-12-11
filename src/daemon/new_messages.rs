@@ -11,7 +11,6 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 const DAY: i64 = 24 * 3600;
 
@@ -33,7 +32,7 @@ struct Found {
 /// 返回 `{ messages, progress }`，最多 `limit` 条，多出来的下次返回。
 ///
 /// 第一次（`progress` 为 None）从 24 小时前开始；`limit` 为 0 时只记下当前进度。
-pub async fn new_messages(
+pub fn new_messages(
     db: &Db,
     names: &Names,
     progress: Option<Progress>,
@@ -46,7 +45,7 @@ pub async fn new_messages(
     let since = if first_run { now - DAY } else { old.checked_at - DAY };
     // 第一次没有编号可比，只看最近活跃的聊天
     let active: HashMap<String, String> = session_timestamps(db)
-        .await?
+        ?
         .into_iter()
         .filter(|(_, last)| !first_run || *last > since)
         .map(|(uname, _)| (format!("{:x}", md5::compute(&uname)), uname))
@@ -62,17 +61,16 @@ pub async fn new_messages(
     let mut next = Progress { checked_at: now, seen: HashMap::new() };
     let mut changed = Vec::new();
     for shard in &names.msg_db_keys {
-        let Some(conn) = db.open(shard).await? else {
+        let Some(conn) = db.open(shard)? else {
             continue;
         };
-        let (conn, current) = tokio::task::spawn_blocking(move || {
+        let (conn, current) = {
             let current = conn
                 .prepare("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'Msg_%'")?
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<rusqlite::Result<HashMap<String, i64>>>()?;
-            Ok::<_, anyhow::Error>((conn, current))
-        })
-        .await??;
+            (conn, current)
+        };
         let seen = old.seen.get(shard);
         let tables: Vec<(String, String, i64)> = current
             .iter()
@@ -93,13 +91,11 @@ pub async fn new_messages(
         .map(|(_, uname, _)| uname.clone())
         .filter(|uname| uname.contains("@chatroom"))
         .collect();
-    let nicknames = Arc::new(load_group_nickname_maps(db, groups).await.unwrap_or_default());
+    let nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
 
     let mut found: Vec<Found> = Vec::new();
     for (shard, conn, tables) in changed {
-        let nicknames = Arc::clone(&nicknames);
-        let names = names.clone();
-        let rows = tokio::task::spawn_blocking(move || {
+        let rows = {
             let id2u = load_id2u(&conn);
             let empty = HashMap::new();
             let mut found = Vec::new();
@@ -136,9 +132,8 @@ pub async fn new_messages(
                     });
                 }
             }
-            Ok::<_, anyhow::Error>(found)
-        })
-        .await??;
+            found
+        };
         found.extend(rows);
     }
 

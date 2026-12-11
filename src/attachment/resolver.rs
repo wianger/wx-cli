@@ -25,7 +25,7 @@ use super::AttachmentId;
 /// 只查数据库里记的 md5，不去找本地 .dat：文件可能根本不在本地。
 ///
 /// `conn` 是 `message_resource.db` 的连接。
-/// 同步函数 — caller 在 `spawn_blocking` 里跑。
+/// 同步函数。
 pub fn lookup_md5_blocking(
     conn: &Connection,
     chat: &str,

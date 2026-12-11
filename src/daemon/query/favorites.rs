@@ -11,15 +11,15 @@ pub(crate) fn extract_favorite_url(content: &str) -> Option<String> {
 }
 
 /// 查询收藏内容（favorite/favorite.db 的 fav_db_item 表）
-pub async fn q_favorites(
+pub fn q_favorites(
     db: &Db,
     limit: usize,
     fav_type: Option<i64>,
     query: Option<String>,
 ) -> Result<Value> {
-    let conn = db.open_required("favorite/favorite.db").await?;
+    let conn = db.open_required("favorite/favorite.db")?;
 
-    let rows: Vec<Value> = tokio::task::spawn_blocking(move || {
+    let rows: Vec<Value> = {
         let mut filter = Filter::default();
         filter.and("type = ?", fav_type);
         let like = query.as_deref().map(|q| format!("%{}%", search::escape_like_pattern(q)));
@@ -90,9 +90,8 @@ pub async fn q_favorites(
             .take(limit + 1) // 多取一条，看还有没有
             .collect();
 
-        Ok::<_, anyhow::Error>(rows)
-    })
-    .await??;
+        rows
+    };
 
     let truncated = rows.len() > limit;
     let rows = &rows[..rows.len().min(limit)];

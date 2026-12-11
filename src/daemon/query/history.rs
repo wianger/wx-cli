@@ -17,7 +17,7 @@ pub(crate) struct MessageShard {
 }
 
 /// 查询聊天记录
-pub async fn q_history(
+pub fn q_history(
     db: &Db,
     names: &Names,
     // None 表示所有聊天
@@ -28,14 +28,14 @@ pub async fn q_history(
     msg_type: Option<i64>,
 ) -> Result<Value> {
     let Some(chat) = chat else {
-        return history_of_all(db, names, limit, since, until, msg_type).await;
+        return history_of_all(db, names, limit, since, until, msg_type);
     };
-    let username = resolve_username(db, names, chat).await?;
-    history_of(db, names, &username, limit, since, until, msg_type).await
+    let username = resolve_username(db, names, chat)?;
+    history_of(db, names, &username, limit, since, until, msg_type)
 }
 
 /// 按用户名取一页聊天记录。
-pub(crate) async fn history_of(
+pub(crate) fn history_of(
     db: &Db,
     names: &Names,
     username: &str,
@@ -49,13 +49,13 @@ pub(crate) async fn history_of(
     let is_group = chat_type == "group";
 
     // 按时间路由分片：避免为「最近 N 条」解密全部 message_*.db
-    let shards = find_msg_shards(db, names, username, since, until).await?;
+    let shards = find_msg_shards(db, names, username, since, until)?;
 
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut has_more = false;
     let group_nicknames = if is_group {
         load_group_nicknames(db, username)
-            .await
+            
             .unwrap_or_default()
     } else {
         HashMap::new()
@@ -63,37 +63,21 @@ pub(crate) async fn history_of(
     // 无时间窗/类型过滤时，可按分片 max_ts 做安全早停（见 history_can_early_stop）
     let allow_early_stop = since.is_none() && until.is_none() && msg_type.is_none();
     for (idx, shard) in shards.iter().enumerate() {
-        let rel = shard.rel_key.clone();
-        let tname = shard.table.clone();
-        let uname = username.to_string();
-        let is_group2 = is_group;
-        let names = names.clone();
-        let group_nicknames2 = group_nicknames.clone();
-        let limit2 = limit;
-
-        let conn = match db.open(&rel).await? {
-            Some(v) => v,
-            None => continue,
+        let Some(conn) = db.open(&shard.rel_key)? else {
+            continue;
         };
-
-        let msgs: Vec<Value> = tokio::task::spawn_blocking(move || {
-            let per_db_cap = limit2 + SAME_SECOND_MAX;
-            query_messages_conn(
-                &conn,
-                &tname,
-                &uname,
-                is_group2,
-                &names,
-                &group_nicknames2,
-                since,
-                until,
-                msg_type,
-                per_db_cap,
-            )
-        })
-        .await??;
-
-        all_msgs.extend(msgs);
+        all_msgs.extend(query_messages_conn(
+            &conn,
+            &shard.table,
+            username,
+            is_group,
+            names,
+            &group_nicknames,
+            since,
+            until,
+            msg_type,
+            limit + SAME_SECOND_MAX,
+        )?);
 
         if allow_early_stop {
             all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
@@ -131,7 +115,7 @@ pub(crate) async fn history_of(
     // 会话列表里的时间比查到的最新一条晚很多，多半是漏了数据
     if allow_early_stop && !shards.is_empty() {
         let newest = shards.first().map_or(0, |s| s.max_ts);
-        let expected = session_last_timestamp(db, username).await.unwrap_or(0);
+        let expected = session_last_timestamp(db, username).unwrap_or(0);
         if expected - newest > STALE_SECS {
             out["warning"] = json!(format!(
                 "会话列表显示最新消息在 {}，但只查到 {}，结果可能不完整",
@@ -215,7 +199,7 @@ pub(crate) fn timeline_top_needed_min_ts(timestamps: &[i64], needed: usize) -> O
 /// 所有聊天的消息按时间合在一起。
 ///
 /// 每个消息库只打开一次，各个聊天都用这几个连接查；联系人表也只复制一次。
-pub(crate) async fn history_of_all(
+pub(crate) fn history_of_all(
     db: &Db,
     names: &Names,
     limit: usize,
@@ -226,104 +210,100 @@ pub(crate) async fn history_of_all(
     let needed = limit.max(1);
 
     // 时间范围内可能有消息的会话全部查，最近活跃的在前，便于早停
-    let mut sessions = session_timestamps(db).await?;
+    let mut sessions = session_timestamps(db)?;
     sessions.retain(|(_, last)| since.map_or(true, |s| *last >= s));
     sessions.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
 
     let mut conns = Vec::new();
     for rel_key in &names.msg_db_keys {
-        conns.extend(db.open(rel_key).await?);
+        conns.extend(db.open(rel_key)?);
     }
     let groups = sessions
         .iter()
         .map(|(uname, _)| uname.clone())
         .filter(|uname| uname.contains("@chatroom"))
         .collect();
-    let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
-    let names = names.clone();
+    let group_nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
 
-    tokio::task::spawn_blocking(move || {
-        // 每个库里有哪些聊天的消息表
-        let mut shards = Vec::new();
-        for conn in &conns {
-            let tables: HashSet<String> = conn
-                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            shards.push((conn, tables));
-        }
-        let empty = HashMap::new();
-        let mut all: Vec<Value> = Vec::new();
-        let mut sessions_queried = 0usize;
-        // 某个聊天自己就有超过一页的消息
-        let mut more_in_a_chat = false;
+    // 每个库里有哪些聊天的消息表
+    let mut shards = Vec::new();
+    for conn in &conns {
+        let tables: HashSet<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        shards.push((conn, tables));
+    }
+    let empty = HashMap::new();
+    let mut all: Vec<Value> = Vec::new();
+    let mut sessions_queried = 0usize;
+    // 某个聊天自己就有超过一页的消息
+    let mut more_in_a_chat = false;
 
-        for (idx, (uname, _)) in sessions.iter().enumerate() {
-            sessions_queried += 1;
-            let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
-            let chat_type = chat_type_of(uname, &names);
-            let is_group = chat_type == "group";
-            let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
-            // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
-            let mut msgs = Vec::new();
-            for (conn, tables) in &shards {
-                if tables.contains(&table) {
-                    msgs.extend(query_messages_conn(
-                        conn,
-                        &table,
-                        uname,
-                        is_group,
-                        &names,
-                        nicknames,
-                        since,
-                        until,
-                        msg_type,
-                        needed + SAME_SECOND_MAX,
-                    )?);
-                }
-            }
-            msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-            let end = whole_seconds_end(&msgs, needed);
-            more_in_a_chat |= end < msgs.len();
-            msgs.truncate(end);
-            for mut row in msgs {
-                row["chat"] = json!(names.display(uname));
-                row["username"] = json!(uname);
-                row["is_group"] = json!(is_group);
-                row["chat_type"] = json!(chat_type);
-                all.push(row);
-            }
-
-            // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
-            let ts: Vec<i64> = all
-                .iter()
-                .filter_map(|m| m["timestamp"].as_i64())
-                .collect();
-            let top_min = timeline_top_needed_min_ts(&ts, needed);
-            let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
-            if timeline_can_early_stop(needed, ts.len(), top_min, remaining_max) {
-                break;
+    for (idx, (uname, _)) in sessions.iter().enumerate() {
+        sessions_queried += 1;
+        let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
+        let chat_type = chat_type_of(uname, &names);
+        let is_group = chat_type == "group";
+        let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
+        // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
+        let mut msgs = Vec::new();
+        for (conn, tables) in &shards {
+            if tables.contains(&table) {
+                msgs.extend(query_messages_conn(
+                    conn,
+                    &table,
+                    uname,
+                    is_group,
+                    &names,
+                    nicknames,
+                    since,
+                    until,
+                    msg_type,
+                    needed + SAME_SECOND_MAX,
+                )?);
             }
         }
-
-        all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-        let has_more = whole_seconds_end(&all, needed) < all.len()
-            || sessions_queried < sessions.len()
-            || more_in_a_chat;
-        all.truncate(whole_seconds_end(&all, needed));
-        all.reverse();
-
-        let mut out = json!({
-            "count": all.len(),
-            "has_more": has_more,
-            "messages": all,
-        });
-        if has_more {
-            out["next"] = next_page(&out["messages"]);
+        msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+        let end = whole_seconds_end(&msgs, needed);
+        more_in_a_chat |= end < msgs.len();
+        msgs.truncate(end);
+        for mut row in msgs {
+            row["chat"] = json!(names.display(uname));
+            row["username"] = json!(uname);
+            row["is_group"] = json!(is_group);
+            row["chat_type"] = json!(chat_type);
+            all.push(row);
         }
-        Ok::<_, anyhow::Error>(out)
-    })
-    .await?
+
+        // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
+        let ts: Vec<i64> = all
+            .iter()
+            .filter_map(|m| m["timestamp"].as_i64())
+            .collect();
+        let top_min = timeline_top_needed_min_ts(&ts, needed);
+        let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
+        if timeline_can_early_stop(needed, ts.len(), top_min, remaining_max) {
+            break;
+        }
+    }
+
+    all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+    let has_more = whole_seconds_end(&all, needed) < all.len()
+        || sessions_queried < sessions.len()
+        || more_in_a_chat;
+    all.truncate(whole_seconds_end(&all, needed));
+    all.reverse();
+
+    let mut out = json!({
+        "count": all.len(),
+        "has_more": has_more,
+        "messages": all,
+    });
+    if has_more {
+        out["next"] = next_page(&out["messages"]);
+    }
+    Ok(out)
 }
 
 /// 继续翻页要加的参数
@@ -339,7 +319,7 @@ pub(crate) fn next_page(messages: &Value) -> Value {
 /// 每次都打开全部分片读该表当前的时间范围，再按 since/until 过滤。
 /// 不要把时间范围缓存到磁盘：微信先写 WAL，主库 mtime 可能长时间不变，
 /// 过期的范围会让新消息被静默跳过；在线打开一个分片只需几毫秒。
-pub(crate) async fn find_msg_shards(
+pub(crate) fn find_msg_shards(
     db: &Db,
     names: &Names,
     username: &str,
@@ -351,32 +331,26 @@ pub(crate) async fn find_msg_shards(
     let mut results: Vec<MessageShard> = Vec::new();
 
     for rel_key in &names.msg_db_keys {
-        let conn = match db.open(rel_key).await? {
+        let conn = match db.open(rel_key)? {
             Some(v) => v,
             None => continue,
         };
-        let tname = table_name.clone();
-        let (min_ts, max_ts): (Option<i64>, Option<i64>) =
-            tokio::task::spawn_blocking(move || {
-                let table_exists: bool = conn
-                    .query_row(
-                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                        [&tname],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .is_ok();
-                if !table_exists {
-                    return Ok::<_, anyhow::Error>((None, None));
-                }
-                // create_time 没有索引，MAX/MIN 要整表扫，大群一次就是零点几秒；
-                // sort_seq 有索引，顺序和 create_time 一致（真实数据 1389 张表核对过）
-                let edge = |order: &str| -> Option<i64> {
-                    let sql = format!("SELECT create_time FROM [{tname}] ORDER BY sort_seq {order} LIMIT 1");
-                    conn.query_row(&sql, [], |row| row.get(0)).ok()
-                };
-                Ok((edge("ASC"), edge("DESC")))
+        let tname = &table_name;
+        let table_exists = conn
+            .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [tname], |row| {
+                row.get::<_, i64>(0)
             })
-            .await??;
+            .is_ok();
+        if !table_exists {
+            continue;
+        }
+        // create_time 没有索引，MAX/MIN 要整表扫，大群一次就是零点几秒；
+        // sort_seq 有索引，顺序和 create_time 一致（真实数据 1389 张表核对过）
+        let edge = |order: &str| -> Option<i64> {
+            let sql = format!("SELECT create_time FROM [{tname}] ORDER BY sort_seq {order} LIMIT 1");
+            conn.query_row(&sql, [], |row| row.get(0)).ok()
+        };
+        let (min_ts, max_ts) = (edge("ASC"), edge("DESC"));
 
         if let (Some(s), Some(hi)) = (since, max_ts) {
             if hi < s {

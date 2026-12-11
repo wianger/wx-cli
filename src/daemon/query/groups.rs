@@ -2,44 +2,37 @@
 
 use super::*;
 
-pub(crate) async fn load_group_nicknames(
+pub(crate) fn load_group_nicknames(
     db: &Db,
     chat_username: &str,
 ) -> Result<HashMap<String, String>> {
     if !chat_username.contains("@chatroom") {
         return Ok(HashMap::new());
     }
-    let Some(conn) = db.open(CONTACT_DB).await? else {
+    let Some(conn) = db.open(CONTACT_DB)? else {
         return Ok(HashMap::new());
     };
-    let chat = chat_username.to_string();
-    tokio::task::spawn_blocking(move || {
-        Ok::<_, anyhow::Error>(load_group_nickname_map_from_conn(&conn, &chat, None))
-    })
-    .await?
+    Ok(load_group_nickname_map_from_conn(&conn, chat_username, None))
 }
 
-pub(crate) async fn load_group_nickname_maps(
+pub(crate) fn load_group_nickname_maps(
     db: &Db,
     chat_usernames: HashSet<String>,
 ) -> Result<HashMap<String, HashMap<String, String>>> {
     if chat_usernames.is_empty() {
         return Ok(HashMap::new());
     }
-    let Some(conn) = db.open(CONTACT_DB).await? else {
+    let Some(conn) = db.open(CONTACT_DB)? else {
         return Ok(HashMap::new());
     };
-    tokio::task::spawn_blocking(move || {
-        let mut out = HashMap::new();
-        for chat in chat_usernames {
-            let nicknames = load_group_nickname_map_from_conn(&conn, &chat, None);
-            if !nicknames.is_empty() {
-                out.insert(chat, nicknames);
-            }
+    let mut out = HashMap::new();
+    for chat in chat_usernames {
+        let nicknames = load_group_nickname_map_from_conn(&conn, &chat, None);
+        if !nicknames.is_empty() {
+            out.insert(chat, nicknames);
         }
-        Ok::<_, anyhow::Error>(out)
-    })
-    .await?
+    }
+    Ok(out)
 }
 
 pub(crate) fn load_group_nickname_map_from_conn(
@@ -330,22 +323,19 @@ pub(crate) fn parse_group_nickname_map(
 
 /// 查询群成员：优先从 contact.db 的 chatroom_member/chat_room 表获取完整列表，
 /// 若表不存在则退化为从消息记录聚合有发言记录的成员
-pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
-    let username = resolve_username(db, names, chat).await?;
+pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
+    let username = resolve_username(db, names, chat)?;
 
     if !username.contains("@chatroom") {
         anyhow::bail!("'{}' 不是群聊，无法查看群成员", names.display(&username));
     }
 
     let display = names.display(&username);
-    let names_map = names.map.clone();
 
     // 优先路径：contact.db → chatroom_member + chat_room（完整成员列表）
-    if let Some(conn) = db.open(CONTACT_DB).await? {
-        let uname2 = username.clone();
-        let names_map2 = names_map.clone();
+    if let Some(conn) = db.open(CONTACT_DB)? {
 
-        let members_opt: Option<Vec<Value>> = tokio::task::spawn_blocking(move || {
+        let members_opt: Option<Vec<Value>> = (|| {
 
             let has_table: bool = conn
                 .query_row(
@@ -361,7 +351,7 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
 
             // 从 chat_room 表获取整数 room_id 和群主
             let (room_id, owner): (i64, String) = conn
-                .query_row("SELECT id, owner FROM chat_room WHERE username = ?", [&uname2], |row| {
+                .query_row("SELECT id, owner FROM chat_room WHERE username = ?", [&username], |row| {
                     Ok((row.get(0)?, row.get::<_, String>(1).unwrap_or_default()))
                 })
                 .unwrap_or((0, String::new()));
@@ -395,12 +385,12 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             let target_usernames: HashSet<String> =
                 raw.iter().map(|(uid, _, _)| uid.clone()).collect();
             let group_nicknames =
-                load_group_nickname_map_from_conn(&conn, &uname2, Some(&target_usernames));
+                load_group_nickname_map_from_conn(&conn, &username, Some(&target_usernames));
 
             let mut members: Vec<Value> = raw
                 .iter()
                 .map(|(uid, nick, remark)| {
-                    let contact_display = contact_display(uid, nick, remark, &names_map2);
+                    let contact_display = contact_display(uid, nick, remark, &names.map);
                     let group_nickname = group_nicknames.get(uid).cloned().unwrap_or_default();
                     let disp = if group_nickname.is_empty() {
                         contact_display.clone()
@@ -432,8 +422,7 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             });
 
             Ok(Some(members))
-        })
-        .await??;
+        })()?;
 
         if let Some(members) = members_opt {
             return Ok(json!({
@@ -446,7 +435,7 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
     }
 
     // 降级路径：从消息记录中聚合发言过的成员（必须 open，path 是加密源）
-    let shards = find_msg_shards(db, names, &username, None, None).await?;
+    let shards = find_msg_shards(db, names, &username, None, None)?;
     if shards.is_empty() {
         return Ok(json!({
             "chat": display,
@@ -459,13 +448,11 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
 
     let mut sender_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     for shard in &shards {
-        let Some(conn) = db.open(&shard.rel_key).await? else {
+        let Some(conn) = db.open(&shard.rel_key)? else {
             continue;
         };
-        let tname = shard.table.clone();
-        let uname = username.clone();
-
-        let senders: Vec<String> = tokio::task::spawn_blocking(move || {
+        let (tname, uname) = (&shard.table, &username);
+        let senders: Vec<String> = {
             let id2u = load_id2u(&conn);
             let mut stmt = conn.prepare(&format!(
                 "SELECT DISTINCT real_sender_id FROM [{}] WHERE real_sender_id > 0",
@@ -478,23 +465,22 @@ pub async fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             let senders: Vec<String> = ids
                 .iter()
                 .filter_map(|id| id2u.get(id))
-                .filter(|u| *u != &uname)
+                .filter(|u| *u != uname)
                 .cloned()
                 .collect();
-            Ok::<_, anyhow::Error>(senders)
-        })
-        .await??;
+            senders
+        };
 
         sender_set.extend(senders);
     }
 
     let group_nicknames = load_group_nicknames(db, &username)
-        .await
+        
         .unwrap_or_default();
     let mut members: Vec<Value> = sender_set
         .iter()
         .map(|u| {
-            let contact_display = names_map.get(u).cloned().unwrap_or_else(|| u.clone());
+            let contact_display = names.map.get(u).cloned().unwrap_or_else(|| u.clone());
             let group_nickname = group_nicknames.get(u).cloned().unwrap_or_default();
             let display = if group_nickname.is_empty() {
                 contact_display.clone()

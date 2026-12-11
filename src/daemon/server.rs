@@ -1,6 +1,6 @@
 use anyhow::Result;
-use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::{Arc, RwLock};
 
 use super::db::Db;
 use super::query::Names;
@@ -9,69 +9,63 @@ use crate::ipc::{Request, Response};
 /// 启动时的 exe_stamp：之后 wx 被替换了，命令行据此认出 daemon 是旧程序
 pub static EXE_STAMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// 启动 IPC server（Unix socket / Windows named pipe）
-pub async fn serve(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
+type SharedNames = Arc<RwLock<Arc<Names>>>;
+
+/// 启动 IPC server（Unix socket / Windows named pipe），每个连接一个线程
+pub fn serve(db: Arc<Db>, names: SharedNames) -> Result<()> {
     #[cfg(unix)]
-    serve_unix(db, names).await?;
-    #[cfg(windows)]
-    serve_windows(db, names).await?;
-    Ok(())
-}
-
-#[cfg(unix)]
-async fn serve_unix(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()> {
-    use tokio::net::UnixListener;
-    let sock_path = crate::config::sock_path();
-
-    // 已经拿到 daemon 锁，留下的 socket 文件只能是上次没清理掉的
-    if sock_path.exists() {
-        let _ = tokio::fs::remove_file(&sock_path).await;
-    }
-
-    let listener = UnixListener::bind(&sock_path)?;
-    // 设置权限 0600
-    #[cfg(unix)]
-    {
+    let listener = {
+        let sock_path = crate::config::sock_path();
+        // 已经拿到 daemon 锁，留下的 socket 文件只能是上次没清理掉的
+        let _ = std::fs::remove_file(&sock_path);
+        let listener = std::os::unix::net::UnixListener::bind(&sock_path)?;
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
-    }
+        eprintln!("[server] 监听 {}", sock_path.display());
+        listener
+    };
+    #[cfg(windows)]
+    use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions};
+    #[cfg(windows)]
+    let listener = {
+        // GenericNamespaced 在 Windows 上会自动拼接 `\\.\pipe\` 前缀
+        let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;
+        let listener = ListenerOptions::new().name(name).create_sync()?;
+        eprintln!("[server] 监听 \\\\.\\pipe\\wx-cli-daemon");
+        listener
+    };
 
-    eprintln!("[server] 监听 {}", sock_path.display());
-
-    loop {
-        let (stream, _) = listener.accept().await?;
-        let db2 = Arc::clone(&db);
-        let names2 = Arc::clone(&names);
-
-        tokio::spawn(async move {
-            if let Err(e) = handle_connection(stream, db2, names2).await {
+    for stream in listener.incoming() {
+        let stream = stream?;
+        let (db, names) = (Arc::clone(&db), Arc::clone(&names));
+        std::thread::spawn(move || {
+            if let Err(e) = handle_connection(stream, &db, &names) {
                 eprintln!("[server] 连接处理错误: {}", e);
             }
         });
     }
+    Ok(())
 }
 
 /// 处理一个连接：读一行请求，回一行结果
-async fn handle_connection<S>(stream: S, db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite,
-{
-    let (reader, mut writer) = tokio::io::split(stream);
-    let Some(line) = BufReader::new(reader).lines().next_line().await? else {
+fn handle_connection(stream: impl Read + Write, db: &Db, names: &RwLock<Arc<Names>>) -> Result<()> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
         return Ok(());
-    };
+    }
     let req: Request = match serde_json::from_str(&line) {
         Ok(r) => r,
         Err(e) => {
             let resp = Response::err(format!("JSON 解析错误: {}", e));
-            writer.write_all(resp.to_json_line()?.as_bytes()).await?;
+            reader.get_mut().write_all(resp.to_json_line()?.as_bytes())?;
             return Ok(());
         }
     };
 
     let shutdown = matches!(req, Request::Shutdown);
-    let resp = dispatch(req, &db, &names).await;
-    let written = writer.write_all(resp.to_json_line()?.as_bytes()).await;
+    let resp = dispatch(req, db, names);
+    let written = reader.get_mut().write_all(resp.to_json_line()?.as_bytes());
     if shutdown {
         super::cleanup_and_exit();
     }
@@ -79,35 +73,7 @@ where
     Ok(())
 }
 
-#[cfg(windows)]
-async fn serve_windows(
-    db: Arc<Db>,
-    names: Arc<tokio::sync::RwLock<Arc<Names>>>,
-) -> Result<()> {
-    use interprocess::local_socket::{tokio::prelude::*, GenericNamespaced, ListenerOptions};
-
-    // interprocess 的 GenericNamespaced 在 Windows 上会自动拼接 `\\.\pipe\` 前缀，
-    // 这里必须传相对名；client 端用 `\\.\pipe\wx-cli-daemon` 直接打开可以对上
-    let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;
-    let opts = ListenerOptions::new().name(name);
-    let listener = opts.create_tokio()?;
-
-    eprintln!("[server] 监听 \\\\.\\pipe\\wx-cli-daemon");
-
-    loop {
-        let conn = listener.accept().await?;
-        let db2 = Arc::clone(&db);
-        let names2 = Arc::clone(&names);
-
-        tokio::spawn(async move {
-            if let Err(e) = handle_connection(conn, db2, names2).await {
-                eprintln!("[server] 连接处理错误: {}", e);
-            }
-        });
-    }
-}
-
-async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>) -> Response {
+fn dispatch(req: Request, db: &Db, names: &RwLock<Arc<Names>>) -> Response {
     use super::{meta, query};
     use crate::ipc::Request::*;
 
@@ -124,8 +90,8 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
         _ => {}
     }
 
-    // 共享 Arc，后续 await 期间不持有锁，多个 IPC 请求可以并行
-    let names_arc = query::fresh_names(db, names).await;
+    // 只在取出 Arc 时持锁，多个请求可以并行
+    let names_arc = query::fresh_names(db, names);
 
     // 缺哪一类分片的密钥会让这次的结果不完整
     let shards = match &req {
@@ -137,34 +103,34 @@ async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>
     let result = match req {
         Ping | Shutdown => unreachable!("上面已经回复"),
         Sessions { limit, unread, filter } => {
-            query::q_sessions(db, &names_arc, limit, unread, &filter).await
+            query::q_sessions(db, &names_arc, limit, unread, &filter)
         }
         History { chat, limit, since, until, msg_type } => {
             let chat = chat.as_deref();
-            query::q_history(db, &names_arc, chat, limit, since, until, msg_type).await
+            query::q_history(db, &names_arc, chat, limit, since, until, msg_type)
         }
         Search { keyword, chats, limit, since, until, msg_type } => {
-            query::q_search(db, &names_arc, &keyword, chats, limit, since, until, msg_type).await
+            query::q_search(db, &names_arc, &keyword, chats, limit, since, until, msg_type)
         }
-        Contacts { query, limit } => query::q_contacts(&names_arc, query.as_deref(), limit).await,
-        Members { chat } => query::q_members(db, &names_arc, &chat).await,
+        Contacts { query, limit } => query::q_contacts(&names_arc, query.as_deref(), limit),
+        Members { chat } => query::q_members(db, &names_arc, &chat),
         NewMessages { progress, limit } => {
-            super::new_messages::new_messages(db, &names_arc, progress, limit).await
+            super::new_messages::new_messages(db, &names_arc, progress, limit)
         }
-        Favorites { limit, fav_type, query } => query::q_favorites(db, limit, fav_type, query).await,
+        Favorites { limit, fav_type, query } => query::q_favorites(db, limit, fav_type, query),
         BizArticles { limit, account, since, until, unread } => {
-            query::q_biz_articles(db, &names_arc, limit, account, since, until, unread).await
+            query::q_biz_articles(db, &names_arc, limit, account, since, until, unread)
         }
         Sns { keyword, user, notifications, limit, since, until } => {
             if notifications {
-                query::q_sns_notifications(db, &names_arc, limit, since, until).await
+                query::q_sns_notifications(db, &names_arc, limit, since, until)
             } else {
                 let (keyword, user) = (keyword.as_deref(), user.as_deref());
-                query::q_sns_feed(db, &names_arc, keyword, limit, since, until, user).await
+                query::q_sns_feed(db, &names_arc, keyword, limit, since, until, user)
             }
         }
         Extract { attachment_id, output, overwrite } => {
-            crate::attachment::extract(db, &attachment_id, &output, overwrite).await
+            crate::attachment::extract(db, &attachment_id, &output, overwrite)
         }
     };
     let mut resp = match result {
