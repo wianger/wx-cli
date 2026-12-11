@@ -21,12 +21,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+      # 按工具链和 Cargo.lock 缓存依赖的编译产物，自动清掉本项目自己的
+      - uses: Swatinem/rust-cache@v2
 
       - run: cargo test --locked
