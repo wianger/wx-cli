@@ -177,8 +177,9 @@ wx sessions
 若 `doctor` 提示关键分片缺密钥，或查询结果里有 `warning`：
 
 ```bash
-sudo wx init --force --hook-seconds 90
-# 等待期间在微信里打开相关聊天（冷分片可能需触发加载）
+sudo wx init --force --hook-seconds 90   # macOS：等待期间在微信里打开相关聊天（冷分片可能需触发加载）
+sudo wx init --force                     # Linux：先在微信里打开相关聊天
+wx init --force                          # Windows（管理员 PowerShell）：先在微信里打开相关聊天
 wx doctor
 ```
 

@@ -6,15 +6,19 @@ use std::path::{Path, PathBuf};
 /// 缺密钥时让用户运行的命令
 #[cfg(windows)]
 pub const RECOMMENDED_KEY_EXTRACT: &str = "wx init --force";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub const RECOMMENDED_KEY_EXTRACT: &str = "sudo wx init --force --hook-seconds 90";
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const RECOMMENDED_KEY_EXTRACT: &str = "sudo wx init --force";
 
 /// 同上，带操作说明
 #[cfg(windows)]
 pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init --force（先登录微信，并打开相关聊天）";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub const RECOMMENDED_KEY_EXTRACT_HINT: &str =
     "sudo wx init --force --hook-seconds 90（等待期间在微信中打开相关聊天）";
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "sudo wx init --force（先登录微信，并打开相关聊天）";
 
 #[derive(Debug, Clone)]
 pub struct Config {
