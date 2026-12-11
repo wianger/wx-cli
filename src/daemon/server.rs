@@ -44,28 +44,22 @@ async fn serve_unix(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) ->
         let names2 = Arc::clone(&names);
 
         tokio::spawn(async move {
-            if let Err(e) = handle_connection_unix(stream, db2, names2).await {
+            if let Err(e) = handle_connection(stream, db2, names2).await {
                 eprintln!("[server] 连接处理错误: {}", e);
             }
         });
     }
 }
 
-#[cfg(unix)]
-async fn handle_connection_unix(
-    stream: tokio::net::UnixStream,
-    db: Arc<Db>,
-    names: Arc<tokio::sync::RwLock<Arc<Names>>>,
-) -> Result<()> {
-    let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
-
-    let line = match lines.next_line().await? {
-        Some(l) => l,
-        None => return Ok(()),
+/// 处理一个连接：读一行请求，回一行结果
+async fn handle_connection<S>(stream: S, db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite,
+{
+    let (reader, mut writer) = tokio::io::split(stream);
+    let Some(line) = BufReader::new(reader).lines().next_line().await? else {
+        return Ok(());
     };
-
-    // 解析请求
     let req: Request = match serde_json::from_str(&line) {
         Ok(r) => r,
         Err(e) => {
@@ -106,44 +100,11 @@ async fn serve_windows(
         let names2 = Arc::clone(&names);
 
         tokio::spawn(async move {
-            if let Err(e) = handle_connection_windows(conn, db2, names2).await {
+            if let Err(e) = handle_connection(conn, db2, names2).await {
                 eprintln!("[server] 连接处理错误: {}", e);
             }
         });
     }
-}
-
-#[cfg(windows)]
-async fn handle_connection_windows(
-    conn: interprocess::local_socket::tokio::Stream,
-    db: Arc<Db>,
-    names: Arc<tokio::sync::RwLock<Arc<Names>>>,
-) -> Result<()> {
-    let (reader, mut writer) = tokio::io::split(conn);
-    let mut lines = BufReader::new(reader).lines();
-
-    let line = match lines.next_line().await? {
-        Some(l) => l,
-        None => return Ok(()),
-    };
-
-    let req: Request = match serde_json::from_str(&line) {
-        Ok(r) => r,
-        Err(e) => {
-            let resp = Response::err(format!("JSON 解析错误: {}", e));
-            writer.write_all(resp.to_json_line()?.as_bytes()).await?;
-            return Ok(());
-        }
-    };
-
-    let shutdown = matches!(req, Request::Shutdown);
-    let resp = dispatch(req, &db, &names).await;
-    let written = writer.write_all(resp.to_json_line()?.as_bytes()).await;
-    if shutdown {
-        super::cleanup_and_exit();
-    }
-    written?;
-    Ok(())
 }
 
 async fn dispatch(req: Request, db: &Db, names: &tokio::sync::RwLock<Arc<Names>>) -> Response {

@@ -36,13 +36,7 @@ enum Ping {
 }
 
 fn ping() -> Ping {
-    #[cfg(unix)]
-    let resp = ping_unix();
-    #[cfg(windows)]
-    let resp = ping_windows();
-    #[cfg(not(any(unix, windows)))]
-    let resp: Result<Response> = Err(anyhow::anyhow!("不支持当前平台"));
-    match resp {
+    match ping_once() {
         Ok(resp) if resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true) => {
             Ping::Alive(resp.data)
         }
@@ -189,50 +183,33 @@ fn disinherit_std_handles() {
     }
 }
 
-#[cfg(unix)]
-fn ping_unix() -> Result<Response> {
-    use std::os::unix::net::UnixStream;
-    let sock_path = config::sock_path();
-    let mut stream = UnixStream::connect(&sock_path)?;
-    stream.set_read_timeout(Some(PING_TIMEOUT)).ok();
-    stream.set_write_timeout(Some(PING_TIMEOUT)).ok();
-
-    let req = serde_json::to_string(&Request::Ping)? + "\n";
-    stream.write_all(req.as_bytes())?;
-
-    let mut line = String::new();
-    let mut reader = BufReader::new(&stream);
-    reader.read_line(&mut line)?;
-
-    Ok(serde_json::from_str(&line)?)
-}
-
-#[cfg(windows)]
-fn ping_windows() -> Result<Response> {
-    // named pipe 没有读超时，放到线程里等；超时就不管那个线程了，本进程很快会退出
+/// named pipe 没有读超时，两边都放到线程里等；超时就不管那个线程了，本进程很快会退出
+fn ping_once() -> Result<Response> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(ping_windows_blocking());
+        let _ = tx.send(exchange(&Request::Ping));
     });
     rx.recv_timeout(PING_TIMEOUT)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
 }
 
-#[cfg(windows)]
-fn ping_windows_blocking() -> Result<Response> {
-    use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
+/// 连上 daemon，发一行请求，读一行回复
+fn exchange(req: &Request) -> Result<Response> {
+    #[cfg(unix)]
+    let stream = std::os::unix::net::UnixStream::connect(config::sock_path())?;
+    #[cfg(windows)]
+    let stream = {
+        use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
+        Stream::connect("wx-cli-daemon".to_ns_name::<GenericNamespaced>()?)?
+    };
+    #[cfg(not(any(unix, windows)))]
+    bail!("不支持当前平台");
 
-    let name = "wx-cli-daemon".to_ns_name::<GenericNamespaced>()?;
-    let stream = Stream::connect(name)?;
     let mut reader = BufReader::new(stream);
-
-    let req = serde_json::to_string(&Request::Ping)? + "\n";
-    reader.get_mut().write_all(req.as_bytes())?;
-
+    reader.get_mut().write_all((serde_json::to_string(req)? + "\n").as_bytes())?;
     let mut line = String::new();
     reader.read_line(&mut line)?;
-
-    Ok(serde_json::from_str(&line)?)
+    serde_json::from_str(&line).context("解析 daemon 响应失败")
 }
 
 /// 向 daemon 发送请求并返回响应
@@ -241,67 +218,11 @@ pub fn send(req: Request) -> Result<Response> {
     send_raw(req)
 }
 
+/// 不设超时：查询要多久就等多久，卡死的 daemon 在发请求前的 ping 就发现了
 fn send_raw(req: Request) -> Result<Response> {
-    #[cfg(unix)]
-    {
-        send_unix(req)
-    }
-    #[cfg(windows)]
-    {
-        send_windows(req)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        bail!("不支持当前平台")
-    }
-}
-
-#[cfg(unix)]
-fn send_unix(req: Request) -> Result<Response> {
-    use std::os::unix::net::UnixStream;
-    let sock_path = config::sock_path();
-    // 不设超时：和 Windows 一样等查询做完，卡死的 daemon 在发请求前的 ping 就发现了
-    let mut stream = UnixStream::connect(&sock_path).context("连接 daemon socket 失败")?;
-
-    let req_str = serde_json::to_string(&req)? + "\n";
-    stream.write_all(req_str.as_bytes())?;
-
-    let mut line = String::new();
-    let mut reader = BufReader::new(&stream);
-    reader.read_line(&mut line)?;
-
-    let resp: Response = serde_json::from_str(&line).context("解析 daemon 响应失败")?;
-
+    let resp = exchange(&req).context("连接 daemon 失败")?;
     if !resp.ok {
         bail!("{}", resp.error.as_deref().unwrap_or("未知错误"));
     }
-
-    Ok(resp)
-}
-
-#[cfg(windows)]
-fn send_windows(req: Request) -> Result<Response> {
-    use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
-
-    let name = "wx-cli-daemon"
-        .to_ns_name::<GenericNamespaced>()
-        .context("构造 pipe name 失败")?;
-    let stream = Stream::connect(name).context("连接 daemon named pipe 失败")?;
-
-    // interprocess::Stream 同时实现 Read + Write，但需要拆分读写端
-    let mut reader = BufReader::new(stream);
-
-    let req_str = serde_json::to_string(&req)? + "\n";
-    reader.get_mut().write_all(req_str.as_bytes())?;
-
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-
-    let resp: Response = serde_json::from_str(&line).context("解析 daemon 响应失败")?;
-
-    if !resp.ok {
-        bail!("{}", resp.error.as_deref().unwrap_or("未知错误"));
-    }
-
     Ok(resp)
 }
