@@ -29,7 +29,7 @@ pub(crate) async fn search_via_fts(
     let names_map = names.map.clone();
     let me = names.me.clone();
 
-    let (results, truncated) = tokio::task::spawn_blocking(move || {
+    let (mut results, truncated) = tokio::task::spawn_blocking(move || {
         let mut id2name: HashMap<i64, String> = HashMap::new();
         {
             let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
@@ -149,6 +149,12 @@ pub(crate) async fn search_via_fts(
         Ok::<_, anyhow::Error>((out, truncated))
     })
     .await??;
+    // 和逐个分片扫描的结果一样带上会话类型
+    for row in &mut results {
+        let chat_type = chat_type_of(row["username"].as_str().unwrap_or_default(), names);
+        row["chat_type"] = json!(chat_type);
+        row["is_group"] = json!(chat_type == "group");
+    }
 
     Ok(Some(json!({
         "keyword": keyword,
