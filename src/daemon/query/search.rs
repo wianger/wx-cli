@@ -14,18 +14,11 @@ pub(crate) async fn search_via_fts(
     since: Option<i64>,
     until: Option<i64>,
 ) -> Result<Option<Value>> {
-    const FTS_REL: &str = "message/message_fts.db";
-    if db.key_hex(FTS_REL).is_none() {
-        return Ok(None);
-    }
-    let Some(conn) = db.open(FTS_REL).await? else {
+    let Some(conn) = db.open("message/message_fts.db").await? else {
         return Ok(None);
     };
 
     let kw = keyword.to_string();
-    let since2 = since;
-    let until2 = until;
-    let limit2 = limit;
     let names_map = names.map.clone();
     let me = names.me.clone();
 
@@ -46,28 +39,16 @@ pub(crate) async fn search_via_fts(
             "message_fts_v4_2_content",
             "message_fts_v4_3_content",
         ];
-        let mut hits: Vec<(i64, i64, i64, i64, i64, String, i64)> = Vec::new();
-        // (create_time, sort_seq, session_id, sender_id, local_type, snippet, local_id)
-
+        // (snippet, local_id, sort_seq, local_type, session_id, sender_id, create_time)
+        let mut hits: Vec<(String, i64, i64, i64, i64, i64, i64)> = Vec::new();
         for table in content_tables {
-            let exists: bool = conn
-                .query_row(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                    [table],
-                    |r| r.get::<_, i64>(0),
-                )
-                .is_ok();
-            if !exists {
-                continue;
-            }
             let mut clauses = vec!["c0 LIKE ? ESCAPE '\\'".to_string()];
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-            params.push(Box::new(like.clone()));
-            if let Some(s) = since2 {
+            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(like.clone())];
+            if let Some(s) = since {
                 clauses.push("c6 >= ?".into());
                 params.push(Box::new(s));
             }
-            if let Some(u) = until2 {
+            if let Some(u) = until {
                 clauses.push("c6 <= ?".into());
                 params.push(Box::new(u));
             }
@@ -76,12 +57,11 @@ pub(crate) async fn search_via_fts(
                 table,
                 clauses.join(" AND ")
             );
-            // 多 content 表时多取一些，最终再 truncate
-            params.push(Box::new((limit2 * 4) as i64));
-            let params_ref: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|p| p.as_ref()).collect();
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(params_ref.as_slice(), |r| {
+            // 每张表都取够 limit 条，合起来再截
+            params.push(Box::new(limit as i64 + 1));
+            // 这一版微信没有这张表时跳过
+            let Ok(mut stmt) = conn.prepare(&sql) else { continue };
+            let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
                 Ok((
                     r.get::<_, String>(0).unwrap_or_default(),
                     r.get::<_, i64>(1).unwrap_or(0),
@@ -92,27 +72,16 @@ pub(crate) async fn search_via_fts(
                     r.get::<_, i64>(6).unwrap_or(0),
                 ))
             })?;
-            for row in rows.flatten() {
-                let (snippet, local_id, sort_seq, local_type, session_id, sender_id, create_time) =
-                    row;
-                hits.push((
-                    create_time,
-                    sort_seq,
-                    session_id,
-                    sender_id,
-                    local_type,
-                    snippet,
-                    local_id,
-                ));
-            }
+            hits.extend(rows.flatten());
         }
 
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        let truncated = hits.len() > limit2;
-        hits.truncate(limit2);
+        // 新的在前；同一秒按 sort_seq
+        hits.sort_by(|a, b| b.6.cmp(&a.6).then(b.2.cmp(&a.2)));
+        let truncated = hits.len() > limit;
+        hits.truncate(limit);
 
         let mut out = Vec::new();
-        for (ts, _sort_seq, session_id, sender_id, local_type, snippet, local_id) in hits {
+        for (snippet, local_id, _sort_seq, local_type, session_id, sender_id, ts) in hits {
             let talker = id2name
                 .get(&session_id)
                 .cloned()
@@ -555,10 +524,6 @@ mod tests {
         assert_eq!(rows[0]["sender_contact_display"].as_str(), Some("Alice Contact"));
         assert_eq!(rows[0]["sender_group_nickname"].as_str(), Some("同名"));
     }
-
-    /// q_attachments 是异步 + 依赖 Db，无法直接 unit-test 整条 pipeline。
-    /// 这里锁住 attachment row 复用 `add_sender_identity` 后的最终 JSON 形状：
-    /// 两个 group nickname 同为 "同名" 的成员，attachment 行可以通过 sender_username 区分。
 
     #[test]
     fn search_in_table_filters_appmsg_by_base_type() {
