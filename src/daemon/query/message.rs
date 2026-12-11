@@ -258,40 +258,30 @@ pub fn type_code(t: i64) -> i64 {
     (t as u64 & 0xFFFFFFFF) as i64
 }
 
-/// Agent 稳定英文 slug（与 CLI `--type` 对齐）；未知类型为 `type_<code>`。
+/// 消息类型：local_type 低 32 位、英文名（和命令行 `--type` 一致）、中文名
+pub const MSG_TYPES: [(i64, &str, &str); 11] = [
+    (1, "text", "文本"),
+    (3, "image", "图片"),
+    (34, "voice", "语音"),
+    (42, "card", "名片"),
+    (43, "video", "视频"),
+    (47, "sticker", "表情"),
+    (48, "location", "位置"),
+    (49, "appmsg", "链接/文件"), // 链接/文件/引用/合并… 见 appmsg_type
+    (50, "call", "通话"),
+    (10000, "system", "系统"),
+    (10002, "revoke", "撤回"),
+];
+
+/// 英文名；未知类型为 `type_<code>`
 pub fn type_id(t: i64) -> String {
-    match type_code(t) {
-        1 => "text".into(),
-        3 => "image".into(),
-        34 => "voice".into(),
-        42 => "card".into(),
-        43 => "video".into(),
-        47 => "sticker".into(),
-        48 => "location".into(),
-        49 => "appmsg".into(), // 链接/文件/引用/合并… 见 appmsg_type
-        50 => "call".into(),
-        10000 => "system".into(),
-        10002 => "revoke".into(),
-        n => format!("type_{}", n),
-    }
+    let code = type_code(t);
+    MSG_TYPES.iter().find(|(c, ..)| *c == code).map_or(format!("type_{code}"), |(_, id, _)| id.to_string())
 }
 
 pub fn fmt_type(t: i64) -> String {
-    let base = type_code(t);
-    match base {
-        1 => "文本".into(),
-        3 => "图片".into(),
-        34 => "语音".into(),
-        42 => "名片".into(),
-        43 => "视频".into(),
-        47 => "表情".into(),
-        48 => "位置".into(),
-        49 => "链接/文件".into(),
-        50 => "通话".into(),
-        10000 => "系统".into(),
-        10002 => "撤回".into(),
-        _ => format!("type={}", base),
-    }
+    let code = type_code(t);
+    MSG_TYPES.iter().find(|(c, ..)| *c == code).map_or(format!("type={code}"), |(.., label)| label.to_string())
 }
 
 /// 写入 Agent 友好的类型字段（不覆盖已有 `type` 显示名）。
