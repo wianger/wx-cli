@@ -43,6 +43,13 @@ async fn async_run() -> Result<()> {
 
     let pid = std::process::id();
 
+    // 几个 wx 命令同时发现 daemon 没运行时会各启动一个，只留拿到锁的那个。
+    // 锁一直拿到进程退出；要在注册信号处理之前拿，没拿到锁的退出时不能删别人的 socket。
+    let Some(_lock) = lock_daemon(&cli_dir)? else {
+        eprintln!("[daemon] 已有 daemon 在运行，PID {} 退出", pid);
+        return Ok(());
+    };
+
     // 注册 SIGTERM / SIGINT 处理
     setup_signal_handler().await;
 
@@ -80,18 +87,34 @@ async fn async_run() -> Result<()> {
     // 用 tokio::sync::RwLock 允许 guard 跨 await（当前不跨，为未来 reload 留余地）。
     let names_arc = Arc::new(tokio::sync::RwLock::new(Arc::new(names)));
 
-    // 几个 wx 命令同时发现 daemon 没运行时会各启动一个，只留最先就绪的
-    if tokio::task::spawn_blocking(crate::cli::transport::is_alive).await? {
-        eprintln!("[daemon] 已有 daemon 在运行，PID {} 退出", pid);
-        return Ok(());
-    }
-
     // 启动 IPC server（阻塞）
     let serve_result = server::serve(Arc::clone(&db), Arc::clone(&names_arc)).await;
     cleanup_ipc_files();
     serve_result?;
 
     Ok(())
+}
+
+/// 拿 daemon 锁。别的 daemon 拿着锁、已经能连上，就返回 None；
+/// 还连不上时可能是旧的正在退出（重启），等一会儿再试，最多 3 秒。
+/// 不能一直等着接班：`wx daemon stop` 之后不该又冒出一个 daemon。
+fn lock_daemon(cli_dir: &std::path::Path) -> Result<Option<std::fs::File>> {
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cli_dir.join("daemon.lock"))?;
+    for _ in 0..30 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if crate::cli::transport::is_alive() => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(100))
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+    Ok(None)
 }
 
 /// 设置信号处理（Unix: SIGTERM/SIGINT）

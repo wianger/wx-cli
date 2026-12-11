@@ -357,6 +357,7 @@ wx (CLI) ──Unix socket / Windows 命名管道──▶ wx-daemon (后台进�
 ├── all_keys.json     # 数据库密钥
 ├── image_keys.json   # 图片密钥（Windows）
 ├── daemon.sock       # Unix socket（Windows 用命名管道，没有这个文件）
+├── daemon.lock       # 保证只有一个 daemon 在运行
 └── daemon.log
 ```
 

@@ -23,7 +23,7 @@ async fn serve_unix(db: Arc<Db>, names: Arc<tokio::sync::RwLock<Arc<Names>>>) ->
     use tokio::net::UnixListener;
     let sock_path = crate::config::sock_path();
 
-    // 删除旧 socket 文件
+    // 已经拿到 daemon 锁，留下的 socket 文件只能是上次没清理掉的
     if sock_path.exists() {
         let _ = tokio::fs::remove_file(&sock_path).await;
     }
