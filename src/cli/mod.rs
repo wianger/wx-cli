@@ -138,8 +138,8 @@ enum Commands {
     },
     /// 获取自上次检查以来的新消息
     NewMessages {
-        /// 显示数量上限
-        #[arg(short = 'n', long, default_value = "200")]
+        /// 显示数量上限（没显示的下次接着显示）
+        #[arg(short = 'n', long, default_value = "200", value_parser = at_least_one)]
         limit: usize,
         /// 输出完整数据（JSON）
         #[arg(long)]
@@ -276,6 +276,15 @@ pub fn run() {
     }
 }
 
+/// new-messages -n 0 什么都不显示，却会把消息都记成已读
+fn at_least_one(value: &str) -> Result<usize, String> {
+    match value.parse() {
+        Ok(0) => Err("至少是 1".into()),
+        Ok(n) => Ok(n),
+        Err(e) => Err(format!("{e}")),
+    }
+}
+
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
         #[cfg(windows)]
@@ -395,6 +404,15 @@ mod clap_msg_type_wiring_tests {
             panic!("expected History");
         };
         assert_eq!([chat, since, until, older_than], [const { None }; 4]);
+    }
+
+    #[test]
+    fn new_messages_rejects_zero() {
+        let Err(err) = Cli::try_parse_from(["wx", "new-messages", "-n", "0"]) else {
+            panic!("-n 0 应该报错");
+        };
+        assert!(err.to_string().contains("至少是 1"), "{err}");
+        assert!(Cli::try_parse_from(["wx", "new-messages", "-n", "1"]).is_ok());
     }
 
     #[test]
