@@ -127,43 +127,19 @@ pub async fn q_biz_articles(
         None
     };
 
-    // 1. 从全部 biz shard 的 Name2Id 表收集 username，再推导 md5 -> username
-    let (biz_usernames, biz_conns): (HashSet<String>, _) = tokio::task::spawn_blocking(move || {
-        let mut usernames = HashSet::new();
-        for conn in &biz_conns {
-            let mut stmt = conn.prepare(
-                "SELECT DISTINCT user_name FROM Name2Id \
-                 WHERE user_name IS NOT NULL AND user_name != ''",
-            )?;
-            let rows: Vec<String> = stmt
-                .query_map([], |row| row.get::<_, String>(0))?
-                .filter_map(|r| r.ok())
-                .collect();
-            usernames.extend(rows);
-        }
-        Ok::<_, anyhow::Error>((usernames, biz_conns))
-    })
-    .await??;
-
-    // 构建 md5(username) -> username 映射
-    let md5_to_uname: HashMap<String, String> = biz_usernames
-        .iter()
-        .map(|u| (format!("{:x}", md5::compute(u.as_bytes())), u.clone()))
-        .collect();
-
-    // 2. 只看关注的公众号；--account 和 --unread 再缩小范围
+    // 只看关注的公众号；--account 和 --unread 再缩小范围。表名是 Msg_<md5(username)>
     let account = account.unwrap_or_default().to_lowercase();
-    let target_hashes: HashSet<String> = biz_usernames
+    let targets: HashMap<String, String> = names
+        .friends
         .iter()
-        .filter(|u| names.friends.contains(*u))
         .filter(|u| {
             names.display(u).to_lowercase().contains(&account) || u.to_lowercase().contains(&account)
         })
         .filter(|u| unread_usernames.as_ref().is_none_or(|unread| unread.contains(*u)))
-        .map(|u| format!("{:x}", md5::compute(u.as_bytes())))
+        .map(|u| (format!("{:x}", md5::compute(u.as_bytes())), u.clone()))
         .collect();
 
-    // 3. 进行数据库查询
+    // 查询每个号的推送
     let rows: Vec<(String, i64, i64, Vec<u8>)> = tokio::task::spawn_blocking(move || {
         let mut all_rows: Vec<(String, i64, i64, Vec<u8>)> = Vec::new();
 
@@ -180,13 +156,9 @@ pub async fn q_biz_articles(
                 if !is_msg_table(tname) {
                     continue;
                 }
-                let hash = &tname[4..];
-
-                if !target_hashes.contains(hash) {
+                let Some(username) = targets.get(&tname[4..]) else {
                     continue;
-                }
-
-                let username = md5_to_uname.get(hash).cloned().unwrap_or_default();
+                };
 
                 // 构建过滤条件
                 let mut clauses: Vec<String> = Vec::new();
