@@ -39,6 +39,8 @@ pub struct Names {
     pub me: String,
     /// username -> display_name
     pub map: HashMap<String, String>,
+    /// 设了备注的人原来的微信名（username -> nick_name），按微信名也能找到人
+    pub nicknames: HashMap<String, String>,
     /// md5(username) -> username（用于从 Msg_<md5> 表名反推联系人）
     pub md5_to_uname: HashMap<String, String>,
     /// 消息 DB 的相对路径列表（message/message_N.db）
@@ -80,6 +82,7 @@ pub async fn load_names(db: &Db) -> Result<Names> {
     let mut map = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();
     let mut friends = HashSet::new();
+    let mut nicknames = HashMap::new();
     if let Some(conn) = db.open(CONTACT_DB).await? {
         let rows: Vec<(String, String, String, i64, i64)> =
             tokio::task::spawn_blocking(move || {
@@ -103,6 +106,9 @@ pub async fn load_names(db: &Db) -> Result<Names> {
 
         for (uname, nick, remark, vf, flag) in rows {
             let display = if !remark.is_empty() {
+                if !nick.is_empty() && nick != remark {
+                    nicknames.insert(uname.clone(), nick);
+                }
                 remark
             } else if !nick.is_empty() {
                 nick
@@ -140,6 +146,7 @@ pub async fn load_names(db: &Db) -> Result<Names> {
     Ok(Names {
         me,
         map,
+        nicknames,
         md5_to_uname,
         msg_db_keys: Vec::new(),
         biz_msg_db_keys: Vec::new(),
@@ -166,14 +173,11 @@ pub async fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Res
     if let Some(q) = query {
         let low = q.to_lowercase();
         contacts.retain(|c| {
-            c["display"]
-                .as_str()
-                .map(|s| s.to_lowercase().contains(&low))
-                .unwrap_or(false)
-                || c["username"]
-                    .as_str()
-                    .map(|s| s.to_lowercase().contains(&low))
-                    .unwrap_or(false)
+            let username = c["username"].as_str().unwrap_or_default();
+            [c["display"].as_str(), Some(username), names.nicknames.get(username).map(String::as_str)]
+                .into_iter()
+                .flatten()
+                .any(|s| s.to_lowercase().contains(&low))
         });
     }
 
@@ -222,6 +226,7 @@ pub(crate) async fn resolve_username(db: &Db, names: &Names, chat: &str) -> Resu
 }
 
 /// 只在好友、群聊和聊天列表 `sessions` 里找：完全同名的优先，没有再找名字里包含它的。
+/// 名字指备注，设了备注的人也认微信名。
 /// （联系人表里还有上万个同群的陌生人，要查他们得用 username。）
 pub(crate) fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> Result<String> {
     let low = chat.to_lowercase();
@@ -230,10 +235,17 @@ pub(crate) fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String
         let known = names.friends.contains(uname)
             || uname.contains("@chatroom")
             || sessions.contains_key(uname);
-        let display = display.to_lowercase();
-        if known && display == low {
+        if !known {
+            continue;
+        }
+        let candidates: Vec<String> = [Some(display), names.nicknames.get(uname)]
+            .into_iter()
+            .flatten()
+            .map(|name| name.to_lowercase())
+            .collect();
+        if candidates.iter().any(|name| *name == low) {
             exact.push(uname);
-        } else if known && display.contains(&low) {
+        } else if candidates.iter().any(|name| name.contains(&low)) {
             partial.push(uname);
         }
     }
@@ -288,6 +300,20 @@ mod pick_username_tests {
         assert!(err.contains("li1") && err.contains("li2"), "{err}");
         assert!(pick("张").unwrap_err().contains("2 个"));
         assert!(pick("王五").unwrap_err().contains("找不到"));
+    }
+
+    #[test]
+    fn finds_by_nickname_when_remark_is_set() {
+        let names = Names {
+            map: [("w1", "王老师"), ("w2", "小王")].map(|(u, d)| (u.to_string(), d.to_string())).into(),
+            nicknames: [("w1", "Wang")].map(|(u, n)| (u.to_string(), n.to_string())).into(),
+            friends: ["w1", "w2"].map(String::from).into(),
+            ..Default::default()
+        };
+        let pick = |chat| pick_username(chat, &names, &HashMap::new()).map_err(|e| e.to_string());
+        assert_eq!(pick("wang").unwrap(), "w1");
+        assert_eq!(pick("王老师").unwrap(), "w1");
+        assert!(pick("王").unwrap_err().contains("2 个"));
     }
 }
 

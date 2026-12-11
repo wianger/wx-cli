@@ -301,7 +301,7 @@ wx extract <attachment_id> -o voice.wav
 
 ```bash
 wx contacts                  # 联系人列表
-wx contacts --query "李"     # 按名字搜索
+wx contacts --query "李"     # 按名字搜索（备注、微信名、username 都行）
 wx members "AI交流群"        # 群成员列表
 ```
 
