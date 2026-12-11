@@ -53,18 +53,25 @@ pub async fn q_sessions(
         })
         .await??;
 
+    let mut rows: Vec<_> = rows
+        .into_iter()
+        .filter(|row| chat_types.is_empty() || chat_types.iter().any(|t| t == chat_type_of(&row.0, names)))
+        .collect();
+    let truncated = rows.len() > limit;
+    rows.truncate(limit);
+
+    // 群里最后发言人的群昵称：联系人库只开一次
+    let groups = rows
+        .iter()
+        .filter(|row| row.0.contains("@chatroom") && !row.5.is_empty())
+        .map(|row| row.0.clone())
+        .collect();
+    let group_nicknames = load_group_nickname_maps(db, groups).await.unwrap_or_default();
+
+    let empty = HashMap::new();
     let mut results = Vec::new();
-    let mut truncated = false;
-    let mut group_nickname_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
     for (username, unread, summary_bytes, ts, msg_type, sender, sender_name) in rows {
         let chat_type = chat_type_of(&username, names);
-        if !chat_types.is_empty() && !chat_types.iter().any(|t| t == chat_type) {
-            continue;
-        }
-        if results.len() >= limit {
-            truncated = true;
-            break;
-        }
         let display = names.display(&username);
         let is_group = chat_type == "group";
 
@@ -73,15 +80,8 @@ pub async fn q_sessions(
         let summary = if is_group { strip_group_prefix(&summary, &sender) } else { &summary };
 
         let sender_display = if is_group && !sender.is_empty() {
-            if !group_nickname_cache.contains_key(&username) {
-                let nicknames = load_group_nicknames(db, &username)
-                    .await
-                    .unwrap_or_default();
-                group_nickname_cache.insert(username.clone(), nicknames);
-            }
-            let empty = HashMap::new();
-            let group_nicknames = group_nickname_cache.get(&username).unwrap_or(&empty);
-            sender_display(&sender, &sender_name, names, group_nicknames)
+            let nicknames = group_nicknames.get(&username).unwrap_or(&empty);
+            sender_display(&sender, &sender_name, names, nicknames)
         } else {
             String::new()
         };
