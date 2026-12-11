@@ -5,6 +5,33 @@ use std::path::{Path, PathBuf};
 use crate::config;
 use crate::scanner::{self, KeyEntry, ScanOptions};
 
+/// 磁盘上还有哪些加密库没有密钥
+fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
+    let missing = scanner::list_missing_encrypted_dbs(db_dir, entries);
+    if missing.is_empty() {
+        return;
+    }
+    let critical = missing.iter().filter(|m| scanner::is_critical_missing_db(&m.rel)).count();
+    println!(
+        "[wx] 警告：仍有 {} 个加密 DB 没有密钥（其中 {} 个影响聊天完整性）：",
+        missing.len(),
+        critical
+    );
+    for m in missing.iter().take(12) {
+        let tag = if scanner::is_critical_missing_db(&m.rel) { " [关键]" } else { "" };
+        println!("  - {} ({}){}", m.rel, scanner::format_db_size(m.size), tag);
+    }
+    if missing.len() > 12 {
+        println!("  … 另有 {} 个", missing.len() - 12);
+    }
+    if critical > 0 {
+        println!(
+            "补齐关键分片：{}\n等待期间请在微信中打开相关聊天/滚动历史，触发冷分片加载。",
+            config::RECOMMENDED_KEY_EXTRACT
+        );
+    }
+}
+
 pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     let config_path = config::config_path();
     // 已有的 config.json；保存时保留其中别的设置
@@ -23,30 +50,7 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
                 println!("如需重新扫描密钥，使用 --force");
                 // 仍检查磁盘上是否有未收录的分片
                 if let Ok(existing) = load_existing_entries(&keys_path, Path::new(db_dir)) {
-                    let missing: Vec<String> =
-                        scanner::list_missing_encrypted_dbs(Path::new(db_dir), &existing)
-                            .into_iter()
-                            .map(|m| m.rel)
-                            .collect();
-                    if !missing.is_empty() {
-                        let critical: Vec<_> = missing
-                            .iter()
-                            .filter(|n| scanner::is_critical_missing_db(n))
-                            .collect();
-                        println!(
-                            "[wx] 警告：磁盘上仍有 {} 个加密 DB 没有密钥（关键 {} 个，例如 {}）。\n\
-                             运行 {} 重新提取，并在等待期间打开对应聊天以触发冷分片解密。",
-                            missing.len(),
-                            critical.len(),
-                            critical
-                                .first()
-                                .copied()
-                                .or(missing.first())
-                                .map(|s| s.as_str())
-                                .unwrap_or(""),
-                            config::RECOMMENDED_KEY_EXTRACT
-                        );
-                    }
+                    report_missing(Path::new(db_dir), &existing);
                 }
                 return Ok(());
             }
@@ -124,41 +128,7 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     );
     println!("密钥已保存: {}", keys_file_path.display());
 
-    let missing = scanner::list_missing_encrypted_dbs(&db_dir, &entries);
-    let critical: Vec<_> = missing
-        .iter()
-        .filter(|m| scanner::is_critical_missing_db(&m.rel))
-        .collect();
-    if !missing.is_empty() {
-        println!(
-            "[wx] 警告：仍有 {} 个加密 DB 没有密钥（其中 {} 个影响聊天完整性）：",
-            missing.len(),
-            critical.len()
-        );
-        for m in missing.iter().take(12) {
-            let tag = if scanner::is_critical_missing_db(&m.rel) {
-                " [关键]"
-            } else {
-                ""
-            };
-            println!(
-                "  - {} ({}){}",
-                m.rel,
-                scanner::format_db_size(m.size),
-                tag
-            );
-        }
-        if missing.len() > 12 {
-            println!("  … 另有 {} 个", missing.len() - 12);
-        }
-        if !critical.is_empty() {
-            println!(
-                "补齐关键分片：{}\n\
-                 等待期间请在微信中打开相关聊天/滚动历史，触发冷分片加载。",
-                config::RECOMMENDED_KEY_EXTRACT
-            );
-        }
-    }
+    report_missing(&db_dir, &entries);
 
     // Step 4: 保存 config.json
     cfg.insert("db_dir".into(), json!(db_dir.to_string_lossy()));

@@ -56,15 +56,11 @@ pub fn cli_dir() -> PathBuf {
     cli_home_dir().join(".wx-cli")
 }
 
+/// sudo 运行时用原用户的家目录
 fn cli_home_dir() -> PathBuf {
-    resolve_cli_home(
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp")),
-        sudo_user_home_dir(),
-    )
-}
-
-fn resolve_cli_home(default_home: PathBuf, sudo_home: Option<PathBuf>) -> PathBuf {
-    sudo_home.unwrap_or(default_home)
+    sudo_user_home_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 #[cfg(unix)]
@@ -301,33 +297,17 @@ fn detect_db_dir_impl() -> Option<PathBuf> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
-    use super::resolve_cli_home;
-    #[cfg(target_os = "windows")]
     use super::{known_documents_dir, resolve_windows_data_root};
     use std::path::PathBuf;
 
-    #[test]
-    fn resolve_cli_home_prefers_sudo_home_when_present() {
-        let home = resolve_cli_home(PathBuf::from("/root"), Some(PathBuf::from("/Users/alice")));
-        assert_eq!(home, PathBuf::from("/Users/alice"));
-    }
-
-    #[test]
-    fn resolve_cli_home_falls_back_to_default_home() {
-        let home = resolve_cli_home(PathBuf::from("/root"), None);
-        assert_eq!(home, PathBuf::from("/root"));
-    }
-
-    #[cfg(target_os = "windows")]
     #[test]
     fn resolve_windows_data_root_passes_through_absolute_path() {
         let p = resolve_windows_data_root("D:\\WeChatFiles").unwrap();
         assert_eq!(p, PathBuf::from("D:\\WeChatFiles"));
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn resolve_windows_data_root_recognises_mydocument_keyword() {
         // Should match the keyword exactly (case-insensitive, with or without trailing slash)

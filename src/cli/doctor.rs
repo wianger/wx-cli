@@ -10,12 +10,13 @@ use std::process::Command;
 use crate::config;
 use crate::scanner::{self, KeyEntry};
 
-#[derive(Debug)]
+/// 字段按字母排，JSON 输出的顺序和以前一样
+#[derive(Debug, serde::Serialize)]
 struct Check {
-    name: String,
-    ok: bool,
     detail: String,
     fix: Option<String>,
+    name: String,
+    ok: bool,
 }
 
 /// 有检查没通过时以 1 退出，脚本可以直接判断。
@@ -23,18 +24,7 @@ pub fn cmd_doctor(json: bool) -> Result<()> {
     let checks = run_checks();
     let all_ok = checks.iter().all(|c| c.ok);
     if json {
-        let arr: Vec<_> = checks
-            .iter()
-            .map(|c| {
-                json!({
-                    "name": c.name,
-                    "ok": c.ok,
-                    "detail": c.detail,
-                    "fix": c.fix,
-                })
-            })
-            .collect();
-        println!("{}", serde_json::to_string_pretty(&json!({ "checks": arr }))?);
+        println!("{}", serde_json::to_string_pretty(&json!({ "checks": checks }))?);
     } else {
         for c in &checks {
             let icon = if c.ok { "✓" } else { "✗" };
@@ -194,16 +184,8 @@ fn run_checks() -> Vec<Check> {
         });
 
         let missing = scanner::list_missing_encrypted_dbs(&c.db_dir, &known);
-        let critical: Vec<_> = missing
-            .iter()
-            .filter(|m| scanner::is_critical_missing_db(&m.rel))
-            .cloned()
-            .collect();
-        let optional: Vec<_> = missing
-            .iter()
-            .filter(|m| !scanner::is_critical_missing_db(&m.rel))
-            .cloned()
-            .collect();
+        let (critical, optional): (Vec<_>, Vec<_>) =
+            missing.into_iter().partition(|m| scanner::is_critical_missing_db(&m.rel));
 
         if critical.is_empty() {
             out.push(Check {
