@@ -38,13 +38,32 @@ pub fn cmd_read(url: Option<String>, limit: usize, output: Option<PathBuf>) -> R
         articles.retain(|article| !dir.join(article.file_name()).exists());
     }
     eprintln!("今天有 {} 篇没读，这次读 {} 篇", articles.len(), limit.min(articles.len()));
+    let mut failed = 0;
     for (i, article) in articles.iter().take(limit).enumerate() {
         if i > 0 {
             std::thread::sleep(Duration::from_secs(5));
         }
-        read(&article.url, Some(article), output.as_deref())?;
+        // 一篇打不开（比如已被删除）就跳过，免得后面的文章永远读不到；
+        // 验证没完成时后面的文章也会要求验证，直接停下
+        if let Err(error) = read(&article.url, Some(article), output.as_deref()) {
+            if error.is::<VerifyFailed>() {
+                return Err(error);
+            }
+            eprintln!("跳过《{}》：{error:#}", article.title);
+            failed += 1;
+        }
     }
+    ensure!(failed == 0, "有 {failed} 篇没读成，见上面的提示");
     Ok(())
+}
+
+#[derive(Debug)]
+struct VerifyFailed;
+
+impl std::fmt::Display for VerifyFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("微信验证没有完成")
+    }
 }
 
 /// 关注的公众号今天发的文章
@@ -191,11 +210,11 @@ fn open(url: &str) -> Result<(Document, Option<browser::VerificationWindow>)> {
             bail!("打开的不是文章页面（网页标题：{}），文章可能已被删除", title.trim());
         }
         Page::Verify => {
-            let mut window = browser::VerificationWindow::open(&url)?;
+            let mut window = browser::VerificationWindow::open(&url).context(VerifyFailed)?;
             eprintln!(
                 "微信要求验证。请在打开的浏览器窗口里完成验证。正文出现后会自动读取并关窗（最多等 10 分钟）。"
             );
-            let html = window.article_html(&url, Duration::from_secs(600))?;
+            let html = window.article_html(&url, Duration::from_secs(600)).context(VerifyFailed)?;
             Ok((Document::from(html.as_str()), Some(window)))
         }
     }
@@ -272,5 +291,12 @@ mod tests {
             url: String::new(),
         };
         assert_eq!(article.file_name(), "号 - a b c d.md");
+    }
+
+    #[test]
+    fn verify_failure_stops_batch() {
+        let error = Err::<(), _>(anyhow::anyhow!("等待正文出现超时")).context(VerifyFailed).unwrap_err();
+        assert!(error.is::<VerifyFailed>());
+        assert!(!anyhow::anyhow!("文章可能已被删除").is::<VerifyFailed>());
     }
 }
