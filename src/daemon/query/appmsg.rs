@@ -388,67 +388,24 @@ mod url_tests {
     use super::*;
 
     #[test]
-    fn extract_appmsg_url_unescapes_html_entities() {
-        let xml = concat!(
-            "<appmsg>",
-            "<type>5</type>",
-            "<url>https://mp.weixin.qq.com/s?__biz=MzI4&amp;mid=2247&amp;idx=1</url>",
-            "</appmsg>"
-        );
-        assert_eq!(
-            extract_appmsg_url(xml).as_deref(),
-            Some("https://mp.weixin.qq.com/s?__biz=MzI4&mid=2247&idx=1")
-        );
-    }
-
-    #[test]
-    fn extract_appmsg_url_strips_group_prefix_and_cdata() {
-        let xml = concat!(
-            "wxid_sender:\n",
-            "<appmsg>",
-            "<type>5</type>",
-            "<url><![CDATA[https://example.com/x?a=1&b=2]]></url>",
-            "</appmsg>"
-        );
-        assert_eq!(
-            extract_appmsg_url(xml).as_deref(),
-            Some("https://example.com/x?a=1&b=2")
-        );
-    }
-
-    #[test]
-    fn extract_appmsg_url_falls_back_to_url1() {
-        let xml = concat!(
-            "<appmsg>",
-            "<type>5</type>",
-            "<url1>https://example.com/fallback</url1>",
-            "</appmsg>"
-        );
-        assert_eq!(
-            extract_appmsg_url(xml).as_deref(),
-            Some("https://example.com/fallback")
-        );
-    }
-
-    #[test]
-    fn extract_appmsg_url_ignores_non_http_values() {
-        let xml = concat!(
-            "<appmsg>",
-            "<type>5</type>",
-            "<url>weixin://bizmsgmenu?msgmenucontent=foo</url>",
-            "</appmsg>"
-        );
-        assert_eq!(extract_appmsg_url(xml), None);
-    }
-
-    #[test]
-    fn extract_appmsg_url_ignores_refermsg() {
-        let xml = concat!(
-            "<appmsg>",
-            "<type>57</type>",
-            "<url>https://example.com/nested</url>",
-            "</appmsg>"
-        );
-        assert_eq!(extract_appmsg_url(xml), None);
+    fn extract_appmsg_url_reads_http_links() {
+        let appmsg = |ty: u32, body: &str| format!("<appmsg><type>{ty}</type>{body}</appmsg>");
+        let cases = [
+            (
+                appmsg(5, "<url>https://mp.weixin.qq.com/s?__biz=MzI4&amp;mid=2247&amp;idx=1</url>"),
+                Some("https://mp.weixin.qq.com/s?__biz=MzI4&mid=2247&idx=1"),
+            ),
+            (
+                format!("wxid_sender:\n{}", appmsg(5, "<url><![CDATA[https://example.com/x?a=1&b=2]]></url>")),
+                Some("https://example.com/x?a=1&b=2"),
+            ),
+            (appmsg(5, "<url1>https://example.com/fallback</url1>"), Some("https://example.com/fallback")),
+            (appmsg(5, "<url>weixin://bizmsgmenu?msgmenucontent=foo</url>"), None),
+            // 引用消息里的链接是被引用的那条的
+            (appmsg(57, "<url>https://example.com/nested</url>"), None),
+        ];
+        for (xml, want) in cases {
+            assert_eq!(extract_appmsg_url(&xml).as_deref(), want, "{xml}");
+        }
     }
 }

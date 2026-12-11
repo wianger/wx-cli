@@ -199,45 +199,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extract_md5_main_path() {
-        // 构造一段含 12 22 0a 20 marker 的 blob
-        let mut blob = vec![0xAA, 0xBB, 0xCC];
-        blob.extend_from_slice(&[0x12, 0x22, 0x0A, 0x20]);
-        blob.extend_from_slice(b"deadbeefcafebabe1234567890abcdef");
-        blob.extend_from_slice(&[0xFF, 0xFF]);
-        assert_eq!(
-            extract_md5_from_packed_info(&blob),
-            Some("deadbeefcafebabe1234567890abcdef".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_md5_fallback_no_marker() {
-        // 没有 marker，但 blob 里有合法 32 字节 hex
-        let mut blob = vec![0xFF, 0x00];
-        blob.extend_from_slice(b"00112233445566778899aabbccddeeff");
-        blob.extend_from_slice(&[0x01]);
-        assert_eq!(
-            extract_md5_from_packed_info(&blob),
-            Some("00112233445566778899aabbccddeeff".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_md5_uppercase_normalized_to_lower() {
-        let mut blob = vec![0x12, 0x22, 0x0A, 0x20];
-        blob.extend_from_slice(b"DEADBEEFCAFEBABE1234567890ABCDEF");
-        // 上游/CI/本地 file md5 都是 lowercase；强制小写化避免大小写不一致导致命中失败
-        assert_eq!(
-            extract_md5_from_packed_info(&blob),
-            Some("deadbeefcafebabe1234567890abcdef".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_md5_returns_none_on_garbage() {
-        let blob = vec![0; 16];
-        assert!(extract_md5_from_packed_info(&blob).is_none());
+    fn extract_md5_from_packed_info_finds_hex() {
+        let blob = |parts: &[&[u8]]| parts.concat();
+        let marker: &[u8] = &[0x12, 0x22, 0x0A, 0x20];
+        let cases = [
+            // 有 12 22 0a 20 标记
+            (blob(&[&[0xAA, 0xBB, 0xCC], marker, b"deadbeefcafebabe1234567890abcdef", &[0xFF, 0xFF]]), Some("deadbeefcafebabe1234567890abcdef")),
+            // 没有标记，但有合法的 32 位 hex
+            (blob(&[&[0xFF, 0x00], b"00112233445566778899aabbccddeeff", &[0x01]]), Some("00112233445566778899aabbccddeeff")),
+            // 文件的 md5 都是小写，统一转小写才对得上
+            (blob(&[marker, b"DEADBEEFCAFEBABE1234567890ABCDEF"]), Some("deadbeefcafebabe1234567890abcdef")),
+            (vec![0; 16], None),
+        ];
+        for (blob, want) in cases {
+            assert_eq!(extract_md5_from_packed_info(&blob).as_deref(), want);
+        }
     }
 
     #[test]

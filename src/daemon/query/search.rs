@@ -448,75 +448,30 @@ mod tests {
     #[test]
     fn escape_like_pattern_escapes_backslash_first() {
         // 反斜杠必须在 % / _ 之前转义；否则后面塞进去的 \% / \_ 会被再次双转义吃掉
-        assert_eq!(escape_like_pattern("a\\b"), "a\\\\b");
-        assert_eq!(escape_like_pattern("100%"), "100\\%");
-        assert_eq!(escape_like_pattern("foo_bar"), "foo\\_bar");
-    }
-
-    #[test]
-    fn escape_like_pattern_combined() {
-        // \%_ 三个元字符同时出现
-        let escaped = escape_like_pattern("a\\b%c_d");
-        assert_eq!(escaped, "a\\\\b\\%c\\_d");
-    }
-
-    #[test]
-    fn escape_like_pattern_no_special_chars_unchanged() {
-        assert_eq!(escape_like_pattern("hello world"), "hello world");
-        assert_eq!(escape_like_pattern("中文关键词"), "中文关键词");
-        assert_eq!(escape_like_pattern(""), "");
+        let cases = [
+            ("a\\b", "a\\\\b"),
+            ("100%", "100\\%"),
+            ("foo_bar", "foo\\_bar"),
+            ("a\\b%c_d", "a\\\\b\\%c\\_d"),
+            ("中文关键词", "中文关键词"),
+            ("", ""),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(escape_like_pattern(raw), want, "{raw}");
+        }
     }
 
     #[test]
     fn search_in_table_includes_stable_group_sender_identity() {
-        let conn = Connection::open_in_memory().expect("open in-memory db");
-        conn.execute(
-            "CREATE TABLE Name2Id (
-                user_name TEXT
-            )",
-            [],
-        )
-        .expect("create Name2Id table");
-        conn.execute(
-            "INSERT INTO Name2Id(rowid, user_name) VALUES (?1, ?2)",
-            rusqlite::params![42_i64, "wxid_alice"],
-        )
-        .expect("insert Name2Id row");
-        conn.execute(
-            "CREATE TABLE Msg_test (
-                local_id INTEGER,
-                local_type INTEGER,
-                create_time INTEGER,
-                real_sender_id INTEGER,
-                message_content TEXT,
-                WCDB_CT_message_content INTEGER
-            )",
-            [],
-        )
-        .expect("create message table");
-        conn.execute(
-            "INSERT INTO Msg_test VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![1_i64, 1_i64, 1775146911_i64, 42_i64, "needle", 0_i64],
-        )
-        .expect("insert text message");
-
+        let conn = test_db::one_message(1, 42, "needle", 0);
         let names = HashMap::from([("wxid_alice".to_string(), "Alice Contact".to_string())]);
         let group_nicknames = HashMap::from([("wxid_alice".to_string(), "同名".to_string())]);
+        let names = Names { map: names, ..Default::default() };
         let rows = search_in_table(
-            &conn,
-            &load_id2u(&conn),
-            "Msg_test",
-            "123@chatroom",
-            true,
-            &Names { map: names, ..Default::default() },
-            &group_nicknames,
-            "needle",
-            None,
-            None,
-            None,
-            10,
+            &conn, &load_id2u(&conn), "Msg_test", "123@chatroom", true, &names, &group_nicknames,
+            "needle", None, None, None, 10,
         )
-        .expect("search messages");
+        .unwrap();
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["sender"].as_str(), Some("同名"));
@@ -525,107 +480,21 @@ mod tests {
         assert_eq!(rows[0]["sender_group_nickname"].as_str(), Some("同名"));
     }
 
+    /// 引用消息按大类 49 能搜到，压缩存放的（ct=4）也能搜到
     #[test]
-    fn search_in_table_filters_appmsg_by_base_type() {
-        let conn = Connection::open_in_memory().expect("open in-memory db");
-        conn.execute(
-            "CREATE TABLE Msg_test (
-                local_id INTEGER,
-                local_type INTEGER,
-                create_time INTEGER,
-                real_sender_id INTEGER,
-                message_content TEXT,
-                WCDB_CT_message_content INTEGER
-            )",
-            [],
-        )
-        .expect("create message table");
-        conn.execute(
-            "INSERT INTO Msg_test VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                1_i64,
-                ((57_i64) << 32) | 49_i64,
-                1775146911_i64,
-                0_i64,
-                r#"<msg><appmsg><title>我也没有用ai啊</title><type>57</type><content /><refermsg><displayname>不再熬夜</displayname><content>昨天用 claude 爬小红书数据来着</content></refermsg></appmsg></msg>"#,
-                0_i64
-            ],
-        )
-        .expect("insert quote message");
-
-        let rows = search_in_table(
-            &conn,
-            &load_id2u(&conn),
-            "Msg_test",
-            "wxid_r605h38n08mv22",
-            false,
-            &Names::default(),
-            &HashMap::new(),
-            "claude",
-            None,
-            None,
-            Some(49),
-            10,
-        )
-        .expect("search messages");
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            rows[0]["content"].as_str(),
-            Some("[引用] 我也没有用ai啊\n  \u{21b3} 不再熬夜: 昨天用 claude 爬小红书数据来着")
-        );
-    }
-
-    #[test]
-    fn search_in_table_matches_decompressed_formatted_appmsg_content() {
-        let conn = Connection::open_in_memory().expect("open in-memory db");
-        conn.execute(
-            "CREATE TABLE Msg_test (
-                local_id INTEGER,
-                local_type INTEGER,
-                create_time INTEGER,
-                real_sender_id INTEGER,
-                message_content BLOB,
-                WCDB_CT_message_content INTEGER
-            )",
-            [],
-        )
-        .expect("create message table");
-        let xml = r#"<msg><appmsg><title>我也没有用ai啊</title><type>57</type><content /><refermsg><displayname>不再熬夜</displayname><content>昨天用 claude 爬小红书数据来着</content></refermsg></appmsg></msg>"#;
-        let compressed = zstd::encode_all(xml.as_bytes(), 0).expect("compress appmsg xml");
-        conn.execute(
-            "INSERT INTO Msg_test VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                1_i64,
-                ((57_i64) << 32) | 49_i64,
-                1775146911_i64,
-                0_i64,
-                compressed,
-                4_i64
-            ],
-        )
-        .expect("insert compressed quote message");
-
-        let rows = search_in_table(
-            &conn,
-            &load_id2u(&conn),
-            "Msg_test",
-            "wxid_r605h38n08mv22",
-            false,
-            &Names::default(),
-            &HashMap::new(),
-            "claude",
-            None,
-            None,
-            Some(49),
-            10,
-        )
-        .expect("search messages");
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            rows[0]["content"].as_str(),
-            Some("[引用] 我也没有用ai啊\n  \u{21b3} 不再熬夜: 昨天用 claude 爬小红书数据来着")
-        );
+    fn search_in_table_finds_quote_by_base_type() {
+        let compressed = zstd::encode_all(test_db::QUOTE_XML.as_bytes(), 0).unwrap();
+        for conn in [
+            test_db::one_message(test_db::QUOTE_TYPE, 0, test_db::QUOTE_XML, 0),
+            test_db::one_message(test_db::QUOTE_TYPE, 0, compressed, 4),
+        ] {
+            let rows = search_in_table(
+                &conn, &load_id2u(&conn), "Msg_test", "wxid_r605h38n08mv22", false, &Names::default(),
+                &HashMap::new(), "claude", None, None, Some(49), 10,
+            )
+            .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["content"].as_str(), Some(test_db::QUOTE_SHOWN));
+        }
     }
 }

@@ -257,37 +257,23 @@ mod biz_tests {
     use super::*;
 
     #[test]
-    fn extract_cdata_normal() {
-        let xml = "<title><![CDATA[TencentResearch]]></title>";
-        assert_eq!(extract_cdata(xml, "title"), Some("TencentResearch".into()));
-    }
-
-    #[test]
-    fn extract_cdata_empty() {
-        let xml = "<cover><![CDATA[]]></cover>";
-        assert_eq!(extract_cdata(xml, "cover"), None);
-    }
-
-    #[test]
-    fn extract_cdata_url() {
-        let xml = "<url><![CDATA[http://mp.weixin.qq.com/s?__biz=abc&mid=123]]></url>";
-        let result = extract_cdata(xml, "url");
-        assert!(result.is_some());
-        let url = result.unwrap();
-        assert!(url.starts_with("http://mp.weixin.qq.com"));
-        assert!(!url.contains("CDATA"));
-    }
-
-    #[test]
-    fn extract_cdata_keeps_cdata_text_as_is() {
-        assert_eq!(extract_cdata("<title><![CDATA[a &lt; b]]></title>", "title"), Some("a &lt; b".into()));
-        assert_eq!(extract_cdata("<title>a &lt; b</title>", "title"), Some("a < b".into()));
-    }
-
-    #[test]
-    fn extract_cdata_no_cdata_wrapper() {
-        let xml = "<pub_time>1700000000</pub_time>";
-        assert_eq!(extract_cdata(xml, "pub_time"), Some("1700000000".into()));
+    fn extract_cdata_reads_tag_text() {
+        let cases = [
+            ("<title><![CDATA[TencentResearch]]></title>", "title", Some("TencentResearch")),
+            ("<cover><![CDATA[]]></cover>", "cover", None),
+            (
+                "<url><![CDATA[http://mp.weixin.qq.com/s?__biz=abc&mid=123]]></url>",
+                "url",
+                Some("http://mp.weixin.qq.com/s?__biz=abc&mid=123"),
+            ),
+            // CDATA 里的原样保留，CDATA 外的反转义
+            ("<title><![CDATA[a &lt; b]]></title>", "title", Some("a &lt; b")),
+            ("<title>a &lt; b</title>", "title", Some("a < b")),
+            ("<pub_time>1700000000</pub_time>", "pub_time", Some("1700000000")),
+        ];
+        for (xml, tag, want) in cases {
+            assert_eq!(extract_cdata(xml, tag).as_deref(), want, "{xml}");
+        }
     }
 
     #[test]
