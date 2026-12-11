@@ -1,23 +1,16 @@
-pub mod biz_articles;
 mod read;
-pub mod contacts;
 pub mod daemon_cmd;
 pub mod doctor;
-pub mod extract;
-pub mod favorites;
 pub mod history;
 pub(crate) mod init;
 #[cfg(windows)]
 mod manage_install;
-pub mod members;
 pub mod new_messages;
 pub mod output;
-pub mod search;
-pub mod sessions;
-pub mod sns;
 pub mod transport;
 pub mod watch;
 
+use crate::ipc::Request;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -77,14 +70,14 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
+        #[arg(long, value_parser = history::parse_time)]
+        since: Option<i64>,
         /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
+        #[arg(long, value_parser = history::parse_time_end)]
+        until: Option<i64>,
         /// 翻页：只看比这个时间更旧的消息（Unix 秒或日期；没显示完时会提示怎么加）
-        #[arg(long)]
-        older_than: Option<String>,
+        #[arg(long, value_parser = history::parse_time_or_unix)]
+        older_than: Option<i64>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
         msg_type: Option<i64>,
         /// 存成文件，不显示在屏幕上
@@ -105,11 +98,11 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
+        #[arg(long, value_parser = history::parse_time)]
+        since: Option<i64>,
         /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
+        #[arg(long, value_parser = history::parse_time_end)]
+        until: Option<i64>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
         msg_type: Option<i64>,
         /// 输出完整数据（JSON）
@@ -151,9 +144,8 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
         /// 类型过滤 [text|image|video|article|file|chat|note]
-        #[arg(long = "type", value_name = "TYPE",
-              value_parser = ["text", "image", "video", "article", "file", "chat", "note"])]
-        fav_type: Option<String>,
+        #[arg(long = "type", value_name = "TYPE", value_parser = parse_fav_type)]
+        fav_type: Option<i64>,
         /// 内容关键词搜索
         #[arg(short = 'q', long)]
         query: Option<String>,
@@ -170,11 +162,11 @@ enum Commands {
         #[arg(long)]
         account: Option<String>,
         /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
+        #[arg(long, value_parser = history::parse_time)]
+        since: Option<i64>,
         /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
+        #[arg(long, value_parser = history::parse_time_end)]
+        until: Option<i64>,
         /// 只看有未读的公众号，每个公众号取最新 1 篇
         #[arg(long)]
         unread: bool,
@@ -207,11 +199,11 @@ enum Commands {
         #[arg(short = 'n', long, default_value = "20")]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
-        #[arg(long)]
-        since: Option<String>,
+        #[arg(long, value_parser = history::parse_time)]
+        since: Option<i64>,
         /// 结束时间 YYYY-MM-DD
-        #[arg(long)]
-        until: Option<String>,
+        #[arg(long, value_parser = history::parse_time_end)]
+        until: Option<i64>,
         /// 输出完整数据（JSON）
         #[arg(long)]
         json: bool,
@@ -285,6 +277,20 @@ fn at_least_one(value: &str) -> Result<usize, String> {
     }
 }
 
+/// 收藏类型名 -> 微信里的编号
+fn parse_fav_type(value: &str) -> Result<i64, String> {
+    let types = [("text", 1), ("image", 2), ("video", 4), ("article", 5), ("file", 8), ("chat", 14), ("note", 18)];
+    types.iter().find(|(name, _)| *name == value).map(|(_, code)| *code).ok_or_else(|| {
+        let names: Vec<_> = types.iter().map(|(name, _)| *name).collect();
+        format!("可选 {}", names.join(" / "))
+    })
+}
+
+/// 发给 daemon，结果显示在屏幕上
+fn show(req: Request, json: bool) -> Result<()> {
+    output::print(&transport::send(req)?.data, json)
+}
+
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
         #[cfg(windows)]
@@ -296,80 +302,38 @@ fn dispatch(cli: Cli) -> Result<()> {
             hook_seconds,
         } => init::cmd_init(force, hook_seconds),
         Commands::Sessions { limit, unread, filter, json } => {
-            sessions::cmd_sessions(limit, unread, filter, json)
+            show(Request::Sessions { limit, unread, filter }, json)
         }
-        Commands::History {
-            chat,
-            limit,
-            since,
-            until,
-            older_than,
-            msg_type,
-            output,
-            json,
-        } => history::cmd_history(
-            chat,
-            limit,
-            since,
-            until,
-            older_than,
-            msg_type,
-            output,
-            json,
-        ),
-        Commands::Search {
-            keyword,
-            chats,
-            limit,
-            since,
-            until,
-            msg_type,
-            json,
-        } => search::cmd_search(
-            keyword,
-            chats,
-            limit,
-            since,
-            until,
-            msg_type,
-            json,
-        ),
-        Commands::Contacts { query, limit, json } => contacts::cmd_contacts(query, limit, json),
-        Commands::Members { chat, json } => members::cmd_members(chat, json),
-        Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(
-            limit,
-            json,
-        ),
-        Commands::Favorites {
-            limit,
-            fav_type,
-            query,
-            json,
-        } => favorites::cmd_favorites(limit, fav_type, query, json),
-        Commands::BizArticles {
-            limit,
-            account,
-            since,
-            until,
-            unread,
-            json,
-        } => biz_articles::cmd_biz_articles(limit, account, since, until, unread, json),
+        Commands::History { chat, limit, since, until, older_than, msg_type, output, json } => {
+            let req = Request::History { chat, limit, since, until, older_than, msg_type };
+            let data = transport::send(req)?.data;
+            match output {
+                Some(path) => output::save(&data, json, &path),
+                None => output::print(&data, json),
+            }
+        }
+        Commands::Search { keyword, chats, limit, since, until, msg_type, json } => {
+            let chats = (!chats.is_empty()).then_some(chats);
+            show(Request::Search { keyword, chats, limit, since, until, msg_type }, json)
+        }
+        Commands::Contacts { query, limit, json } => show(Request::Contacts { query, limit }, json),
+        Commands::Members { chat, json } => show(Request::Members { chat }, json),
+        Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(limit, json),
+        Commands::Favorites { limit, fav_type, query, json } => {
+            show(Request::Favorites { limit, fav_type, query }, json)
+        }
+        Commands::BizArticles { limit, account, since, until, unread, json } => {
+            show(Request::BizArticles { limit, account, since, until, unread }, json)
+        }
         Commands::Read { url, limit, output } => read::cmd_read(url, limit, output),
-        Commands::Sns {
-            keyword,
-            user,
-            notifications,
-            limit,
-            since,
-            until,
-            json,
-        } => sns::cmd_sns(keyword, user, notifications, limit, since, until, json),
-        Commands::Extract {
-            attachment_id,
-            output,
-            overwrite,
-            json,
-        } => extract::cmd_extract(attachment_id, output, overwrite, json),
+        Commands::Sns { keyword, user, notifications, limit, since, until, json } => {
+            show(Request::Sns { keyword, user, notifications, limit, since, until }, json)
+        }
+        Commands::Extract { attachment_id, output, overwrite, json } => {
+            // daemon 的当前目录和这里不同，相对路径要先换成绝对路径
+            let output = std::path::absolute(output)?.to_string_lossy().into_owned();
+            show(Request::Extract { attachment_id, output, overwrite }, json)
+        }
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
         Commands::Doctor { json } => doctor::cmd_doctor(json),
         Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
@@ -403,7 +367,21 @@ mod clap_msg_type_wiring_tests {
         let super::Commands::History { chat, since, until, older_than, .. } = cli.command else {
             panic!("expected History");
         };
-        assert_eq!([chat, since, until, older_than], [const { None }; 4]);
+        assert_eq!(chat, None);
+        assert_eq!([since, until, older_than], [None; 3]);
+    }
+
+    #[test]
+    fn dates_become_timestamps_when_parsing() {
+        let cli = Cli::try_parse_from(["wx", "search", "k", "--since", "2026-01-02", "--until", "2026-01-02"]).unwrap();
+        let super::Commands::Search { since: Some(since), until: Some(until), .. } = cli.command else {
+            panic!("expected Search with dates");
+        };
+        assert_eq!(until - since, 86_399);
+        let Err(err) = Cli::try_parse_from(["wx", "favorites", "--type", "music"]) else {
+            panic!("unknown favorite type should fail");
+        };
+        assert!(err.to_string().contains("可选 text"), "{err}");
     }
 
     #[test]
