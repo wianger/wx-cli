@@ -31,8 +31,8 @@ enum Ping {
     NotRunning,
     /// 连上了但没在 PING_TIMEOUT 内回复
     Hung,
-    /// 在运行，带着它启动时的 exe_stamp
-    Alive(String),
+    /// 在运行，带着 Ping 的回复（`pid`、启动时的 `exe`）
+    Alive(serde_json::Value),
 }
 
 fn ping() -> Ping {
@@ -44,7 +44,7 @@ fn ping() -> Ping {
     let resp: Result<Response> = Err(anyhow::anyhow!("不支持当前平台"));
     match resp {
         Ok(resp) if resp.ok && resp.data.get("pong").and_then(|p| p.as_bool()) == Some(true) => {
-            Ping::Alive(resp.data["exe"].as_str().unwrap_or_default().to_string())
+            Ping::Alive(resp.data)
         }
         Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| {
             matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
@@ -58,14 +58,23 @@ pub fn is_alive() -> bool {
     !matches!(ping(), Ping::NotRunning)
 }
 
+/// 正在运行的 daemon 的 PID；没运行是 None，卡住了报错。不会启动或重启 daemon
+pub fn daemon_pid() -> Result<Option<u64>> {
+    match ping() {
+        Ping::NotRunning => Ok(None),
+        Ping::Hung => bail!(HUNG),
+        Ping::Alive(data) => Ok(Some(data["pid"].as_u64().unwrap_or(0))),
+    }
+}
+
 /// 确保 daemon 运行，必要时自动启动；wx 升级或替换过就换掉旧的 daemon
 pub fn ensure_daemon() -> Result<()> {
     match ping() {
         Ping::NotRunning => eprintln!("启动 wx-daemon..."),
         Ping::Hung => bail!(HUNG),
-        Ping::Alive(stamp) => {
+        Ping::Alive(data) => {
             let own = exe_stamp();
-            if own.is_empty() || stamp == own {
+            if own.is_empty() || data["exe"].as_str() == Some(own.as_str()) {
                 return Ok(());
             }
             eprintln!("wx 已更新，重启 wx-daemon...");

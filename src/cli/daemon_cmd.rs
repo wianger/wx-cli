@@ -12,12 +12,9 @@ pub fn cmd_daemon(cmd: DaemonCommands) -> Result<()> {
 }
 
 fn cmd_status() -> Result<()> {
-    if transport::is_alive() {
-        let resp = transport::send(crate::ipc::Request::Ping)?;
-        let pid = resp.data["pid"].as_u64().unwrap_or(0);
-        println!("wx-daemon 运行中 (PID {})", pid);
-    } else {
-        println!("wx-daemon 未运行");
+    match transport::daemon_pid()? {
+        Some(pid) => println!("wx-daemon 运行中 (PID {})", pid),
+        None => println!("wx-daemon 未运行"),
     }
     Ok(())
 }
