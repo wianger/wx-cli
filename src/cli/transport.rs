@@ -251,11 +251,8 @@ fn send_raw(req: Request) -> Result<Response> {
 fn send_unix(req: Request) -> Result<Response> {
     use std::os::unix::net::UnixStream;
     let sock_path = config::sock_path();
+    // 不设超时：和 Windows 一样等查询做完，卡死的 daemon 在发请求前的 ping 就发现了
     let mut stream = UnixStream::connect(&sock_path).context("连接 daemon socket 失败")?;
-    stream.set_read_timeout(Some(Duration::from_secs(120))).ok();
-    stream
-        .set_write_timeout(Some(Duration::from_secs(120)))
-        .ok();
 
     let req_str = serde_json::to_string(&req)? + "\n";
     stream.write_all(req_str.as_bytes())?;
