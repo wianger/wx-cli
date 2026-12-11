@@ -198,18 +198,8 @@ pub fn list_missing_encrypted_dbs(db_dir: &Path, known: &[KeyEntry]) -> Vec<Miss
 }
 
 /// `message/message_<N>.db` 聊天历史分片（影响 history/sessions 完整性）。
-pub fn is_chat_message_shard(rel: &str) -> bool {
-    let n = rel.replace('\\', "/");
-    let Some(name) = n.strip_prefix("message/") else {
-        return false;
-    };
-    let Some(rest) = name.strip_prefix("message_") else {
-        return false;
-    };
-    let Some(num) = rest.strip_suffix(".db") else {
-        return false;
-    };
-    !num.is_empty() && num.chars().all(|c| c.is_ascii_digit())
+fn is_chat_message_shard(rel: &str) -> bool {
+    crate::daemon::meta::is_shard_key(rel, crate::daemon::meta::MESSAGE_SHARD)
 }
 
 /// 缺失时是否应判定为「健康检查失败」（聊天分片 / 核心库）。
