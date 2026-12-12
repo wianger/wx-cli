@@ -2,16 +2,6 @@ use anyhow::Result;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 
-/// 支持 Unix 秒时间戳数字，或与 parse_time 相同的日期字符串。
-pub fn parse_time_or_unix(s: &str) -> Result<i64> {
-    if let Ok(n) = s.parse::<i64>() {
-        if n > 1_000_000_000 {
-            return Ok(n);
-        }
-    }
-    parse_time(s)
-}
-
 pub fn parse_time(s: &str) -> Result<i64> {
     if let Ok(date) = Date::strptime("%Y-%m-%d", s) {
         return local_timestamp(date.at(0, 0, 0, 0));
@@ -27,8 +17,11 @@ pub fn parse_time(s: &str) -> Result<i64> {
     )
 }
 
-/// 只写日期时算到当天最后一秒
+/// 只写日期时算到当天最后一秒；也接受 Unix 秒（翻页提示给的就是秒）
 pub fn parse_time_end(s: &str) -> Result<i64> {
+    if let Ok(n) = s.parse::<i64>() {
+        return Ok(n);
+    }
     match Date::strptime("%Y-%m-%d", s) {
         Ok(date) => local_timestamp(date.at(23, 59, 59, 0)),
         Err(_) => parse_time(s),

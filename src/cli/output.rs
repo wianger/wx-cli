@@ -203,7 +203,7 @@ mod tests {
     fn one_line_per_message() {
         let data = json!({
             "chat": "张三",
-            "next": "--older-than 1577808060",
+            "next": "--until 1577808059",
             "messages": [
                 { "time": "2020-01-01 00:01", "sender": "张三", "content": "[引用] 好\n  ↳ 我: 几点" },
                 { "time": "2020-01-01 00:02", "chat": "群", "sender": "", "content": "[图片]", "attachment_id": "image.1" },
@@ -216,7 +216,7 @@ mod tests {
              2020-01-01 00:01 张三: [引用] 好\n      ↳ 我: 几点\n\
              2020-01-01 00:02 [群] [图片] image.1\n\
              2020-01-01 00:03 我: [文件] a.pdf（本地没有）\n\
-             （还有没显示的，继续看加 --older-than 1577808060）\n"
+             （还有没显示的，继续看加 --until 1577808059）\n"
         );
         assert_eq!(render(&json!({ "contacts": [] }), false).unwrap(), "没有结果\n");
     }

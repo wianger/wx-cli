@@ -11,7 +11,8 @@ const MSG_TYPE_HELP: &str = "消息类型过滤 [text|image|voice|video|card|sti
 
 /// wx — 微信本地数据 CLI
 #[derive(Parser)]
-#[command(name = "wx", version = env!("CARGO_PKG_VERSION"), about = "wx — 微信本地数据 CLI")]
+// 同一个参数写两次时以后一个为准：翻页时直接在原命令后面加提示里的 --until
+#[command(name = "wx", version = env!("CARGO_PKG_VERSION"), about = "wx — 微信本地数据 CLI", args_override_self = true)]
 pub struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -51,12 +52,9 @@ enum Commands {
         /// 起始时间 YYYY-MM-DD
         #[arg(long, value_parser = history::parse_time)]
         since: Option<i64>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间 YYYY-MM-DD 或 Unix 秒（翻页时按提示加）
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
-        /// 翻页：只看比这个时间更旧的消息（Unix 秒或日期；没显示完时会提示怎么加）
-        #[arg(long, value_parser = history::parse_time_or_unix)]
-        older_than: Option<i64>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
         msg_type: Option<i64>,
         /// 存成文件，不显示在屏幕上
@@ -229,12 +227,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         Commands::Sessions { limit, unread, filter, json } => {
             show(Request::Sessions { limit, unread, filter }, json)
         }
-        Commands::History { chat, limit, since, until, older_than, msg_type, output, json } => {
-            // 翻页：只要比上一页最旧那一秒更早的
-            let until = match (until, older_than) {
-                (Some(u), Some(a)) => Some(u.min(a - 1)),
-                (u, a) => u.or(a.map(|a| a - 1)),
-            };
+        Commands::History { chat, limit, since, until, msg_type, output, json } => {
             let req = Request::History { chat, limit, since, until, msg_type };
             let data = data::run(req)?;
             match output {
@@ -274,11 +267,11 @@ mod clap_msg_type_wiring_tests {
     #[test]
     fn history_needs_no_options() {
         let cli = Cli::try_parse_from(["wx", "history"]).unwrap();
-        let super::Commands::History { chat, since, until, older_than, .. } = cli.command else {
+        let super::Commands::History { chat, since, until, .. } = cli.command else {
             panic!("expected History");
         };
         assert_eq!(chat, None);
-        assert_eq!([since, until, older_than], [None; 3]);
+        assert_eq!([since, until], [None; 2]);
     }
 
     #[test]
@@ -288,6 +281,10 @@ mod clap_msg_type_wiring_tests {
             panic!("expected Search with dates");
         };
         assert_eq!(until - since, 86_399);
+        // 翻页时把提示里的 --until 加在原命令后面，后一个为准
+        let cli = Cli::try_parse_from(["wx", "history", "--until", "2026-01-02", "--until", "1700000000"]).unwrap();
+        let super::Commands::History { until, .. } = cli.command else { panic!("expected History") };
+        assert_eq!(until, Some(1_700_000_000));
         let Err(err) = Cli::try_parse_from(["wx", "favorites", "--type", "music"]) else {
             panic!("unknown favorite type should fail");
         };

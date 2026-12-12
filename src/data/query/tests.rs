@@ -267,7 +267,7 @@ fn history_without_name_says_one_chat_has_more() {
     }
     let page = q_history(&f.db, &f.names, None, 50, Some(t), None, None).unwrap();
     assert_eq!((&page["count"], &page["has_more"]), (&json!(50), &json!(true)));
-    assert_eq!(page["next"], json!(format!("--older-than {}", t + 70)));
+    assert_eq!(page["next"], json!(format!("--until {}", t + 69)));
 }
 
 /// 某个消息分片的密钥失效：跳过它、记下来，其他分片照常查；必需的库直接报错。

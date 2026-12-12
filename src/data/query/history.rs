@@ -105,7 +105,7 @@ pub(crate) fn history_of(
         "username": username,
         "chat_type": chat_type,
         "count": all_msgs.len(),
-        // 时间范围内还有没显示的：加大 -n，或用 --older-than 往前翻
+        // 时间范围内还有没显示的：加大 -n，或用 --until 往前翻
         "has_more": has_more,
         "messages": all_msgs,
     });
@@ -309,7 +309,7 @@ pub(crate) fn history_of_all(
 /// 继续翻页要加的参数
 pub(crate) fn next_page(messages: &Value) -> Value {
     match messages.as_array().and_then(|messages| messages.first()) {
-        Some(oldest) => json!(format!("--older-than {}", oldest["timestamp"])),
+        Some(oldest) => json!(format!("--until {}", oldest["timestamp"].as_i64().unwrap_or(0) - 1)),
         None => Value::Null,
     }
 }
