@@ -141,10 +141,11 @@ pub fn run(req: Request) -> Result<Value> {
     }?;
 
     if let Some(account_dir) = db.db_dir().parent() {
-        let file_dir = account_dir.join("msg").join("file");
+        let (file_dir, video_dir) = (account_dir.join("msg").join("file"), account_dir.join("msg").join("video"));
         for key in ["messages", "results"] {
             if let Some(messages) = data.get_mut(key).and_then(|v| v.as_array_mut()) {
                 files::locate(messages, &file_dir);
+                files::locate_videos(messages, &video_dir, || db.open("message/message_resource.db").ok()?);
             }
         }
     }

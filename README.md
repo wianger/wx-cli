@@ -273,9 +273,9 @@ wx extract <attachment_id> -o voice.wav
 - **macOS**：不用额外操作
 - **Linux**：导不出新版微信的图片，语音和文件可以
 
-### 收到的文件
+### 收到的文件和视频
 
-文件消息的 `file` 是它在本地的完整路径，可以直接打开；`null` 表示本地没有（没下载或已清理）。只看文件用 `wx history "张三" --type file`。
+文件消息和视频消息的 `file` 是它在本地的完整路径（视频是 mp4），可以直接打开；`null` 表示本地没有（没下载或已清理）。只看文件用 `wx history "张三" --type file`，只看视频用 `--type video`。
 
 ### 联系人 & 群组
 

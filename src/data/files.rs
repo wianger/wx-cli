@@ -1,5 +1,8 @@
-//! 聊天里收到的文件在本地的位置：`xwechat_files/<wxid>/msg/file/<年-月>/<文件名>`
+//! 聊天里收到的文件和视频在本地的位置：
+//! - 文件：`xwechat_files/<wxid>/msg/file/<年-月>/<文件名>`
+//! - 视频：`xwechat_files/<wxid>/msg/video/<年-月>/<md5>.mp4`，md5 记在 message_resource.db
 
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +24,31 @@ pub fn locate(messages: &mut [Value], file_dir: &Path) {
             same.first().map(|path| path.display().to_string())
         });
         msg["file"] = json!(found);
+    }
+}
+
+/// 把视频消息里的 `file: {video, chat}` 换成本地 mp4 的路径；没下载（只有缩略图）时是 null。
+/// `resource` 打开 message_resource.db，有视频消息时才调用。
+pub fn locate_videos(
+    messages: &mut [Value],
+    video_dir: &Path,
+    resource: impl FnOnce() -> Option<Connection>,
+) {
+    let mut resource = Some(resource);
+    let mut conn = None;
+    for msg in messages {
+        let (Some(local_id), Some(chat)) = (msg["file"]["video"].as_i64(), msg["file"]["chat"].as_str())
+        else {
+            continue;
+        };
+        let conn = conn.get_or_insert_with(|| resource.take().and_then(|open| open()));
+        let time = msg["timestamp"].as_i64().unwrap_or(0);
+        let path = conn
+            .as_ref()
+            .and_then(|conn| crate::attachment::lookup_md5_blocking(conn, chat, local_id, time, 43).ok()?)
+            .map(|md5| video_dir.join(crate::data::query::fmt_time(time, "%Y-%m")).join(format!("{md5}.mp4")))
+            .filter(|path| path.is_file());
+        msg["file"] = json!(path.map(|path| path.display().to_string()));
     }
 }
 
@@ -86,5 +114,37 @@ mod tests {
         assert_eq!(messages[2]["file"], path("报告(1).pdf"));
         assert_eq!(messages[3]["file"], Value::Null);
         assert!(messages[4].get("file").is_none());
+    }
+
+    #[test]
+    fn finds_downloaded_videos() {
+        let dir = crate::test_dir::TempDir::new("videos");
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE ChatName2Id(user_name TEXT);
+             INSERT INTO ChatName2Id(rowid, user_name) VALUES (1, 'a');
+             CREATE TABLE MessageResourceInfo(chat_id, message_local_id, message_local_type,
+                 message_create_time, packed_info);",
+        )
+        .unwrap();
+        let t = 1_767_225_600; // 2026-01-01 UTC，各时区都在 2025-12 或 2026-01
+        for (local_id, md5) in [(1, "1".repeat(32)), (2, "2".repeat(32))] {
+            let blob = [&[0x12, 0x22, 0x0A, 0x20][..], md5.as_bytes()].concat();
+            conn.execute(
+                "INSERT INTO MessageResourceInfo VALUES (1, ?1, 43, ?2, ?3)",
+                rusqlite::params![local_id, t, blob],
+            )
+            .unwrap();
+        }
+        let month = crate::data::query::fmt_time(t, "%Y-%m");
+        let mp4 = dir.join(&month).join(format!("{}.mp4", "1".repeat(32)));
+        std::fs::create_dir_all(mp4.parent().unwrap()).unwrap();
+        std::fs::write(&mp4, b"x").unwrap();
+        let video = |id| json!({ "timestamp": t, "file": { "video": id, "chat": "a" } });
+        let mut messages = [video(1), video(2), video(3), json!({ "content": "x" })];
+        locate_videos(&mut messages, &dir, || Some(conn));
+        assert_eq!(messages[0]["file"], json!(mp4.display().to_string()));
+        assert_eq!((&messages[1]["file"], &messages[2]["file"]), (&Value::Null, &Value::Null));
+        assert!(messages[3].get("file").is_none());
     }
 }

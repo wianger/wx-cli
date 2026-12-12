@@ -86,6 +86,10 @@ impl ChatContext<'_> {
                 "size": extract_xml_text(content, "totallen").and_then(|n| n.parse::<u64>().ok()),
             });
         }
+        if type_code(raw.local_type) == 43 {
+            // 之后由 files::locate_videos 换成本地路径
+            msg["file"] = json!({ "video": raw.local_id, "chat": self.username });
+        }
         if let Some(id) = AttachmentId::for_message(
             type_code(raw.local_type),
             raw.local_id,
