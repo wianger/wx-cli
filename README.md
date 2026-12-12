@@ -219,9 +219,10 @@ wx new-messages --json
 
 ```
 ~/.wx-cli/
-├── config.json       # 配置
-├── all_keys.json     # 数据库密钥
-└── image_keys.json   # 图片密钥（Windows）
+├── config.json       # 配置（微信数据目录）
+├── all_keys.json     # 数据库密钥，不要分享
+├── image_keys.json   # 图片密钥，不要分享
+└── last_check.json   # new-messages 看到哪里了
 ```
 
 ---
