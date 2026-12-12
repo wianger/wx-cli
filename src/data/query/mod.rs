@@ -23,6 +23,7 @@ pub use search::q_search;
 pub use sessions::q_sessions;
 pub use sns::{q_sns_feed, q_sns_notifications};
 
+pub(crate) use appmsg::{collapse_text, format_byte_size};
 pub(crate) use message::{fmt_time, MSG_TYPES};
 pub(super) use groups::load_group_nickname_maps;
 pub(super) use message::{load_id2u, read_message, ChatContext};

@@ -236,18 +236,16 @@ pub(crate) fn quote_refermsg_type_label(t: &str) -> Option<&'static str> {
     }
 }
 
+/// 并成一行，超过 `max_chars` 个字就截断并加 …
 pub(crate) fn collapse_text(text: &str, max_chars: usize) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() > max_chars {
-        format!(
-            "{}...",
-            collapsed.chars().take(max_chars).collect::<String>()
-        )
-    } else {
-        collapsed
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
     }
 }
 
+/// 人能读的大小：500 B、1.5 KB、2 MB、1.2 GB
 pub(crate) fn format_byte_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
@@ -264,7 +262,7 @@ pub(crate) fn format_byte_size(bytes: u64) -> String {
     }
 }
 
-pub(crate) fn format_decimal_unit(value: f64, unit: &str) -> String {
+fn format_decimal_unit(value: f64, unit: &str) -> String {
     let mut s = format!("{:.1}", value);
     if s.ends_with(".0") {
         s.truncate(s.len() - 2);
@@ -273,7 +271,7 @@ pub(crate) fn format_decimal_unit(value: f64, unit: &str) -> String {
 }
 
 pub(crate) fn appmsg_url_for_message(local_type: i64, content: &str) -> Option<String> {
-    if (local_type as u64 & 0xFFFFFFFF) != 49 {
+    if type_code(local_type) != 49 {
         return None;
     }
     extract_appmsg_url(content)
@@ -399,6 +397,14 @@ mod tests {
         for (xml, want) in cases {
             assert_eq!(extract_appmsg_url(&xml).as_deref(), want, "{xml}");
         }
+    }
+
+    #[test]
+    fn sizes_and_shortened_text() {
+        let sizes = [500, 1536, 2048, 2 * 1024 * 1024].map(format_byte_size);
+        assert_eq!(sizes, ["500 B", "1.5 KB", "2 KB", "2 MB"]);
+        assert_eq!(collapse_text("a  b\nc", 10), "a b c");
+        assert_eq!(collapse_text("一二三四五", 3), "一二三…");
     }
 }
 

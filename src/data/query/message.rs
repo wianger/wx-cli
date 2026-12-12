@@ -292,7 +292,7 @@ pub(crate) fn fmt_content(
     is_group: bool,
     sender: &str,
 ) -> String {
-    let base = (local_type as u64 & 0xFFFFFFFF) as i64;
+    let base = type_code(local_type);
     match base {
         3 => return "[图片]".into(),
         34 => return "[语音]".into(),

@@ -19,7 +19,7 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
     );
     for m in missing.iter().take(12) {
         let tag = if scanner::is_critical_missing_db(&m.rel) { " [关键]" } else { "" };
-        eprintln!("  - {} ({}){}", m.rel, scanner::format_db_size(m.size), tag);
+        eprintln!("  - {} ({}){}", m.rel, crate::data::query::format_byte_size(m.size), tag);
     }
     if missing.len() > 12 {
         eprintln!("  … 另有 {} 个", missing.len() - 12);

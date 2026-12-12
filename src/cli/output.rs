@@ -101,15 +101,6 @@ fn time(row: &Value) -> &str {
     full.strip_prefix(&format!("{}-", jiff::ZonedDateTime::now().year())).unwrap_or(full)
 }
 
-/// 并成一行，太长就截断
-fn short(text: &str, max: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(max) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line,
-    }
-}
-
 /// 非空时加上前后的字
 fn wrap(before: &str, text: &str, after: &str) -> String {
     if text.is_empty() {
@@ -148,7 +139,7 @@ fn session(row: &Value) -> String {
         get(row, "chat"),
         unread,
         wrap("", get(row, "last_sender"), ": "),
-        short(get(row, "summary"), 60),
+        crate::data::query::collapse_text(get(row, "summary"), 60),
     )
 }
 

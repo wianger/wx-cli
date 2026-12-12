@@ -142,17 +142,6 @@ pub fn missing_db_rank(rel: &str) -> u8 {
     }
 }
 
-/// 人类可读的体积（B / KB / MB）。
-pub fn format_db_size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1}KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes}B")
-    }
-}
-
 /// Windows `PAGE_*` base protect（不含 modifier），与 WinNT.h 一致。
 const WIN_PAGE_READWRITE: u32 = 0x04;
 const WIN_PAGE_WRITECOPY: u32 = 0x08;
@@ -347,13 +336,6 @@ mod tests {
     fn missing_db_rank_orders_chat_first() {
         assert!(missing_db_rank("message/message_2.db") < missing_db_rank("message/media_0.db"));
         assert!(missing_db_rank("message/media_0.db") < missing_db_rank("migrate/x.db"));
-    }
-
-    #[test]
-    fn format_db_size_human() {
-        assert_eq!(format_db_size(500), "500B");
-        assert_eq!(format_db_size(2048), "2.0KB");
-        assert_eq!(format_db_size(2 * 1024 * 1024), "2.0MB");
     }
 
     #[test]
