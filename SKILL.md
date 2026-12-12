@@ -5,7 +5,7 @@ description: 用 wx 命令查询本机微信数据：聊天记录、未读和新
 
 # wx-cli
 
-只读查询本机微信 4.x 的数据，不能发消息。支持 Windows、macOS、Linux。
+只读查询本机微信 4.x 的数据，不能发消息。只支持 Windows。
 
 ## 安全
 
@@ -43,21 +43,14 @@ wx extract <attachment_id> -o photo.jpg       # 语音存成 .wav
 
 图片和语音那一行的末尾是 `attachment_id`；视频和文件那一行的末尾是本地路径，可以直接打开；显示“本地没有”说明电脑上没下载，可以请用户在电脑微信里点开它。
 图片要在电脑微信里点开过、朋友圈要在电脑微信里刷到过，本地才有。
-Windows 上第一次导出图片时，要请用户先在电脑微信里点开任意一张图片看大图，否则找不到图片密钥；找到一次后会保存，以后不用。
-Linux 上导不出图片（语音和文件可以）。
+第一次导出图片时，要请用户先在电脑微信里点开任意一张图片看大图，否则找不到图片密钥；找到一次后会保存，以后不用。
 
 ## 安装和初始化
 
 没有 `wx` 命令时，请用户按 https://github.com/wianger/wx-cli 的 README 安装。不要安装 npm 上的 `@jackwener/wx-cli`。
 
-初始化只需一次，要先登录微信，由用户自己在终端里运行：
-
-| 系统 | 命令 |
-|------|------|
-| Windows | 用管理员身份打开 PowerShell，运行 `wx init` |
-| macOS | 在本机终端（不要用 SSH）运行 `sudo wx init`，不用关 SIP，也不用重签微信 |
-| Linux | `sudo wx init` |
+初始化只需一次，要先登录微信，由用户自己用管理员身份打开 PowerShell，运行 `wx init`。
 
 ## 出问题时
 
-- 结果里有 `warning`，或报错说密钥已失效：微信开着时重新初始化，命令加 `--force`。macOS 再加 `--hook-seconds 90`，等待时点开缺的聊天。
+- 结果里有 `warning`，或报错说密钥已失效：微信开着时，请用户先点开缺的聊天，再用管理员 PowerShell 运行 `wx init --force`。

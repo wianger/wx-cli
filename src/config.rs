@@ -2,23 +2,13 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
 
 /// 缺密钥时让用户运行的命令
-#[cfg(windows)]
 pub const RECOMMENDED_KEY_EXTRACT: &str = "wx init --force";
-#[cfg(target_os = "macos")]
-pub const RECOMMENDED_KEY_EXTRACT: &str = "sudo wx init --force --hook-seconds 90";
-#[cfg(all(unix, not(target_os = "macos")))]
-pub const RECOMMENDED_KEY_EXTRACT: &str = "sudo wx init --force";
 
 /// 同上，带操作说明
-#[cfg(windows)]
 pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init --force（先登录微信，并打开相关聊天）";
-#[cfg(target_os = "macos")]
-pub const RECOMMENDED_KEY_EXTRACT_HINT: &str =
-    "sudo wx init --force --hook-seconds 90（等待期间在微信中打开相关聊天）";
-#[cfg(all(unix, not(target_os = "macos")))]
-pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "sudo wx init --force（先登录微信，并打开相关聊天）";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -53,40 +43,7 @@ pub fn keys_path() -> PathBuf {
 }
 
 pub fn cli_dir() -> PathBuf {
-    cli_home_dir().join(".wx-cli")
-}
-
-/// sudo 运行时用原用户的家目录
-fn cli_home_dir() -> PathBuf {
-    sudo_user_home_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
-#[cfg(unix)]
-fn sudo_user_home_dir() -> Option<PathBuf> {
-    use std::ffi::{CStr, CString};
-
-    let sudo_user = std::env::var("SUDO_USER").ok()?;
-    let sudo_user = sudo_user.trim();
-    if sudo_user.is_empty() {
-        return None;
-    }
-
-    let c_user = CString::new(sudo_user).ok()?;
-    unsafe {
-        let pwd = libc::getpwnam(c_user.as_ptr());
-        if pwd.is_null() || (*pwd).pw_dir.is_null() {
-            return None;
-        }
-        let dir = CStr::from_ptr((*pwd).pw_dir).to_str().ok()?;
-        Some(PathBuf::from(dir))
-    }
-}
-
-#[cfg(not(unix))]
-fn sudo_user_home_dir() -> Option<PathBuf> {
-    None
+    known_folder(&FOLDERID_Profile).unwrap_or_default().join(".wx-cli")
 }
 
 /// 读取 all_keys.json：数据库相对路径 -> 密钥（hex）
@@ -102,62 +59,6 @@ pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
     Ok(entries.into_iter().map(|(db, e)| (db, e.enc_key)).collect())
 }
 
-/// 自动检测微信 db_storage 目录
-pub fn auto_detect_db_dir() -> Option<PathBuf> {
-    detect_db_dir_impl()
-}
-
-#[cfg(target_os = "macos")]
-fn detect_db_dir_impl() -> Option<PathBuf> {
-    let home = sudo_user_home_dir().or_else(dirs::home_dir)?;
-
-    let base = home.join("Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files");
-    if !base.exists() {
-        return None;
-    }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&base) {
-        for entry in entries.flatten() {
-            let storage = entry.path().join("db_storage");
-            if storage.is_dir() {
-                candidates.push(storage);
-            }
-        }
-    }
-    // 用 .db 最新 mtime，而不是 db_storage 目录自身 mtime：
-    // 多账号时闲置账号目录若被 Finder/备份碰过 mtime，会误选。
-    candidates.sort_by_key(|p| latest_db_mtime(p).unwrap_or(std::time::SystemTime::UNIX_EPOCH));
-    candidates.into_iter().next_back()
-}
-
-#[cfg(target_os = "linux")]
-fn detect_db_dir_impl() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
-    let sudo_home = sudo_user_home_dir();
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    for base_home in [Some(home.clone()), sudo_home].into_iter().flatten() {
-        let xwechat = base_home.join("Documents/xwechat_files");
-        if xwechat.exists() {
-            if let Ok(entries) = std::fs::read_dir(&xwechat) {
-                for entry in entries.flatten() {
-                    let storage = entry.path().join("db_storage");
-                    if storage.is_dir() {
-                        candidates.push(storage);
-                    }
-                }
-            }
-        }
-    }
-    candidates.sort_by_key(|p| {
-        // 排序：取 db_storage 目录下所有 .db 文件的最新 mtime，而非目录自身的 mtime
-        // 这样当收到新消息时（只有 .db 文件被更新），能正确识别最新目录
-        latest_db_mtime(p).unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-    });
-    candidates.into_iter().next_back()
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 /// 递归查找 db_storage 目录下所有 .db 文件的最新 mtime
 fn latest_db_mtime(dir: &Path) -> Option<std::time::SystemTime> {
     let mut latest = None;
@@ -180,8 +81,9 @@ fn latest_db_mtime(dir: &Path) -> Option<std::time::SystemTime> {
     latest
 }
 
-#[cfg(target_os = "windows")]
-fn detect_db_dir_impl() -> Option<PathBuf> {
+/// 自动检测微信 db_storage 目录：数据根目录记在 `%APPDATA%\Tencent\xwechat\config\*.ini`，
+/// 多个账号时选数据库最近有改动的那个
+pub fn auto_detect_db_dir() -> Option<PathBuf> {
     let appdata = std::env::var("APPDATA").ok()?;
     let config_dir = PathBuf::from(&appdata).join("Tencent/xwechat/config");
     if !config_dir.exists() {
@@ -230,7 +132,6 @@ fn detect_db_dir_impl() -> Option<PathBuf> {
 /// `SHGetKnownFolderPath(FOLDERID_Documents)`, which respects the standard
 /// shell-folder redirect at
 /// `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders\Personal`.
-#[cfg(target_os = "windows")]
 fn resolve_windows_data_root(content: &str) -> Option<PathBuf> {
     let trimmed = content.trim();
     // Strip an optional trailing slash so `MyDocument:\` and `MyDocument:/` also match.
@@ -238,56 +139,30 @@ fn resolve_windows_data_root(content: &str) -> Option<PathBuf> {
         .strip_suffix(['\\', '/'])
         .unwrap_or(trimmed);
     if stripped.eq_ignore_ascii_case("MyDocument:") {
-        return known_documents_dir();
+        return known_folder(&FOLDERID_Documents);
     }
     Some(PathBuf::from(trimmed))
 }
 
-#[cfg(target_os = "windows")]
-fn known_documents_dir() -> Option<PathBuf> {
+/// 用户目录、文档目录等（会跟着用户在系统里改过的位置走）
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{
-        FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
-    };
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
-    // SAFETY: standard Win32 known-folder API. SHGetKnownFolderPath either returns
-    // a heap-allocated PWSTR that the caller must free with CoTaskMemFree, or an
-    // error — in which case the out-pointer is not allocated. We free on every
-    // success path. Passing a null token (HANDLE::default()) means "the calling
-    // user", which is exactly what we want.
+    // SAFETY: 成功时返回的字符串由调用方用 CoTaskMemFree 释放
     unsafe {
-        let pwstr =
-            SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
-        if pwstr.0.is_null() {
-            return None;
-        }
-        // Walk the NUL-terminated wide string to compute its length.
-        let mut len = 0usize;
-        while *pwstr.0.add(len) != 0 {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(pwstr.0, len);
-        let os_str = OsString::from_wide(slice);
+        let pwstr = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = PathBuf::from(OsString::from_wide(pwstr.as_wide()));
         CoTaskMemFree(Some(pwstr.0 as *const _));
-        let path = PathBuf::from(os_str);
-        if path.as_os_str().is_empty() {
-            None
-        } else {
-            Some(path)
-        }
+        (!path.as_os_str().is_empty()).then_some(path)
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn detect_db_dir_impl() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod tests {
-    use super::{known_documents_dir, resolve_windows_data_root};
+    use super::{known_folder, resolve_windows_data_root, FOLDERID_Documents};
     use std::path::PathBuf;
 
     #[test]
@@ -300,7 +175,7 @@ mod tests {
     fn resolve_windows_data_root_recognises_mydocument_keyword() {
         // Should match the keyword exactly (case-insensitive, with or without trailing slash)
         // and resolve to a non-empty Documents path via SHGetKnownFolderPath.
-        let docs = known_documents_dir().expect("Documents known folder must resolve");
+        let docs = known_folder(&FOLDERID_Documents).expect("Documents known folder must resolve");
         for keyword in ["MyDocument:", "mydocument:", "MyDocument:\\", "MyDocument:/"] {
             let resolved = resolve_windows_data_root(keyword)
                 .unwrap_or_else(|| panic!("keyword {keyword:?} should resolve"));

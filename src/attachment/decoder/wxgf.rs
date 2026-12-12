@@ -15,11 +15,8 @@ pub fn to_jpg(wxgf: &[u8]) -> Result<Vec<u8>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW：不弹出控制台窗口
-    }
+    // CREATE_NO_WINDOW：wx 被没有控制台的程序调用时，ffmpeg 不弹出控制台窗口
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
     let mut child = cmd.spawn().context("运行 ffmpeg 失败（没有安装？）")?;
     let mut stdin = child.stdin.take().context("ffmpeg 没有 stdin")?;
     // 边写边读，避免两边的管道都写满后互相等待；ffmpeg 读够一帧就退出，写失败不要紧

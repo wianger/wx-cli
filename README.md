@@ -5,7 +5,7 @@
 **从命令行查询本地微信数据**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#安装)
+[![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)](#安装)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](https://www.rust-lang.org)
 
 会话 · 聊天记录 · 搜索 · 联系人 · 群成员 · 收藏 · 朋友圈 · 公众号文章 · 图片和语音导出
@@ -45,148 +45,53 @@ npx skills add wianger/wx-cli -g
 
 ## 安装
 
-### Windows
-
 从 [Release](https://github.com/wianger/wx-cli/releases/latest) 下载 `wx-setup.exe`，双击安装，然后重新打开终端。安装器没有数字签名，如果 Windows 提示“已保护你的电脑”，点“更多信息”→“仍要运行”。
 
-更新：下载新的 `wx-setup.exe` 再双击一次。卸载：在 Windows 设置的“应用”里卸载 wx，会同时删除配置、密钥和日志。
+更新：下载新的 `wx-setup.exe` 再双击一次。卸载：在 Windows 设置的“应用”里卸载 wx，会同时删除配置和密钥。
+
+只支持 Windows 版微信 4.x。
 
 ### 从源码构建
-
-```bash
-git clone https://github.com/wianger/wx-cli.git && cd wx-cli
-cargo build --release --locked
-# 安装到用户 PATH（覆盖旧版）
-mkdir -p ~/.local/bin
-cp target/release/wx ~/.local/bin/wx
-wx --version
-```
-
-Windows：
 
 ```powershell
 git clone https://github.com/wianger/wx-cli.git
 cd wx-cli
 cargo build --release --locked
-# 将 target\release\wx.exe 放到 PATH 目录
+# 把 target\release\wx.exe 放到 PATH 里的目录
 ```
-
-### 已有 clone 时升级
-
-```bash
-git pull
-cargo build --release --locked
-cp target/release/wx ~/.local/bin/wx
-```
-
-<details>
-<summary>其他方式（需仓库权限 / 发布配置）</summary>
-
-**GitHub Release 预编译包**（仓库 private 时仅协作者可见）
-
-从 [Releases](https://github.com/wianger/wx-cli/releases) 下载：
-
-| 平台 | 文件 |
-|------|------|
-| macOS Apple Silicon | `wx-macos-arm64` |
-| macOS Intel | `wx-macos-x86_64` |
-| Linux x86_64 | `wx-linux-x86_64` |
-| Linux arm64 | `wx-linux-arm64` |
-| Windows x86_64 | `wx-setup.exe` |
-
-```bash
-chmod +x wx-macos-arm64 && mv wx-macos-arm64 ~/.local/bin/wx
-```
-
-**使用 GitHub CLI 下载 macOS 预编译包**
-
-```bash
-# 需已登录 gh 且对 wianger/wx-cli 有读权限
-gh release download -R wianger/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx
-chmod +x ~/.local/bin/wx
-```
-
-</details>
 
 ---
 
 ## 快速开始
 
-### 新用户要做什么 / 不要做什么
-
-| | macOS 新用户 |
-|--|--|
-| **需要** | 微信 4.x 已安装并**登录**；从**本机 GUI Terminal**（Terminal.app / iTerm 等，不要用 SSH）执行 `sudo wx init` |
-| **不需要** | **关闭 SIP** |
-| **不需要** | 预先 `codesign` / ad-hoc **重签微信**（默认路径不会改 WeChat.app） |
-| **init 之后** | 日常 `wx sessions` / `history` 等**无需 sudo**，也**不要求微信一直开着** |
-
 ### 初始化（只需一次）
 
-保持微信运行并已登录，然后：
-
-**macOS**
-
-```bash
-# 必须：本机 GUI Terminal + sudo（系统可能提示授予「开发者工具」权限，请允许）
-sudo wx init
-
-# 若提示缺分片密钥 / 结果里有 warning：加长 hook，等待期间在微信里点开相关聊天
-sudo wx init --force --hook-seconds 90
-```
-
-`wx init` 两阶段取密钥（**都不依赖关 SIP**）：
-
-1. 进程内存扫描（`x'key+salt'` + salt 邻接）
-2. LLDB hook `CCCryptorCreate`，补齐尚未加载进内存的 per-DB AES key
-
-说明：
-
-- 官方 **Hardened Runtime** 包：本机 Terminal + `sudo` 即可；若失败，到「系统设置 → 隐私与安全性 → 开发者工具」里勾选你的终端。
-- 部分官网 4.x 本身已是 **ad-hoc**：用户态 LLDB 往往也能工作。
-- **不要**默认对 WeChat 做 ad-hoc 重签：会打乱 TCC 权限、公众号/截图可能异常。仅当 SSH 等无 GUI 场景下 `task_for_pid` 仍失败时，才考虑有副作用的重签；详见 [macOS 权限指南](docs/macos-permission-guide.md)。
-
-**Linux**
-
-```bash
-sudo wx init
-```
-
-**Windows**（以管理员身份运行 PowerShell）
+保持微信运行并已登录，以管理员身份运行 PowerShell：
 
 ```powershell
 wx init
 ```
 
+之后日常查询不需要管理员，也不要求微信一直开着。
+
 ### 验证
 
-```bash
+```powershell
 wx --version
 wx sessions
 ```
 
 能看到最近会话即表示正常。
 
-若查询结果里有 `warning`（分片没有密钥或密钥已失效），或报错说某个库的密钥已失效：
+若查询结果里有 `warning`（分片没有密钥或密钥已失效），或报错说某个库的密钥已失效，先在微信里打开相关聊天，再用管理员 PowerShell 运行：
 
-```bash
-sudo wx init --force --hook-seconds 90   # macOS：等待期间在微信里打开相关聊天（冷分片可能需触发加载）
-sudo wx init --force                     # Linux：先在微信里打开相关聊天
-wx init --force                          # Windows（管理员 PowerShell）：先在微信里打开相关聊天
+```powershell
+wx init --force
 ```
 
 ---
 
 ## 命令
-
-### 密钥
-
-```bash
-wx init --force                           # 重新提取密钥
-```
-
-macOS 上补密钥用 `sudo wx init --force --hook-seconds 90`。  
-取钥**不需要关闭 SIP**；需本机 GUI Terminal +（Hardened Runtime 包）sudo。
 
 ### 消息
 
@@ -269,9 +174,7 @@ wx extract <attachment_id> -o voice.wav
 
 图片需要在微信里看过（本地有文件）。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。
 
-- **Windows**：第一次导出图片前，先在电脑微信里点开任意一张图片看大图（图片密钥只在微信最近显示过图片时才在内存里）。找到后存进 `~/.wx-cli/image_keys.json`，以后不用再点
-- **macOS**：不用额外操作
-- **Linux**：导不出新版微信的图片，语音和文件可以
+第一次导出图片前，先在电脑微信里点开任意一张图片看大图（图片密钥只在微信最近显示过图片时才在内存里）。找到后存进 `~/.wx-cli/image_keys.json`，以后不用再点。
 
 ### 收到的文件和视频
 
@@ -330,12 +233,10 @@ wx new-messages --json
 
 微信 4.x 使用 SQLCipher 4 加密本地数据库（AES-256-CBC + HMAC-SHA512，页级 raw key）。每个 DB 有独立的 32-byte AES key；密钥在微信进程打开 DB 时出现在内存中。
 
-- **首次**：`sudo wx init` — 内存扫描（`x'key+salt'` + salt 邻接）+ 可选 LLDB hook，写入 `~/.wx-cli/all_keys.json`
-- **补齐 / 新分片**：`sudo wx init --force --hook-seconds 90`
+- **首次**：`wx init`（管理员）— 扫 `Weixin.exe` 进程内存里的 `x'<key><salt>'`，用每个库第一页的 HMAC 验证，写入 `~/.wx-cli/all_keys.json`
+- **补齐 / 新分片**：`wx init --force`，已有的有效密钥会保留
 
 之后每条命令用 SQLCipher 直接只读打开加密库。
-
-macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是否关闭 SIP 无关**（SIP 保护的是系统组件，不是「能不能读微信内存」的开关）。
 
 ---
 
@@ -343,10 +244,8 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 | 问题 | 处理 |
 |------|------|
-| 有 `warning`，或报错说密钥已失效 | 重新提取密钥（各平台命令见上面「验证」一节），等待时打开相关聊天 |
-| `wx --version` 偏旧 | 见上面「已有 clone 时升级」 |
-| 是否必须关 SIP？ | **否** |
-| 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
+| 有 `warning`，或报错说密钥已失效 | 在微信里打开相关聊天，再用管理员 PowerShell 运行 `wx init --force` |
+| `wx --version` 偏旧 | 下载新的 `wx-setup.exe` 再安装一次 |
 
 ---
 

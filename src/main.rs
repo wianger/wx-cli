@@ -1,3 +1,6 @@
+#[cfg(not(windows))]
+compile_error!("wx 只支持 Windows");
+
 mod config;
 mod crypto;
 mod scanner;

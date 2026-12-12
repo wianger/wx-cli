@@ -3,7 +3,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 use crate::config;
-use crate::scanner::{self, KeyEntry, ScanOptions};
+use crate::scanner::{self, KeyEntry};
 
 /// 磁盘上还有哪些加密库没有密钥
 fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
@@ -32,7 +32,7 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
     }
 }
 
-pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
+pub fn cmd_init(force: bool) -> Result<()> {
     let config_path = config::config_path();
     // 已有的 config.json；保存时保留其中别的设置
     let mut cfg: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&config_path)
@@ -73,16 +73,8 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
 
     // Step 2: 扫描密钥
     println!("扫描加密密钥…");
-    let mut opts = ScanOptions {
-        known: &existing_entries,
-        ..ScanOptions::default()
-    };
-    if let Some(secs) = hook_seconds {
-        opts.hook_seconds = secs;
-        opts.auto_hook = secs > 0;
-    }
-    let scanned = scanner::scan_keys_with_options(&db_dir, opts)?;
-    // scan 内部已合并 known；再 merge 一次保证兜底
+    let scanned = scanner::scan_keys(&db_dir)?;
+    // 这次没扫到、但原来仍有效的密钥保留
     let entries = scanner::merge_key_entries(&scanned, &existing_entries);
 
     if entries.is_empty() {
@@ -97,11 +89,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
             config::RECOMMENDED_KEY_EXTRACT
         );
     }
-
-    // === 权限边界 ===
-    // 扫描完成后立即 drop 到调用用户身份，后续文件写入都是用户属主。
-    #[cfg(unix)]
-    drop_privileges_if_sudo()?;
 
     // 确保父目录存在（如 ~/.wx-cli/），必须在任何写入之前
     if let Some(parent) = config_path.parent() {
@@ -137,20 +124,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
         .context("写入 config.json 失败")?;
     println!("配置已保存: {}", config_path.display());
     println!("初始化完成，可以使用 wx sessions / wx history 等命令了");
-
-    #[cfg(target_os = "macos")]
-    {
-        println!();
-        println!("[macOS] 说明：");
-        println!("  · SIP 无需关闭；wx-cli 不会自动 ad-hoc 重签 WeChat.app。");
-        println!(
-            "  · 官网部分 4.x 包本身已是 ad-hoc，可直接用户态 LLDB hook，无需 sudo 重签。"
-        );
-        println!(
-            "  · 官方 Hardened Runtime 包：内存扫描请 sudo；补冷分片用 --hook-seconds。"
-        );
-    }
-
     Ok(())
 }
 
@@ -194,40 +167,4 @@ fn load_existing_entries(keys_path: &Path, db_dir: &Path) -> Result<Vec<KeyEntry
         }
     }
     Ok(out)
-}
-
-/// 如果当前以 root 身份运行且是通过 sudo 启动的，drop 到调用用户身份。
-///
-/// 只影响本进程，之后写出的配置和密钥文件归调用用户所有。
-#[cfg(unix)]
-fn drop_privileges_if_sudo() -> Result<()> {
-    // 当前不是 root（用户直接以非 root 跑的 `wx init`）→ 什么都不做
-    if unsafe { libc::geteuid() } != 0 {
-        return Ok(());
-    }
-
-    let sudo_uid: Option<u32> = std::env::var("SUDO_UID").ok().and_then(|s| s.parse().ok());
-    let sudo_gid: Option<u32> = std::env::var("SUDO_GID").ok().and_then(|s| s.parse().ok());
-    let (uid, gid) = match (sudo_uid, sudo_gid) {
-        (Some(u), Some(g)) if u != 0 => (u, g),
-        // 直接以 root 登陆（非 sudo），没有"调用用户"可还原 → 保持 root
-        _ => return Ok(()),
-    };
-
-    // 设置 umask，让后续 create 出来的文件/目录默认是 0600 / 0700。
-    unsafe {
-        libc::umask(0o077);
-    }
-
-    // 必须先 setgid 再 setuid：一旦 uid 降下来就没法再改 gid 了。
-    unsafe {
-        if libc::setgid(gid) != 0 {
-            anyhow::bail!("setgid({}) 失败: {}", gid, std::io::Error::last_os_error());
-        }
-        if libc::setuid(uid) != 0 {
-            anyhow::bail!("setuid({}) 失败: {}", uid, std::io::Error::last_os_error());
-        }
-    }
-
-    Ok(())
 }

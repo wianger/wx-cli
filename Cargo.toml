@@ -3,7 +3,7 @@ name = "wx-cli"
 version = "0.8.4"
 edition = "2024"
 rust-version = "1.89"
-description = "WeChat 4.x (Windows/macOS/Linux) local data CLI — decrypt SQLCipher DBs, query chat history, watch new messages"
+description = "WeChat 4.x for Windows local data CLI — read SQLCipher DBs, query chat history"
 license = "Apache-2.0"
 repository = "https://github.com/wianger/wx-cli"
 keywords = ["wechat", "sqlcipher", "decrypt", "cli"]
@@ -40,18 +40,12 @@ anyhow = "1"
 # 时间
 jiff = "1"
 
-# 跨平台路径
-dirs = "7"
-
 # MD5 (联系人表名 Msg_<md5>)
 md5 = "0.8"
 
 roxmltree = "0.21"
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
+# Windows API：读微信进程内存、找用户目录
 windows = { version = "0.101", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",

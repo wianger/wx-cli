@@ -5,7 +5,6 @@
 
 mod attachment_id;
 mod decoder;
-#[cfg_attr(target_os = "linux", allow(dead_code))] // Linux 上还不支持提取图片密钥
 mod image_key;
 mod resolver;
 mod silk;
@@ -76,11 +75,7 @@ pub fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value
 fn image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<Exported> {
     let path = resolver::find_image(conn, base, id)?;
     let dat = std::fs::read(&path).with_context(|| format!("读取失败：{}", path.display()))?;
-    let wxid = base.file_name().unwrap_or_default().to_string_lossy();
-    let key = image_key::default_provider()
-        .context("当前平台不支持提取图片密钥")?
-        .get_key(&wxid)
-        .context("提取图片密钥失败")?;
+    let key = image_key::get_key(base).context("提取图片密钥失败")?;
     let image = decoder::v2::decode(&dat, &key)?;
     let thumbnail = path.file_name().is_some_and(|name| name.to_string_lossy().ends_with("_t.dat"));
     let note = thumbnail.then(|| {

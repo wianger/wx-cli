@@ -24,10 +24,6 @@ enum Commands {
         /// 强制重新扫描（与已有有效密钥合并，不会因部分失败而清空）
         #[arg(long)]
         force: bool,
-        /// macOS: LLDB hook 等待秒数（0=禁用）。内存扫描配不齐冷分片时，
-        /// 在等待期间打开微信会话可捕获 per-DB AES key。
-        #[arg(long)]
-        hook_seconds: Option<u64>,
     },
     /// 列出最近会话
     Sessions {
@@ -229,10 +225,7 @@ fn show(req: Request, json: bool) -> Result<()> {
 
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Init {
-            force,
-            hook_seconds,
-        } => init::cmd_init(force, hook_seconds),
+        Commands::Init { force } => init::cmd_init(force),
         Commands::Sessions { limit, unread, filter, json } => {
             show(Request::Sessions { limit, unread, filter }, json)
         }

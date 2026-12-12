@@ -10,26 +10,11 @@ cargo check
 
 不允许在 `cargo check` 通过之前提交或推送。
 
-**改动涉及跨平台代码（`#[cfg(...)]` / `Cargo.toml` dependencies）时，额外运行：**
-
-```bash
-cargo check --target x86_64-unknown-linux-gnu
-cargo check --target x86_64-pc-windows-gnu   # 在 macOS 上用这个，msvc 需要 MSVC 工具链
-```
-
-macOS 上需要一次性安装 target 和交叉编译器：
-
-```bash
-rustup target add x86_64-pc-windows-gnu
-brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖需要
-```
-
-这两条 check 命令用于提前暴露 Linux/Windows 特有的编译错误，**只做类型检查**（不 link）。
+wx 只支持 Windows（`src/main.rs` 里非 Windows 编译直接报错），`cargo check` / `cargo test` 都要在 Windows 上运行。
 
 ## Cargo.toml 修改规则
 
 - 修改版本号后，必须运行 `cargo update --workspace` 更新 Cargo.lock
-- 添加/移动 `[target.'cfg(...)'.dependencies]` section 时，确认后续依赖没有被意外归入该 section（TOML section 持续到下一个 header）
 - 改完后运行 `cargo check` 验证
 
 ## Git 规则
@@ -39,20 +24,12 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 - remote 使用 `origin` → `https://github.com/wianger/wx-cli.git`
 - 不要使用已 DMCA 的 `jackwener/wx-cli`
 
-## 平台兼容性检查清单
-
-改动以下内容时必须做跨平台 check：
-
-- [ ] `libc::` 调用 → 确认函数在 Linux 和 macOS 都存在（`__error` 是 macOS 专属，用 `std::io::Error::last_os_error()` 代替）
-- [ ] `#[cfg(unix)]` 块 → unix 包括 macOS 和 Linux，不能用 macOS 专属 API
-- [ ] `Cargo.toml` dependency section 顺序 → 检查是否有 dep 意外落入 target section
-
 ## CI 结构
 
 ```
-test job（Windows、Linux、macOS；每次推送到 main 由 release.yml 调用 ci.yml，只跑一遍）
+test job（Windows；每次推送到 main 由 release.yml 调用 ci.yml，只跑一遍）
         ↓ 通过后
-build jobs（5平台并行，版本号变了、打 tag 或手动运行时才编译）
-        ↓ 全部通过后
-release job（版本号变了或打 tag 时发布）
+build job（Windows，编译并测试安装器；版本号变了、打 tag 或手动运行时才编译）
+        ↓ 通过后
+release job（版本号变了或打 tag 时发布 wx-setup.exe）
 ```

@@ -1,12 +1,8 @@
-use anyhow::Result;
 use std::path::Path;
 
-#[cfg(target_os = "linux")]
-pub(crate) mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "windows")]
 pub(crate) mod windows;
+
+pub use windows::scan_keys;
 
 /// 扫描到的一条密钥记录
 #[derive(Debug, Clone)]
@@ -15,51 +11,6 @@ pub struct KeyEntry {
     pub db_name: String,
     /// 32字节 AES 密钥（hex）
     pub enc_key: String,
-}
-
-/// 密钥扫描选项（目前主要影响 macOS LLDB hook）
-#[derive(Debug, Clone)]
-pub struct ScanOptions<'a> {
-    /// LLDB hook 等待秒数；0 表示禁用 hook
-    pub hook_seconds: u64,
-    /// 内存扫描未配齐时是否自动进入 hook
-    pub auto_hook: bool,
-    /// 已有仍有效的密钥（避免已配齐时仍进入 hook）；只有 macOS 用
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub known: &'a [KeyEntry],
-}
-
-impl Default for ScanOptions<'static> {
-    fn default() -> Self {
-        Self {
-            #[cfg(target_os = "macos")]
-            hook_seconds: macos::DEFAULT_HOOK_SECONDS,
-            #[cfg(not(target_os = "macos"))]
-            hook_seconds: 0,
-            auto_hook: true,
-            known: &[],
-        }
-    }
-}
-
-pub fn scan_keys_with_options(db_dir: &Path, opts: ScanOptions<'_>) -> Result<Vec<KeyEntry>> {
-    #[cfg(target_os = "macos")]
-    return macos::scan_keys_with_options(db_dir, opts.hook_seconds, opts.auto_hook, opts.known);
-    #[cfg(target_os = "linux")]
-    {
-        let _ = opts;
-        return linux::scan_keys(db_dir);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = opts;
-        return windows::scan_keys(db_dir);
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        let _ = opts;
-        anyhow::bail!("当前平台不支持自动密钥扫描")
-    }
 }
 
 /// 读取 DB 文件前 16 字节作为 salt（hex），如果是明文 SQLite 则返回 None
@@ -72,7 +23,7 @@ pub fn read_db_salt(path: &Path) -> Option<String> {
     if &buf[..15] == b"SQLite format 3" {
         return None;
     }
-    Some(hex::encode(&buf))
+    Some(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// 遍历 db_dir，收集所有 .db 文件的 salt -> 相对路径 映射
@@ -87,69 +38,31 @@ pub fn collect_db_salts(db_dir: &Path) -> Vec<(String, String)> {
 /// 旧版 WCDB 会把 `raw key + file salt` 连续保存在内存字符串里，因此 salt
 /// 相同的候选优先尝试；最终仍以数据库第一页的 HMAC/解密结果为准。新版构建即使
 /// 不再保留 key/salt 邻接关系，也能从其余候选中找到对应 key。
-#[allow(dead_code)] // Linux/Windows 扫描器使用；macOS 走 match_key_hexes
 pub(crate) fn match_raw_keys(
     db_dir: &Path,
     raw_keys: &[(String, String)],
     db_salts: &[(String, String)],
 ) -> Vec<KeyEntry> {
-    let pure_keys: Vec<String> = unique_key_hexes(raw_keys);
-    match_key_hexes(db_dir, &pure_keys, raw_keys, db_salts)
-}
-
-/// 用一组候选 32-byte key（hex）去匹配数据库。
-///
-/// `raw_keys` 可选：若提供，会优先尝试 salt 与 DB 相同的候选。
-pub(crate) fn match_key_hexes(
-    db_dir: &Path,
-    key_hexes: &[String],
-    raw_keys: &[(String, String)],
-    db_salts: &[(String, String)],
-) -> Vec<KeyEntry> {
     let mut entries = Vec::new();
-
     for (db_salt, db_name) in db_salts {
         let db_path = db_dir.join(db_name);
         let mut seen_keys = std::collections::HashSet::new();
-
-        // 1) salt 配对优先（x'key+salt' 模式的传统路径）
-        let salt_matched = raw_keys
-            .iter()
-            .filter(|(_, candidate_salt)| candidate_salt == db_salt)
-            .map(|(k, _)| k.as_str());
-        // 2) 其余候选（含 hook / salt-adjacent 提取到的纯 key）
-        let rest = key_hexes.iter().map(|k| k.as_str());
-
-        for key_hex in salt_matched.chain(rest) {
-            if !seen_keys.insert(key_hex.to_string()) {
+        // salt 相同的候选先试，再试其余的
+        let salt_matched = raw_keys.iter().filter(|(_, salt)| salt == db_salt);
+        for (key_hex, _) in salt_matched.chain(raw_keys) {
+            if !seen_keys.insert(key_hex.as_str()) {
                 continue;
             }
             let Some(key) = decode_key_hex(key_hex) else {
                 continue;
             };
             if crate::crypto::validate_raw_key_for_db(&db_path, &key) {
-                entries.push(KeyEntry {
-                    db_name: db_name.clone(),
-                    enc_key: key_hex.to_string(),
-                });
+                entries.push(KeyEntry { db_name: db_name.clone(), enc_key: key_hex.clone() });
                 break;
             }
         }
     }
-
     entries
-}
-
-/// 从 `(key_hex, salt_hex)` 列表提取去重后的 key。
-pub(crate) fn unique_key_hexes(raw_keys: &[(String, String)]) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for (k, _) in raw_keys {
-        if k.len() == 64 && seen.insert(k.clone()) {
-            out.push(k.clone());
-        }
-    }
-    out
 }
 
 /// 合并两批 KeyEntry：同名 DB 以 `primary` 优先，缺失的用 `fallback` 补齐。
@@ -254,43 +167,19 @@ pub(crate) fn decode_key_hex(value: &str) -> Option<[u8; 32]> {
     Some(key)
 }
 
-
-/// 把 16 字节 salt 的 hex 解码为原始字节。只有 macOS 扫描器用。
-#[cfg(target_os = "macos")]
-pub(crate) fn decode_salt_hex(value: &str) -> Option<[u8; 16]> {
-    if value.len() != 32 {
-        return None;
-    }
-    let mut salt = [0u8; 16];
-    for (index, chunk) in value.as_bytes().chunks_exact(2).enumerate() {
-        let pair = std::str::from_utf8(chunk).ok()?;
-        salt[index] = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(salt)
-}
-
-/// Windows `PAGE_*` base protect（不含 modifier）。与 WinNT.h 一致，便于跨平台单测。
-/// 非 Windows 构建里仅测试引用；生产路径在 `scanner/windows.rs`。
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// Windows `PAGE_*` base protect（不含 modifier），与 WinNT.h 一致。
 const WIN_PAGE_READWRITE: u32 = 0x04;
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WIN_PAGE_WRITECOPY: u32 = 0x08;
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WIN_PAGE_EXECUTE_READWRITE: u32 = 0x40;
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WIN_PAGE_EXECUTE_WRITECOPY: u32 = 0x80;
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WIN_PAGE_GUARD: u32 = 0x100;
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WIN_PAGE_NOCACHE: u32 = 0x200;
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const WIN_PAGE_WRITECOMBINE: u32 = 0x400;
 
 /// 判断 Windows 页面保护是否可读可写（剥离 GUARD/NOCACHE/WRITECOMBINE 后比 base）。
 ///
 /// 从 old-main #54 捞回：仅匹配 `PAGE_READWRITE` 会漏掉 WRITECOPY /
 /// EXECUTE_READWRITE 等同样含密钥的堆页。
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn is_writable_readable_page(protect: u32) -> bool {
     let base = protect & !(WIN_PAGE_GUARD | WIN_PAGE_NOCACHE | WIN_PAGE_WRITECOMBINE);
     matches!(
@@ -306,7 +195,7 @@ pub(crate) fn is_writable_readable_page(protect: u32) -> bool {
 pub(crate) const MAX_PATTERN_BYTES: usize = 99; // x' + 96 hex + '
 const HEX_PATTERN_LEN: usize = 96; // 64(key) + 32(salt)
 
-/// 微信 4.1+（Linux 4.1.x / macOS 4.2.x 等）在 `WCDB.Config.Cipher` 中对 99 字节
+/// 微信 4.1+ 在 `WCDB.Config.Cipher` 中对 99 字节
 /// `x'<64hex_key><32hex_salt>'` 字面量使用的固定 32 字节循环 XOR 掩码。
 const WCDB_CIPHER_XOR_MASK: [u8; 32] = [
     0xd2, 0xc7, 0x44, 0x24, 0x58, 0x02, 0x00, 0x00,
@@ -371,75 +260,6 @@ pub(crate) fn scan_key_patterns(buf: &[u8], results: &mut Vec<(String, String)>)
     }
 }
 
-/// 在缓冲区中寻找与已知 DB salt 相邻的 32 字节 binary key。
-///
-/// 微信 4.x 每个 DB 使用独立 AES-256 key；密钥材料常以「key || salt」或
-/// 「salt || key」形式出现在堆上（不一定是 `x'<hex>'` 字符串）。只有 macOS 扫描器用。
-#[cfg(any(test, target_os = "macos"))]
-pub(crate) fn collect_salt_adjacent_keys(
-    buf: &[u8],
-    salts: &[[u8; 16]],
-    out_keys: &mut Vec<String>,
-    seen: &mut std::collections::HashSet<String>,
-) {
-    if salts.is_empty() || buf.len() < 48 {
-        return;
-    }
-    // 关键偏移：key 紧邻 salt，以及常见的 8/16 字节对齐填充
-    const BEFORE: [usize; 3] = [32, 40, 48];
-    const AFTER: [usize; 3] = [0, 8, 16];
-
-    for salt in salts {
-        let mut start = 0usize;
-        while start + 16 <= buf.len() {
-            // 简单 memmem：找 salt
-            if let Some(rel) = find_slice(&buf[start..], salt) {
-                let i = start + rel;
-                for off in BEFORE {
-                    if i >= off {
-                        push_raw_key(&buf[i - off..i - off + 32], out_keys, seen);
-                    }
-                }
-                for off in AFTER {
-                    let kstart = i + 16 + off;
-                    if kstart + 32 <= buf.len() {
-                        push_raw_key(&buf[kstart..kstart + 32], out_keys, seen);
-                    }
-                }
-                start = i + 1;
-            } else {
-                break;
-            }
-        }
-    }
-}
-
-#[cfg(any(test, target_os = "macos"))]
-fn find_slice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-#[cfg(any(test, target_os = "macos"))]
-fn push_raw_key(
-    key: &[u8],
-    out_keys: &mut Vec<String>,
-    seen: &mut std::collections::HashSet<String>,
-) {
-    if key.len() != 32 {
-        return;
-    }
-    // 过滤明显不是密钥的全零 / 低熵块
-    if key.iter().all(|&b| b == 0) || key.iter().all(|&b| b == key[0]) {
-        return;
-    }
-    let hex = key.iter().map(|b| format!("{:02x}", b)).collect::<String>();
-    if seen.insert(hex.clone()) {
-        out_keys.push(hex);
-    }
-}
-
 fn collect_recursive(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -457,13 +277,6 @@ fn collect_recursive(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
                 }
             }
         }
-    }
-}
-
-// hex encoding helper (avoid adding hex crate by implementing inline)
-mod hex {
-    pub fn encode(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{:02x}", b)).collect()
     }
 }
 
@@ -702,22 +515,5 @@ mod tests {
         let mut results = Vec::new();
         scan_key_patterns(&buf, &mut results);
         assert_eq!(results, vec![(key1, salt1), (key2, salt2)]);
-    }
-
-    #[test]
-    fn salt_adjacent_picks_key_before_salt() {
-        let salt = [0x11u8; 16];
-        // non-uniform key (all-same bytes are filtered as low-entropy)
-        let mut key = [0u8; 32];
-        for (i, b) in key.iter_mut().enumerate() {
-            *b = (i as u8).wrapping_mul(7).wrapping_add(3);
-        }
-        let mut buf = key.to_vec();
-        buf.extend_from_slice(&salt);
-        let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        collect_salt_adjacent_keys(&buf, &[salt], &mut out, &mut seen);
-        let expect = key.iter().map(|b| format!("{:02x}", b)).collect::<String>();
-        assert!(out.iter().any(|h| h == &expect), "got {out:?}");
     }
 }

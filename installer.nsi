@@ -18,7 +18,7 @@ SetCompressor /SOLID lzma
 !include MUI2.nsh
 !include WinMessages.nsh
 !define MUI_FINISHPAGE_NOAUTOCLOSE
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "将删除 wx 程序，以及本机的配置、数据库密钥和日志。微信自己的数据不受影响。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "将删除 wx 程序，以及本机的配置和密钥。微信自己的数据不受影响。"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES

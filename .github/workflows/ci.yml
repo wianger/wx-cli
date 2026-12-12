@@ -10,12 +10,7 @@ permissions:
 
 jobs:
   test:
-    # 各平台有自己的扫描器和图片密钥代码，只在对应系统上编译和测试
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 

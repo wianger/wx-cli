@@ -48,76 +48,39 @@ jobs:
   build:
     needs: [version, test]
     if: needs.version.outputs.build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset: wx-macos-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset: wx-macos-x86_64
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            asset: wx-linux-x86_64
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            asset: wx-linux-arm64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: wx-setup.exe
-
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Install cross-compile tools (Linux arm64)
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
 
       - name: Build release
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
-        run: cargo build --release --locked --target ${{ matrix.target }}
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: cargo build --release --locked
 
-      - name: Copy binary (Unix)
-        if: matrix.os != 'windows-latest'
-        run: |
-          cp target/${{ matrix.target }}/release/wx ${{ matrix.asset }}
-
-      - name: Build and test installer (Windows)
-        if: matrix.os == 'windows-latest'
+      - name: Build and test installer
         shell: pwsh
         run: |
           choco install nsis -y --no-progress
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "-DVERSION=$version" '-DEXE=target\${{ matrix.target }}\release\wx.exe' '-DOUT=${{ matrix.asset }}' installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "-DVERSION=$version" '-DEXE=target\release\wx.exe' '-DOUT=wx-setup.exe' installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Start-Process '.\${{ matrix.asset }}' /S -Wait
+          Start-Process '.\wx-setup.exe' /S -Wait
           $dir = "$env:LOCALAPPDATA\Programs\wx-cli"
           & "$dir\wx.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$dir\wx.exe" uninstall --yes
+          Start-Process "$dir\uninstall.exe" /S -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) { throw 'Uninstall left files behind.' }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: wx-setup.exe
+          path: wx-setup.exe
 
   publish-release:
     needs: [version, build]
@@ -129,9 +92,8 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: wx-*
+          name: wx-setup.exe
           path: release-files/
-          merge-multiple: true
 
       - uses: softprops/action-gh-release@v3
         with:
