@@ -115,7 +115,7 @@ fn wrap(before: &str, text: &str, after: &str) -> String {
     }
 }
 
-pub fn message(row: &Value) -> String {
+fn message(row: &Value) -> String {
     let file = match row.get("file") {
         Some(Value::String(path)) => format!(" {path}"),
         Some(_) => "（本地没有）".into(),

@@ -4,7 +4,6 @@ pub(crate) mod init;
 pub mod new_messages;
 pub mod output;
 pub mod transport;
-pub mod watch;
 
 use crate::ipc::Request;
 use anyhow::Result;
@@ -202,18 +201,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: DaemonCommands,
     },
-    /// 一直运行，有新消息就马上输出（每条一行，适合接通知程序）
-    Watch {
-        /// 检查间隔（毫秒）
-        #[arg(long, default_value = "1500")]
-        interval: u64,
-        /// 每行输出一个 JSON
-        #[arg(long)]
-        json: bool,
-    },
 }
-
-
 
 #[derive(Subcommand)]
 pub enum DaemonCommands {
@@ -304,7 +292,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             show(Request::Extract { attachment_id, output, overwrite }, json)
         }
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
-        Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
     }
 }
 

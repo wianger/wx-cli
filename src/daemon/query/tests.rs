@@ -282,18 +282,6 @@ fn history_without_name_says_one_chat_has_more() {
     assert_eq!(page["next"], json!(format!("--older-than {}", t + 70)));
 }
 
-/// `wx watch` 启动时用 limit=0 建基线：旧消息不显示，之后的新消息要显示。
-#[test]
-fn zero_limit_first_run_only_sets_baseline() {
-    let f = Fixture::new("baseline");
-    let t = jiff::Timestamp::now().as_second() - 1000;
-    f.add("a", t, "a1");
-    let mut state = None;
-    assert!(f.check(&mut state, 0).is_empty());
-    f.add("a", t + 5, "a2");
-    assert_eq!(f.check(&mut state, 10), ["a2"]);
-}
-
 /// 某个消息分片的密钥失效：跳过它、记下来，其他分片照常查；必需的库直接报错。
 #[test]
 fn stale_shard_key_is_skipped() {

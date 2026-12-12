@@ -31,7 +31,7 @@ struct Found {
 
 /// 返回 `{ messages, progress }`，最多 `limit` 条，多出来的下次返回。
 ///
-/// 第一次（`progress` 为 None）从 24 小时前开始；`limit` 为 0 时只记下当前进度。
+/// 第一次（`progress` 为 None）从 24 小时前开始。
 pub fn new_messages(
     db: &Db,
     names: &Names,
@@ -80,7 +80,7 @@ pub fn new_messages(
             })
             .collect();
         next.seen.insert(shard.clone(), current);
-        if limit > 0 && !tables.is_empty() {
+        if !tables.is_empty() {
             changed.push((shard.clone(), conn, tables));
         }
     }
