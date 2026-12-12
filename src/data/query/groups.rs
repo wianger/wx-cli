@@ -2,17 +2,10 @@
 
 use super::*;
 
-pub(crate) fn load_group_nicknames(
-    db: &Db,
-    chat_username: &str,
-) -> Result<HashMap<String, String>> {
-    if !chat_username.contains("@chatroom") {
-        return Ok(HashMap::new());
-    }
-    let Some(conn) = db.open(CONTACT_DB)? else {
-        return Ok(HashMap::new());
-    };
-    Ok(load_group_nickname_map_from_conn(&conn, chat_username, None))
+/// 一个群的群昵称（username -> 群昵称）
+pub(crate) fn load_group_nicknames(db: &Db, chat_username: &str) -> Result<HashMap<String, String>> {
+    let mut maps = load_group_nickname_maps(db, HashSet::from([chat_username.to_string()]))?;
+    Ok(maps.remove(chat_username).unwrap_or_default())
 }
 
 pub(crate) fn load_group_nickname_maps(
@@ -46,7 +39,10 @@ pub(crate) fn load_group_nickname_map_from_conn(
     let ext = load_group_ext_buffer(conn, chat_username);
 
     let owned_targets = if targets.is_none() {
-        load_group_member_username_set(conn, chat_username)
+        group_members(conn, chat_username)
+            .ok()
+            .flatten()
+            .map(|(_, members)| members.into_iter().map(|(uid, _, _)| uid).collect())
     } else {
         None
     };
@@ -63,38 +59,37 @@ pub(crate) fn load_group_ext_buffer(conn: &Connection, chat_username: &str) -> O
         .flatten()
 }
 
-pub(crate) fn load_group_member_username_set(
-    conn: &Connection,
-    chat_username: &str,
-) -> Option<HashSet<String>> {
-    let room_id: i64 = conn
-        .query_row("SELECT id FROM chat_room WHERE username = ?", [chat_username], |row| row.get(0))
-        .unwrap_or(0);
-
-    if room_id == 0 {
-        return None;
-    }
-
-    let mut stmt = conn
-        .prepare(
-            "SELECT c.username
+/// 群主和成员（username、昵称、备注），来自 contact.db 的 chat_room + chatroom_member；
+/// 本地没有成员表或这个群时为 None
+fn group_members(conn: &Connection, chat_username: &str) -> Result<Option<(String, Vec<(String, String, String)>)>> {
+    let has_table = conn
+        .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chatroom_member'", [], |_| Ok(()))
+        .is_ok();
+    let room = conn.query_row("SELECT id, owner FROM chat_room WHERE username = ?", [chat_username], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1).unwrap_or_default()))
+    });
+    let (true, Ok((room_id, owner))) = (has_table, room) else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT c.username, c.nick_name, c.remark
          FROM chatroom_member cm
          LEFT JOIN contact c ON c.id = cm.member_id
          WHERE cm.room_id = ?",
-        )
-        .ok()?;
-    let usernames: HashSet<String> = stmt
-        .query_map([room_id], |row| row.get::<_, String>(0))
-        .ok()?
-        .filter_map(|r| r.ok())
-        .filter(|uid| !uid.is_empty())
+    )?;
+    let members: Vec<(String, String, String)> = stmt
+        .query_map([room_id], |row| {
+            Ok((
+                row.get::<_, String>(0).unwrap_or_default(),
+                row.get::<_, String>(1).unwrap_or_default(),
+                row.get::<_, String>(2).unwrap_or_default(),
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(uid, _, _)| !uid.is_empty())
         .collect();
-
-    if usernames.is_empty() {
-        None
-    } else {
-        Some(usernames)
-    }
+    Ok((!members.is_empty()).then_some((owner, members)))
 }
 
 pub(crate) fn decode_proto_varint(raw: &[u8], offset: usize) -> Option<(u64, usize)> {
@@ -335,97 +330,26 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
     // 优先路径：contact.db → chatroom_member + chat_room（完整成员列表）
     if let Some(conn) = db.open(CONTACT_DB)? {
 
-        let members_opt: Option<Vec<Value>> = (|| {
-
-            let has_table: bool = conn
-                .query_row(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chatroom_member'",
-                    [],
-                    |_| Ok(true),
-                )
-                .unwrap_or(false);
-
-            if !has_table {
-                return Ok::<_, anyhow::Error>(None);
-            }
-
-            // 从 chat_room 表获取整数 room_id 和群主
-            let (room_id, owner): (i64, String) = conn
-                .query_row("SELECT id, owner FROM chat_room WHERE username = ?", [&username], |row| {
-                    Ok((row.get(0)?, row.get::<_, String>(1).unwrap_or_default()))
-                })
-                .unwrap_or((0, String::new()));
-
-            if room_id == 0 {
-                return Ok::<_, anyhow::Error>(None);
-            }
-
-            let mut stmt = conn.prepare(
-                "SELECT c.username, c.nick_name, c.remark
-                 FROM chatroom_member cm
-                 LEFT JOIN contact c ON c.id = cm.member_id
-                 WHERE cm.room_id = ?",
-            )?;
-            let raw: Vec<(String, String, String)> = stmt
-                .query_map([room_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0).unwrap_or_default(),
-                        row.get::<_, String>(1).unwrap_or_default(),
-                        row.get::<_, String>(2).unwrap_or_default(),
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .filter(|(uid, _, _)| !uid.is_empty())
-                .collect();
-
-            if raw.is_empty() {
-                return Ok(None);
-            }
-
-            let target_usernames: HashSet<String> =
-                raw.iter().map(|(uid, _, _)| uid.clone()).collect();
-            let group_nicknames =
-                load_group_nickname_map_from_conn(&conn, &username, Some(&target_usernames));
-
+        if let Some((owner, raw)) = group_members(&conn, &username)? {
+            let target_usernames: HashSet<String> = raw.iter().map(|(uid, _, _)| uid.clone()).collect();
+            let group_nicknames = load_group_nickname_map_from_conn(&conn, &username, Some(&target_usernames));
             let mut members: Vec<Value> = raw
                 .iter()
                 .map(|(uid, nick, remark)| {
                     let contact_display = contact_display(uid, nick, remark, &names.map);
                     let group_nickname = group_nicknames.get(uid).cloned().unwrap_or_default();
-                    let disp = if group_nickname.is_empty() {
-                        contact_display.clone()
-                    } else {
-                        group_nickname.clone()
-                    };
-                    let is_owner = uid == &owner && !owner.is_empty();
+                    let disp = if group_nickname.is_empty() { contact_display.clone() } else { group_nickname.clone() };
                     json!({
                         "username": uid,
                         "display": disp,
                         "contact_display": contact_display,
                         "group_nickname": group_nickname,
-                        "is_owner": is_owner,
+                        "is_owner": uid == &owner && !owner.is_empty(),
                     })
                 })
                 .collect();
-
             // 群主排首位，其余按 display 字典序
-            members.sort_by(|a, b| {
-                let ao = a["is_owner"].as_bool().unwrap_or(false);
-                let bo = b["is_owner"].as_bool().unwrap_or(false);
-                if ao != bo {
-                    return bo.cmp(&ao);
-                }
-                a["display"]
-                    .as_str()
-                    .unwrap_or("")
-                    .cmp(b["display"].as_str().unwrap_or(""))
-            });
-
-            Ok(Some(members))
-        })()?;
-
-        if let Some(members) = members_opt {
+            members.sort_by_key(|m| (!m["is_owner"].as_bool().unwrap_or(false), m["display"].as_str().unwrap_or("").to_string()));
             return Ok(json!({
                 "chat": display,
                 "username": username,
