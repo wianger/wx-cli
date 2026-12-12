@@ -9,7 +9,6 @@ pub(crate) fn is_msg_table(name: &str) -> bool {
     })
 }
 
-#[derive(Debug, Clone)]
 pub(crate) struct MessageShard {
     pub rel_key: String,
     pub table: String,
@@ -54,9 +53,7 @@ pub(crate) fn history_of(
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut has_more = false;
     let group_nicknames = if is_group {
-        load_group_nicknames(db, username)
-            
-            .unwrap_or_default()
+        load_group_nicknames(db, username).unwrap_or_default()
     } else {
         HashMap::new()
     };

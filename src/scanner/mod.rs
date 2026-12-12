@@ -5,7 +5,7 @@ pub(crate) mod windows;
 pub use windows::scan_keys;
 
 /// 扫描到的一条密钥记录
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KeyEntry {
     /// 相对路径，如 "message/message_0.db"
     pub db_name: String,
@@ -76,7 +76,6 @@ pub fn merge_key_entries(primary: &[KeyEntry], fallback: &[KeyEntry]) -> Vec<Key
 }
 
 /// 磁盘上存在但尚未拿到密钥的加密 DB（含文件大小，按严重度排序）。
-#[derive(Debug, Clone)]
 pub struct MissingDb {
     /// 相对 `db_dir` 的路径（正斜杠）
     pub rel: String,

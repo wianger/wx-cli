@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 const DAY: i64 = 24 * 3600;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Progress {
     /// 上次检查的时间
     checked_at: i64,

@@ -14,30 +14,27 @@ pub fn q_sns_notifications(
     let conn = db.open_required("sns/sns.db")?;
 
     type Row = (i64, i64, String, String, String);
-    let rows: Vec<Row> = {
-        let mut filter = Filter::default();
-        filter.and("create_time >= ?", since);
-        filter.and("create_time <= ?", until);
-        let sql = format!(
-            "SELECT create_time, feed_id, from_username, from_nickname, content
-             FROM SnsMessage_tmp3 {} ORDER BY create_time DESC LIMIT ?",
-            filter.sql()
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        // 多取一条，看还有没有
-        let rows = stmt
-            .query_map(filter.params(&[limit as i64 + 1]).as_slice(), |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1).unwrap_or(0),
-                    row.get::<_, String>(2).unwrap_or_default(),
-                    row.get::<_, String>(3).unwrap_or_default(),
-                    row.get::<_, String>(4).unwrap_or_default(),
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
-    };
+    let mut filter = Filter::default();
+    filter.and("create_time >= ?", since);
+    filter.and("create_time <= ?", until);
+    let sql = format!(
+        "SELECT create_time, feed_id, from_username, from_nickname, content
+         FROM SnsMessage_tmp3 {} ORDER BY create_time DESC LIMIT ?",
+        filter.sql()
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    // 多取一条，看还有没有
+    let rows: Vec<Row> = stmt
+        .query_map(filter.params(&[limit as i64 + 1]).as_slice(), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1).unwrap_or(0),
+                row.get::<_, String>(2).unwrap_or_default(),
+                row.get::<_, String>(3).unwrap_or_default(),
+                row.get::<_, String>(4).unwrap_or_default(),
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     // 一次性取出涉及的 feed 原帖，避免 N+1 查询
     let feed_ids: Vec<i64> = {

@@ -9,7 +9,6 @@ pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init（先登录微信，并�
 
 const NOT_INITIALIZED: &str = "还没有初始化：请先登录微信，用管理员身份打开 PowerShell 运行 wx init";
 
-#[derive(Debug, Clone)]
 pub struct Config {
     pub db_dir: PathBuf,
     pub keys_file: PathBuf,

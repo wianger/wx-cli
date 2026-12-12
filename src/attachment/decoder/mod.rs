@@ -4,7 +4,6 @@ pub mod v2;
 pub mod wxgf;
 
 /// 解码后的图片
-#[derive(Debug)]
 pub struct DecodedImage {
     pub data: Vec<u8>,
     /// 推断出的图片扩展名（不带点），由 magic 决定。例如 "jpg" / "png" / "gif" / "webp" /

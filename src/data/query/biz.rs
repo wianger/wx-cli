@@ -3,7 +3,6 @@
 use super::*;
 
 /// 一条公众号文章的解析产物
-#[derive(Debug)]
 pub(crate) struct BizArticle {
     /// 接收该推送的时间戳（即消息的 create_time）
     pub recv_time: i64,

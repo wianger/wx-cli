@@ -451,30 +451,25 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             continue;
         };
         let (tname, uname) = (&shard.table, &username);
-        let senders: Vec<String> = {
-            let id2u = load_id2u(&conn);
-            let mut stmt = conn.prepare(&format!(
-                "SELECT DISTINCT real_sender_id FROM [{}] WHERE real_sender_id > 0",
-                tname
-            ))?;
-            let ids = stmt
-                .query_map([], |row| row.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let senders: Vec<String> = ids
-                .iter()
-                .filter_map(|id| id2u.get(id))
-                .filter(|u| *u != uname)
-                .cloned()
-                .collect();
-            senders
-        };
+        let id2u = load_id2u(&conn);
+        let mut stmt = conn.prepare(&format!(
+            "SELECT DISTINCT real_sender_id FROM [{}] WHERE real_sender_id > 0",
+            tname
+        ))?;
+        let ids = stmt
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let senders: Vec<String> = ids
+            .iter()
+            .filter_map(|id| id2u.get(id))
+            .filter(|u| *u != uname)
+            .cloned()
+            .collect();
 
         sender_set.extend(senders);
     }
 
-    let group_nicknames = load_group_nicknames(db, &username)
-        
-        .unwrap_or_default();
+    let group_nicknames = load_group_nicknames(db, &username).unwrap_or_default();
     let mut members: Vec<Value> = sender_set
         .iter()
         .map(|u| {

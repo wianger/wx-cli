@@ -15,7 +15,7 @@ use crate::scanner::windows::{scan_readable_memory, scan_wechat_processes};
 const MAX_REGION_SIZE: usize = 50 * 1024 * 1024;
 
 /// 解 V2 图片要的两份材料：16 字节 ASCII AES key 和 XOR key
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct ImageKeyMaterial {
     pub aes_key: [u8; 16],
     pub xor_key: u8,

@@ -33,7 +33,7 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
 }
 
 /// 联系人名称缓存
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Names {
     /// 本机登录账号的 username，读不到时为空
     pub me: String,

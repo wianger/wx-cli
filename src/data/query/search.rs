@@ -18,8 +18,6 @@ pub(crate) fn search_via_fts(
         return Ok(None);
     };
 
-    let (kw, names_map, me) = (keyword, &names.map, &names.me);
-
     let (mut results, truncated) = {
         let mut id2name: HashMap<i64, String> = HashMap::new();
         {
@@ -31,7 +29,7 @@ pub(crate) fn search_via_fts(
             }
         }
 
-        let like = format!("%{}%", escape_like_pattern(&kw));
+        let like = format!("%{}%", escape_like_pattern(keyword));
         // 正文在 message_fts_v4_<N>_content 表里，有几张查几张
         let content_tables = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'message_fts_v4_*_content'")?
@@ -79,14 +77,14 @@ pub(crate) fn search_via_fts(
                 .cloned()
                 .unwrap_or_else(|| format!("session:{}", session_id));
             let sender_u = id2name.get(&sender_id).cloned().unwrap_or_default();
-            let display = names_map
+            let display = names.map
                 .get(&talker)
                 .cloned()
                 .unwrap_or_else(|| talker.clone());
             let sender_display = if sender_u.is_empty() {
                 String::new()
             } else {
-                names_map
+                names.map
                     .get(&sender_u)
                     .cloned()
                     .unwrap_or_else(|| sender_u.clone())
@@ -97,7 +95,7 @@ pub(crate) fn search_via_fts(
                 "chat": display,
                 "username": talker,
                 "sender": sender_display,
-                "is_self": (!me.is_empty() && !sender_u.is_empty()).then(|| sender_u == *me),
+                "is_self": (!names.me.is_empty() && !sender_u.is_empty()).then(|| sender_u == names.me),
                 "content": snippet,
                 "local_id": local_id,
             });

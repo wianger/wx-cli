@@ -73,9 +73,7 @@ impl Fixture {
 
     /// 跑一次 new-messages，返回消息内容，并像 CLI 一样保存进度。
     fn check(&self, progress: &mut Option<Progress>, limit: usize) -> Vec<String> {
-        let v = new_messages(&self.db, &self.names, progress.take(), limit)
-            
-            .unwrap();
+        let v = new_messages(&self.db, &self.names, progress.take(), limit).unwrap();
         *progress = Some(serde_json::from_value(v["progress"].clone()).unwrap());
         let msgs = v["messages"].as_array().unwrap();
         msgs.iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
@@ -206,11 +204,7 @@ fn typed_search_finds_compressed_text() {
             )
             .unwrap();
     }
-    let v = q_search(
-        &f.db, &f.names, "keyword", Some(vec!["a".into()]), 10, None, None, Some(1),
-    )
-    
-    .unwrap();
+    let v = q_search(&f.db, &f.names, "keyword", Some(vec!["a".into()]), 10, None, None, Some(1)).unwrap();
     let texts: Vec<_> = v["results"].as_array().unwrap().iter().map(|m| &m["content"]).collect();
     assert_eq!(texts, ["long keyword", "plain KEYword"]);
 }
