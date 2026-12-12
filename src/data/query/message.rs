@@ -302,8 +302,9 @@ pub(crate) fn fmt_content(
         // 66 是企业微信的名片
         42 | 66 => return with_attrs("[名片]", content, "msg", &["nickname"]),
         48 => return with_attrs("[位置]", content, "location", &["poiname", "label"]),
-        10000 => return parse_sysmsg(content).unwrap_or_else(|| "[系统消息]".into()),
-        10002 => return parse_revoke(content).unwrap_or_else(|| "[撤回了一条消息]".into()),
+        10000 => return parse_sysmsg(content),
+        // 微信 4.x 的撤回提示是系统消息（10000），这个类型实际没遇到过
+        10002 => return "[撤回了一条消息]".into(),
         _ => {}
     }
 
@@ -321,38 +322,46 @@ pub(crate) fn fmt_content(
     text.to_string()
 }
 
-/// 解析撤回消息 XML，提取被撤回的内容摘要
-/// `<sysmsg type="revokemsg"><revokemsg><content>...</content></revokemsg></sysmsg>`
-pub(crate) fn parse_revoke(xml: &str) -> Option<String> {
-    let inner = extract_xml_text(xml, "content").map(display_text)?;
-    // 有时 content 是 "xxx recalled a message" 英文，有时是中文
-    if inner.is_empty() {
-        return Some("[撤回了一条消息]".into());
+/// 解析系统消息 XML（群通知等）
+/// 系统消息（入群、撤回、红包、拍一拍等），不截断。
+/// 群里的系统消息前面带 `群号:\n`；大部分是 `sysmsgtemplate`：模板里的 `$名字$`
+/// 换成 link_list 里同名 link 的成员昵称，多人用 separator（默认“、”）连起来。
+pub(crate) fn parse_sysmsg(raw: &str) -> String {
+    let body = strip_group_prefix(raw, "").trim();
+    if !body.starts_with('<') {
+        return format!("[系统] {body}");
     }
-    // 尝试简化：如果是 XML 格式的撤回内容，直接显示摘要
-    Some(format!(
-        "[撤回] {}",
-        inner.chars().take(30).collect::<String>()
-    ))
+    let text = Document::parse(body).ok().and_then(|doc| {
+        let root = doc.root_element();
+        match root.descendants().find(|n| n.has_tag_name("content_template")) {
+            Some(template) => render_sysmsg_template(template),
+            None => xml_text(root.descendants().find(|n| n.has_tag_name("content"))),
+        }
+    });
+    match text {
+        Some(text) => format!("[系统] {text}"),
+        None => "[系统消息]".into(),
+    }
 }
 
-/// 解析系统消息 XML（群通知等）
-pub(crate) fn parse_sysmsg(xml: &str) -> Option<String> {
-    // 常见格式：<sysmsg type="...">...</sysmsg>
-    // 尝试提取 content 标签
-    if let Some(s) = extract_xml_text(xml, "content").map(display_text) {
-        if !s.is_empty() {
-            return Some(format!("[系统] {}", s.chars().take(50).collect::<String>()));
-        }
+fn render_sysmsg_template(template: Node) -> Option<String> {
+    let mut text = xml_text(xml_child(template, "template"))?;
+    let links = xml_child(template, "link_list").into_iter().flat_map(|list| list.children());
+    for link in links.filter(|n| n.has_tag_name("link")) {
+        let Some(name) = link.attribute("name") else { continue };
+        let members = xml_child(link, "memberlist").into_iter().flat_map(|list| list.children());
+        let names: Vec<String> = members
+            .filter(|n| n.has_tag_name("member"))
+            .filter_map(|m| xml_text(xml_child(m, "nickname")).or_else(|| xml_text(xml_child(m, "username"))))
+            .collect();
+        let value = if names.is_empty() {
+            xml_text(xml_child(link, "plain")).unwrap_or_default()
+        } else {
+            names.join(&xml_text(xml_child(link, "separator")).unwrap_or_else(|| "、".into()))
+        };
+        text = text.replace(&format!("${name}$"), &value);
     }
-    // 纯文本系统消息（无 XML）
-    if !xml.starts_with('<') {
-        return Some(format!(
-            "[系统] {}",
-            xml.chars().take(50).collect::<String>()
-        ));
-    }
-    Some("[系统消息]".into())
+    Some(text)
 }
 
 #[cfg(test)]
@@ -470,5 +479,26 @@ mod group_prefix_tests {
         assert_eq!(text("Shopping:\n牛奶", true, "wxid_me"), "Shopping:\n牛奶");
         assert_eq!(text("明天 安排:\n开会", true, ""), "明天 安排:\n开会");
         assert_eq!(text("wxid_a1:\n你好", false, ""), "wxid_a1:\n你好");
+    }
+
+    #[test]
+    fn system_messages_are_complete_and_templates_rendered() {
+        let sys = |content: &str| fmt_content(10000, content, true, "");
+        let template = r#"123456@chatroom:
+<sysmsg type="sysmsgtemplate"><sysmsgtemplate><content_template type="tmpl_type_profile">
+<plain><![CDATA[]]></plain>
+<template><![CDATA["$username$"邀请"$names$"加入了群聊]]></template>
+<link_list>
+<link name="username" type="link_profile"><memberlist><member><username><![CDATA[wxid_a]]></username><nickname><![CDATA[张三]]></nickname></member></memberlist></link>
+<link name="names" type="link_profile"><memberlist>
+<member><username><![CDATA[wxid_b]]></username><nickname><![CDATA[李四]]></nickname></member>
+<member><username><![CDATA[wxid_c]]></username><nickname><![CDATA[]]></nickname></member>
+</memberlist><separator><![CDATA[、]]></separator></link>
+</link_list></content_template></sysmsgtemplate></sysmsg>"#;
+        assert_eq!(sys(template), r#"[系统] "张三"邀请"李四、wxid_c"加入了群聊"#);
+        let long = "很长".repeat(40);
+        assert_eq!(sys(&format!("123456@chatroom:\n{long}")), format!("[系统] {long}"));
+        let revoke = r#"<sysmsg type="revokemsg"><revokemsg><content><![CDATA["张三" 撤回了一条消息]]></content></revokemsg></sysmsg>"#;
+        assert_eq!(sys(revoke), r#"[系统] "张三" 撤回了一条消息"#);
     }
 }
