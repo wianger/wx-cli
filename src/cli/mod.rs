@@ -256,7 +256,7 @@ fn dispatch(cli: Cli) -> Result<()> {
 }
 
 #[cfg(test)]
-mod clap_msg_type_wiring_tests {
+mod tests {
     use super::Cli;
     use clap::Parser;
 

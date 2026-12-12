@@ -296,7 +296,7 @@ pub(crate) fn extract_appmsg_url(text: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod appmsg_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -379,11 +379,6 @@ mod appmsg_tests {
             Some("[引用] 我也没有用ai啊\n  \u{21b3} 不再熬夜: 昨天用 claude 爬小红书数据来着")
         );
     }
-}
-
-#[cfg(test)]
-mod url_tests {
-    use super::*;
 
     #[test]
     fn extract_appmsg_url_reads_http_links() {
@@ -406,3 +401,4 @@ mod url_tests {
         }
     }
 }
+

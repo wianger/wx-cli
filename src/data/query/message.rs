@@ -364,9 +364,16 @@ fn render_sysmsg_template(template: Node) -> Option<String> {
     Some(text)
 }
 
+pub(crate) fn fmt_time(ts: i64, fmt: &str) -> String {
+    match jiff::Timestamp::from_second(ts) {
+        Ok(time) => time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime(fmt).to_string(),
+        Err(_) => ts.to_string(),
+    }
+}
+
 #[cfg(test)]
-mod type_fields_tests {
-    use super::{appmsg_type_code, attach_type_fields, type_code, type_id};
+mod tests {
+    use super::*;
     use serde_json::json;
 
     /// 别的群成员和自己同名时，靠 is_self 区分。
@@ -455,18 +462,7 @@ mod type_fields_tests {
         assert_eq!(msg["type"], "appmsg");
         assert_eq!(msg["appmsg_type"], 6);
     }
-}
 
-pub(crate) fn fmt_time(ts: i64, fmt: &str) -> String {
-    match jiff::Timestamp::from_second(ts) {
-        Ok(time) => time.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime(fmt).to_string(),
-        Err(_) => ts.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod group_prefix_tests {
-    use super::fmt_content;
 
     #[test]
     fn only_the_sender_line_is_removed() {
@@ -500,5 +496,14 @@ mod group_prefix_tests {
         assert_eq!(sys(&format!("123456@chatroom:\n{long}")), format!("[系统] {long}"));
         let revoke = r#"<sysmsg type="revokemsg"><revokemsg><content><![CDATA["张三" 撤回了一条消息]]></content></revokemsg></sysmsg>"#;
         assert_eq!(sys(revoke), r#"[系统] "张三" 撤回了一条消息"#);
+    }
+
+    #[test]
+    fn entities_in_xml_are_decoded() {
+        let xml = "<msg><appmsg><title>A &amp; B</title><type>57</type><refermsg><type>1</type>\
+                   <displayname>C&amp;D</displayname><content>1 &lt; 2</content></refermsg></appmsg></msg>";
+        assert_eq!(fmt_content(49, xml, false, ""), "[引用] A & B\n  ↳ C&D: 1 < 2");
+        let xml = "<msg><appmsg><title><![CDATA[A &amp; B]]></title><type>5</type></appmsg></msg>";
+        assert_eq!(fmt_content(49, xml, false, ""), "[链接] A & B");
     }
 }

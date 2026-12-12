@@ -88,25 +88,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_message_shard_accepts_normal_shards() {
-        assert!(is_shard("message_0.db", MESSAGE_SHARD));
-        assert!(is_shard("message_12.db", MESSAGE_SHARD));
-    }
-
-    #[test]
-    fn is_message_shard_rejects_fts_and_resource() {
-        assert!(!is_shard("message_0_fts.db", MESSAGE_SHARD));
-        assert!(!is_shard("message_fts.db", MESSAGE_SHARD));
-        assert!(!is_shard("message_0_resource.db", MESSAGE_SHARD));
-        assert!(!is_shard("message_resource.db", MESSAGE_SHARD));
-    }
-
-    #[test]
-    fn is_message_shard_rejects_non_digits() {
-        assert!(!is_shard("message_a.db", MESSAGE_SHARD));
-        assert!(!is_shard("message_.db", MESSAGE_SHARD));
-        assert!(!is_shard("session.db", MESSAGE_SHARD));
-        assert!(!is_shard("message_0.db.bak", MESSAGE_SHARD));
+    fn is_message_shard_cases() {
+        for name in ["message_0.db", "message_12.db"] {
+            assert!(is_shard(name, MESSAGE_SHARD), "{name}");
+        }
+        for name in [
+            "message_0_fts.db", "message_fts.db", "message_0_resource.db", "message_resource.db",
+            "message_a.db", "message_.db", "session.db", "message_0.db.bak",
+        ] {
+            assert!(!is_shard(name, MESSAGE_SHARD), "{name}");
+        }
     }
 
     #[test]

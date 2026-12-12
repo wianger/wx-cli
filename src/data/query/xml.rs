@@ -82,18 +82,13 @@ pub(crate) fn xml_text<'a, 'input>(node: Option<Node<'a, 'input>>) -> Option<Str
 }
 
 #[cfg(test)]
-mod unescape_tests {
-    use super::{fmt_content, unescape_html};
+mod tests {
+    use super::unescape_html;
 
     #[test]
     fn symbols_are_shown_as_is() {
         assert_eq!(unescape_html("A &amp; B &#x4F60;&#22909; &quot;x&quot;"), "A & B 你好 \"x\"");
         assert_eq!(unescape_html("&amp;quot; R&D; a && b；&"), "&quot; R&D; a && b；&");
 
-        let xml = "<msg><appmsg><title>A &amp; B</title><type>57</type><refermsg><type>1</type>\
-                   <displayname>C&amp;D</displayname><content>1 &lt; 2</content></refermsg></appmsg></msg>";
-        assert_eq!(fmt_content(49, xml, false, ""), "[引用] A & B\n  ↳ C&D: 1 < 2");
-        let xml = "<msg><appmsg><title><![CDATA[A &amp; B]]></title><type>5</type></appmsg></msg>";
-        assert_eq!(fmt_content(49, xml, false, ""), "[链接] A & B");
     }
 }

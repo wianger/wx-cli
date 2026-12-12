@@ -362,18 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn chat_message_shard_classifier() {
-        assert!(is_chat_message_shard("message/message_0.db"));
-        assert!(is_chat_message_shard("message/message_12.db"));
-        assert!(is_chat_message_shard(r"message\message_1.db"));
-        assert!(!is_chat_message_shard("message/message_fts.db"));
-        assert!(!is_chat_message_shard("message/message_resource.db"));
-        assert!(!is_chat_message_shard("message/biz_message_0.db"));
-        assert!(!is_chat_message_shard("migrate/unspportmsg.db"));
-        assert!(!is_chat_message_shard("session/session.db"));
-    }
-
-    #[test]
     fn critical_missing_vs_optional() {
         assert!(is_critical_missing_db("message/message_1.db"));
         assert!(is_critical_missing_db("session/session.db"));

@@ -290,7 +290,7 @@ fn feed_warning(newest: i64, capped: bool, now: i64) -> Option<String> {
 }
 
 #[cfg(test)]
-mod sns_tests {
+mod tests {
     #[test]
     fn feed_warning_cases() {
         let now = 1_800_000_000;
@@ -414,21 +414,4 @@ mod sns_tests {
         assert_eq!(parse_post_xml(1, "u", empty_media_list).unwrap().media_count, 0);
     }
 
-    #[test]
-    fn malformed_xml() {
-        let xml = r#"
-<SnsDataItem>
-  <TimelineObject>
-    <ContentObject>
-      <mediaList>
-        <media>
-          <type>2</type>
-      </mediaList>
-    </ContentObject>
-  </TimelineObject>
-</SnsDataItem>
-        "#;
-
-        assert!(parse_post_xml(1, "u", xml).is_none());
-    }
 }

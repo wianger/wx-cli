@@ -365,7 +365,7 @@ pub(crate) fn query_messages_conn(
 
 
 #[cfg(test)]
-mod query_messages_tests {
+mod tests {
     use super::*;
 
     #[test]

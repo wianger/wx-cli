@@ -244,7 +244,7 @@ pub(crate) fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String
 }
 
 #[cfg(test)]
-mod pick_username_tests {
+mod tests {
     use super::*;
 
     #[test]

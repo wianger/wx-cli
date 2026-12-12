@@ -148,3 +148,39 @@ fn load_existing_entries(keys_path: &Path, db_dir: &Path) -> Result<Vec<KeyEntry
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 重新 init 时：仍能解开的旧密钥保留，解不开或文件已不在的丢掉；新扫到的优先。
+    #[test]
+    fn keeps_valid_old_keys_and_merges_new_ones() {
+        let dir = crate::test_dir::TempDir::new("init");
+        let (good, other) = ("11".repeat(32), "22".repeat(32));
+        let db_dir = dir.join("db");
+        for (rel, key) in [("message/message_0.db", &good), ("session/session.db", &other)] {
+            let path = db_dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("PRAGMA key = \"x'{key}'\"; CREATE TABLE t(x);")).unwrap();
+        }
+        let keys = dir.join("all_keys.json");
+        let entry = |key: &str| json!({ "enc_key": key });
+        let old = json!({
+            "message/message_0.db": entry(&good),
+            "session/session.db": entry(&good),     // 密钥不对
+            "contact/contact.db": entry(&good),     // 文件不在
+        });
+        std::fs::write(&keys, old.to_string()).unwrap();
+
+        let existing = load_existing_entries(&keys, &db_dir).unwrap();
+        let names: Vec<_> = existing.iter().map(|e| e.db_name.as_str()).collect();
+        assert_eq!(names, ["message/message_0.db"]);
+
+        let scanned = [KeyEntry { db_name: "session/session.db".into(), enc_key: other.clone() }];
+        let merged = scanner::merge_key_entries(&scanned, &existing);
+        let merged: Vec<_> = merged.iter().map(|e| (e.db_name.as_str(), e.enc_key.as_str())).collect();
+        assert_eq!(merged, [("message/message_0.db", good.as_str()), ("session/session.db", other.as_str())]);
+    }
+}

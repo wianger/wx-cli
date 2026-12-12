@@ -220,4 +220,35 @@ mod tests {
         );
         assert_eq!(render(&json!({ "contacts": [] }), false).unwrap(), "没有结果\n");
     }
+
+    #[test]
+    fn other_kinds_render_one_line_each() {
+        let one = |key: &str, row: serde_json::Value| render(&json!({ key: [row] }), false).unwrap();
+        let t = "2020-01-01 00:01";
+        assert_eq!(
+            one("sessions", json!({ "time": t, "chat": "群", "unread": 3, "last_sender": "张三", "summary": "好" })),
+            "2020-01-01 00:01 群（3 条未读） | 张三: 好\n"
+        );
+        assert_eq!(one("contacts", json!({ "display": "张三", "username": "wxid_a" })), "张三  wxid_a\n");
+        assert_eq!(
+            one("members", json!({ "display": "李四", "username": "wxid_b", "is_owner": true })),
+            "李四（群主）  wxid_b\n"
+        );
+        assert_eq!(
+            one("items", json!({ "time": t, "type": "article", "preview": "标题", "url": "https://a" })),
+            "2020-01-01 00:01 [article] 标题 https://a\n"
+        );
+        assert_eq!(
+            one("articles", json!({ "time": t, "account": "号", "title": "文", "url": "https://b" })),
+            "2020-01-01 00:01 [号] 文 https://b\n"
+        );
+        assert_eq!(
+            one("posts", json!({ "time": t, "author": "王五", "content": "晒图", "media_count": 2, "location": "北京" })),
+            "2020-01-01 00:01 王五: 晒图（2 个图片或视频） @北京\n"
+        );
+        assert_eq!(
+            one("notifications", json!({ "time": t, "from_nickname": "赵六", "type": "comment", "content": "赞", "feed_preview": "晒图" })),
+            "2020-01-01 00:01 赵六 评论: 赞（原帖: 晒图）\n"
+        );
+    }
 }

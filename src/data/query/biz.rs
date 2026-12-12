@@ -238,7 +238,7 @@ pub fn q_biz_articles(
 }
 
 #[cfg(test)]
-mod biz_tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -262,64 +262,25 @@ mod biz_tests {
     }
 
     #[test]
-    fn parse_biz_xml_items_single_article() {
-        let xml = r#"<msg><appmsg><mmreader><category><item>
-            <title><![CDATA[Test Article Title]]></title>
-            <url><![CDATA[http://mp.weixin.qq.com/s?test=1]]></url>
-            <digest><![CDATA[Test Digest]]></digest>
-            <cover><![CDATA[https://example.com/cover.jpg]]></cover>
-            <pub_time>1700000000</pub_time>
-        </item></category></mmreader></appmsg></msg>"#;
-
-        let items = parse_biz_xml_items(1699999999, "gh_test123", xml);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].title, "Test Article Title");
-        assert_eq!(items[0].url, "http://mp.weixin.qq.com/s?test=1");
-        assert_eq!(items[0].digest, "Test Digest");
-        assert_eq!(items[0].pub_time, 1700000000);
-        assert_eq!(items[0].account_username, "gh_test123");
-    }
-
-    #[test]
-    fn parse_biz_xml_items_skips_no_url() {
-        let xml = r#"<msg><mmreader><category><item>
-            <title><![CDATA[Has Title No URL]]></title>
-            <url><![CDATA[]]></url>
-            <pub_time>1700000001</pub_time>
-        </item></category></mmreader></msg>"#;
-        let items = parse_biz_xml_items(1700000001, "gh_test", xml);
-        assert_eq!(items.len(), 0);
-    }
-
-    #[test]
-    fn parse_biz_xml_items_multi_article() {
-        let xml = r#"<msg><mmreader><category>
-        <item>
-            <title><![CDATA[Article 1]]></title>
-            <url><![CDATA[http://mp.weixin.qq.com/s?a=1]]></url>
-            <pub_time>1700000010</pub_time>
-        </item>
-        <item>
-            <title><![CDATA[Article 2]]></title>
-            <url><![CDATA[http://mp.weixin.qq.com/s?a=2]]></url>
-            <pub_time>1700000020</pub_time>
-        </item>
-        </category></mmreader></msg>"#;
-        let items = parse_biz_xml_items(1700000000, "gh_multi", xml);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].title, "Article 1");
-        assert_eq!(items[1].title, "Article 2");
-    }
-
-    #[test]
-    fn parse_biz_xml_items_pub_time_fallback() {
-        // When pub_time is missing, should fall back to recv_time
-        let xml = r#"<item>
-            <title><![CDATA[No PubTime]]></title>
-            <url><![CDATA[http://mp.weixin.qq.com/s?x=1]]></url>
-        </item>"#;
-        let items = parse_biz_xml_items(1700000099, "gh_fallback", xml);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].pub_time, 1700000099); // falls back to recv_time
+    fn parse_biz_xml_items_cases() {
+        let item = |title: &str, url: &str, extra: &str| {
+            format!("<item><title><![CDATA[{title}]]></title><url><![CDATA[{url}]]></url>{extra}</item>")
+        };
+        let parse = |items: &[String]| {
+            let xml = format!("<msg><appmsg><mmreader><category>{}</category></mmreader></appmsg></msg>", items.concat());
+            parse_biz_xml_items(1_699_999_999, "gh_a", &xml)
+        };
+        // 一篇：字段都取出来
+        let one = parse(&[item("标题", "http://mp.weixin.qq.com/s?a=1",
+            "<digest><![CDATA[摘要]]></digest><pub_time>1700000000</pub_time>")]);
+        assert_eq!(one.len(), 1);
+        let a = &one[0];
+        assert_eq!((a.title.as_str(), a.url.as_str(), a.digest.as_str()), ("标题", "http://mp.weixin.qq.com/s?a=1", "摘要"));
+        assert_eq!((a.pub_time, a.account_username.as_str()), (1_700_000_000, "gh_a"));
+        // 多篇按顺序；没有链接的跳过；没有发布时间的用收到时间
+        let many = parse(&[item("1", "http://x/1", ""), item("无链接", "", ""), item("2", "http://x/2", "")]);
+        let titles: Vec<_> = many.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, ["1", "2"]);
+        assert_eq!(many[0].pub_time, 1_699_999_999);
     }
 }

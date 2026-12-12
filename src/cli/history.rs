@@ -60,7 +60,7 @@ pub fn parse_msg_type_required(s: &str) -> Result<i64> {
 }
 
 #[cfg(test)]
-mod msg_type_tests {
+mod tests {
     use super::*;
 
     #[test]

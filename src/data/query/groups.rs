@@ -513,7 +513,7 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod group_nickname_tests {
+mod tests {
     use super::*;
 
     fn varint(mut value: u64) -> Vec<u8> {
