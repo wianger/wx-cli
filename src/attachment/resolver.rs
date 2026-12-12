@@ -22,8 +22,7 @@ use super::AttachmentId;
 /// 只查数据库里记的 md5，不去找本地 .dat：文件可能根本不在本地。
 ///
 /// `conn` 是 `message_resource.db` 的连接。
-/// 同步函数。
-pub fn lookup_md5_blocking(
+pub fn lookup_md5(
     conn: &Connection,
     chat: &str,
     local_id: i64,
@@ -184,7 +183,7 @@ fn three_month_candidates(unix_ts: i64) -> Vec<String> {
 
 /// 找到图片消息对应的本地 .dat 文件。`base` 是账号目录 `xwechat_files/<wxid>`。
 pub fn find_image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<PathBuf> {
-    let md5 = lookup_md5_blocking(conn, &id.chat, id.local_id, id.create_time, 3)?
+    let md5 = lookup_md5(conn, &id.chat, id.local_id, id.create_time, 3)?
         .context("微信的资源库里没有这张图")?;
     let attach_root = base.join("msg").join("attach");
     find_dat_file(&attach_root, &id.chat, &md5, id.create_time)
@@ -266,13 +265,13 @@ mod tests {
         )
         .unwrap();
 
-        let old = lookup_md5_blocking(&conn, "room@chatroom", 7, 1000, 3)
+        let old = lookup_md5(&conn, "room@chatroom", 7, 1000, 3)
             .unwrap()
             .unwrap();
-        let new = lookup_md5_blocking(&conn, "room@chatroom", 7, 2000, 3)
+        let new = lookup_md5(&conn, "room@chatroom", 7, 2000, 3)
             .unwrap()
             .unwrap();
-        let other = lookup_md5_blocking(&conn, "room@chatroom", 7, 1500, 3).unwrap();
+        let other = lookup_md5(&conn, "room@chatroom", 7, 1500, 3).unwrap();
         assert!(other.is_none());
         assert_eq!(old, "11111111111111111111111111111111");
         assert_eq!(new, "22222222222222222222222222222222");
