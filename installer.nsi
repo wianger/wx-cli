@@ -1,4 +1,4 @@
-﻿; Windows 安装器。生成：makensis -DVERSION=0.7.0 -DEXE=wx.exe -DOUT=wx-setup.exe installer.nsi
+﻿; Windows 安装器。生成：makensis -DVERSION=<版本号> -DEXE=wx.exe -DOUT=wx-setup.exe installer.nsi
 !ifndef NAME
   !define NAME "wx-cli"
 !endif

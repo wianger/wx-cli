@@ -36,9 +36,9 @@ npx skills add wianger/wx-cli -g
 
 ## 特性
 
-- **零依赖安装** — 单一 Rust 二进制，一行命令装完
+- **零依赖安装** — 单一可执行文件，双击安装器装完；只有导出微信 wxgf 格式的图片时需要另装 ffmpeg
 - **直接读加密库** — 每条命令用 SQLCipher 只读打开微信的加密数据库，不在磁盘上留解密副本，也没有后台进程
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `sns` / `new-messages` / `favorites` / `biz-articles` 被 `-n` 截断时带 `"truncated": true`
+- **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `members` / `sns` / `biz-articles` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `sns` / `new-messages` / `favorites` / `biz-articles` 被 `-n` 截断时带 `"truncated": true`
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---
@@ -114,7 +114,7 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 会话/消息输出里都带 `chat_type` 字段，取值为 `private` / `group` / `official_account` / `folded`。`official_account` 涵盖公众号、订阅号、服务号及 `mphelper` / `qqsafe` 等系统通知；`folded` 对应微信里的"订阅号消息""服务号"和"折叠的群聊"三个聚合入口。
 
-群聊里的 `last_sender` 和 `sender` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
+群聊里的 `last_sender` 和 `sender` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。你自己发的消息显示你的微信名（判断是不是自己发的看 `is_self`）。
 
 `history` / `search` / `new-messages` 的每条消息都带：
 

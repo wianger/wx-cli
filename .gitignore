@@ -1,19 +1,14 @@
-# Decrypted databases and keys - NEVER upload
+# 密钥、配置和数据库，不要上传
 all_keys.json
-wechat_key.txt
 config.json
-decrypted/
-decoded_images/
 *.db
 *.db-shm
 *.db-wal
-*.db.tmp_monitor
 
 # Rust
 target/
 
 # OS
-.DS_Store
 Thumbs.db
 .claude/worktrees/
 .claude/settings.local.json
