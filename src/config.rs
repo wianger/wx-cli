@@ -9,28 +9,15 @@ pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init（先登录微信，并�
 
 const NOT_INITIALIZED: &str = "还没有初始化：请先登录微信，用管理员身份打开 PowerShell 运行 wx init";
 
-pub struct Config {
-    pub db_dir: PathBuf,
-    pub keys_file: PathBuf,
-}
-
-/// 读取 ~/.wx-cli/config.json；密钥在同一目录的 all_keys.json
-pub fn load_config() -> Result<Config> {
+/// config.json 里的微信数据目录（`.../db_storage`）
+pub fn load_db_dir() -> Result<PathBuf> {
     let config_path = config_path();
     anyhow::ensure!(config_path.exists(), NOT_INITIALIZED);
     let content = std::fs::read_to_string(&config_path)
         .with_context(|| format!("读取 config.json 失败: {}", config_path.display()))?;
     let raw: serde_json::Value =
         serde_json::from_str(&content).with_context(|| "config.json 格式错误")?;
-    let db_dir = raw
-        .get("db_dir")
-        .and_then(|v| v.as_str())
-        .map(PathBuf::from)
-        .context(NOT_INITIALIZED)?;
-    Ok(Config {
-        db_dir,
-        keys_file: keys_path(),
-    })
+    raw.get("db_dir").and_then(|v| v.as_str()).map(PathBuf::from).context(NOT_INITIALIZED)
 }
 
 pub fn config_path() -> PathBuf {

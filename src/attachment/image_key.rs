@@ -10,7 +10,7 @@ use windows_sys::Win32::System::Memory::PAGE_GUARD;
 
 use crate::attachment::decoder::{detect_image_format, v2::V2_MAGIC};
 use crate::config;
-use crate::scanner::windows::{scan_readable_memory, scan_wechat_processes};
+use crate::scanner::{scan_readable_memory, scan_wechat_processes};
 
 const MAX_REGION_SIZE: usize = 50 * 1024 * 1024;
 

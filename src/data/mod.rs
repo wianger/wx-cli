@@ -20,8 +20,7 @@ fn shard_keys(db: &db::Db, prefix: &str) -> Vec<String> {
 
 /// 打开数据库（不读联系人）
 pub fn open() -> Result<db::Db> {
-    let cfg = config::load_config()?;
-    Ok(db::Db::new(cfg.db_dir.clone(), config::load_keys(&cfg.keys_file)?))
+    Ok(db::Db::new(config::load_db_dir()?, config::load_keys(&config::keys_path())?))
 }
 
 /// 打开数据库、读联系人，执行 `query`，再补上本地文件路径和缺密钥的提醒。

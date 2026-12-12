@@ -1,8 +1,20 @@
+//! 从微信进程内存里找数据库密钥，用数据库文件验证。
+//!
+//! 用到的 Windows API：CreateToolhelp32Snapshot / Process32Next 列出 Weixin.exe，
+//! OpenProcess 打开（要管理员权限），VirtualQueryEx 列内存区域，ReadProcessMemory 读内容。
+
+use anyhow::{bail, Result};
 use std::path::Path;
-
-pub(crate) mod windows;
-
-pub use windows::scan_keys;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Memory::{
+    VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY,
+    PAGE_GUARD, PAGE_NOCACHE, PAGE_READWRITE, PAGE_WRITECOMBINE, PAGE_WRITECOPY,
+};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 
 /// 扫描到的一条密钥记录
 #[derive(Clone)]
@@ -112,57 +124,37 @@ fn is_chat_message_shard(rel: &str) -> bool {
     crate::data::meta::is_shard_key(rel, crate::data::meta::MESSAGE_SHARD)
 }
 
-/// 缺失时是否应判定为「健康检查失败」（聊天分片 / 核心库）。
-/// `migrate/*` 等旁路库缺失不阻断日常查询。
+/// 缺了会影响日常查询的库（聊天分片和核心库）；`migrate/*` 这类缺了不要紧。
 pub fn is_critical_missing_db(rel: &str) -> bool {
-    let n = rel.replace('\\', "/");
-    if is_chat_message_shard(&n) {
+    if is_chat_message_shard(rel) {
         return true;
     }
     matches!(
-        n.as_str(),
+        rel,
         "session/session.db"
             | "contact/contact.db"
             | "message/media_0.db"
-    ) || n.starts_with("message/biz_message_")
+    ) || rel.starts_with("message/biz_message_")
 }
 
 /// 排序键：数字越小越优先展示 / 处理。
 pub fn missing_db_rank(rel: &str) -> u8 {
-    let n = rel.replace('\\', "/");
-    if is_chat_message_shard(&n) {
+    if is_chat_message_shard(rel) {
         0
-    } else if n.starts_with("message/") || n.starts_with("session/") || n.starts_with("contact/") {
+    } else if rel.starts_with("message/") || rel.starts_with("session/") || rel.starts_with("contact/") {
         1
-    } else if n.starts_with("migrate/") {
+    } else if rel.starts_with("migrate/") {
         9
     } else {
         5
     }
 }
 
-/// Windows `PAGE_*` base protect（不含 modifier），与 WinNT.h 一致。
-const WIN_PAGE_READWRITE: u32 = 0x04;
-const WIN_PAGE_WRITECOPY: u32 = 0x08;
-const WIN_PAGE_EXECUTE_READWRITE: u32 = 0x40;
-const WIN_PAGE_EXECUTE_WRITECOPY: u32 = 0x80;
-const WIN_PAGE_GUARD: u32 = 0x100;
-const WIN_PAGE_NOCACHE: u32 = 0x200;
-const WIN_PAGE_WRITECOMBINE: u32 = 0x400;
-
-/// 判断 Windows 页面保护是否可读可写（剥离 GUARD/NOCACHE/WRITECOMBINE 后比 base）。
-///
-/// 从 old-main #54 捞回：仅匹配 `PAGE_READWRITE` 会漏掉 WRITECOPY /
-/// EXECUTE_READWRITE 等同样含密钥的堆页。
-pub(crate) fn is_writable_readable_page(protect: u32) -> bool {
-    let base = protect & !(WIN_PAGE_GUARD | WIN_PAGE_NOCACHE | WIN_PAGE_WRITECOMBINE);
-    matches!(
-        base,
-        x if x == WIN_PAGE_READWRITE
-            || x == WIN_PAGE_WRITECOPY
-            || x == WIN_PAGE_EXECUTE_READWRITE
-            || x == WIN_PAGE_EXECUTE_WRITECOPY
-    )
+/// 页面可读可写（去掉 GUARD/NOCACHE/WRITECOMBINE 修饰后看基本属性）。
+/// 只看 PAGE_READWRITE 会漏掉 WRITECOPY、EXECUTE_READWRITE 这些同样放着密钥的堆页。
+fn is_writable_readable_page(protect: u32) -> bool {
+    let base = protect & !(PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE);
+    matches!(base, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
 }
 
 /// `x'<64hex_key><32hex_salt>'` 模式的最大字节长度（含前后引号）。
@@ -248,6 +240,148 @@ fn collect_recursive(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
     }
 }
 
+const CHUNK_SIZE: usize = 2 * 1024 * 1024;
+
+/// 所有 Weixin.exe 进程的 PID（主进程、子进程、多开的账号都叫这个名字）
+pub(crate) fn find_wechat_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
+    // SAFETY: 标准的进程快照遍历
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return pids;
+        }
+        let mut entry: PROCESSENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32>() as u32;
+        let mut next = Process32First(snap, &mut entry);
+        while next != 0 {
+            let name = std::ffi::CStr::from_ptr(entry.szExeFile.as_ptr().cast()).to_string_lossy();
+            if name.eq_ignore_ascii_case("Weixin.exe") {
+                pids.push(entry.th32ProcessID);
+            }
+            next = Process32Next(snap, &mut entry);
+        }
+        CloseHandle(snap);
+    }
+    pids
+}
+
+/// 依次打开每个微信进程交给 `scan`，直到它返回 Some；一个都打不开时报错。
+pub(crate) fn scan_wechat_processes<T>(
+    mut scan: impl FnMut(HANDLE) -> Option<T>,
+) -> Result<Option<T>> {
+    let pids = find_wechat_pids();
+    if pids.is_empty() {
+        bail!("当前环境未检测到微信进程（Weixin.exe）。如果微信已经打开，说明当前环境（如沙箱）看不到它，请在普通终端里运行");
+    }
+    let mut opened = false;
+    for pid in pids {
+        // SAFETY: 只请求读取权限，用完即关闭
+        let process = unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
+        if process.is_null() {
+            continue;
+        }
+        opened = true;
+        let found = scan(process);
+        unsafe { CloseHandle(process) };
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    if !opened {
+        bail!("OpenProcess 失败，请以管理员权限运行");
+    }
+    Ok(None)
+}
+
+pub fn scan_keys(db_dir: &Path) -> Result<Vec<KeyEntry>> {
+    let db_salts = collect_db_salts(db_dir);
+    eprintln!("找到 {} 个加密数据库", db_salts.len());
+
+    eprintln!("扫描进程内存...");
+    let mut raw_keys = Vec::new();
+    let mut processes = 0;
+    scan_wechat_processes(|process| {
+        processes += 1;
+        scan_memory(process, &mut raw_keys);
+        None::<()>
+    })?;
+    eprintln!("扫描了 {} 个微信进程，找到 {} 个候选密钥", processes, raw_keys.len());
+
+    let entries = match_raw_keys(db_dir, &raw_keys, &db_salts);
+    eprintln!(
+        "匹配到 {}/{} 个数据库密钥（来自 {} 个候选 key）",
+        entries.len(),
+        db_salts.len(),
+        raw_keys.len()
+    );
+    Ok(entries)
+}
+
+fn scan_memory(process: HANDLE, results: &mut Vec<(String, String)>) {
+    scan_readable_memory(process, MAX_PATTERN_BYTES, |_, _| true, |buf| {
+        scan_key_patterns(buf, results);
+        None::<()>
+    });
+}
+
+/// 逐块读取进程里已提交、可读写的内存交给 `scan`，它返回 Some 就停。
+/// 相邻两块重叠 `overlap` 字节，跨块的目标也找得到；`accept(保护属性, 区域大小)` 再筛一遍区域。
+pub(crate) fn scan_readable_memory<T>(
+    process: HANDLE,
+    overlap: usize,
+    accept: impl Fn(u32, usize) -> bool,
+    mut scan: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
+    let mut addr = 0usize;
+    loop {
+        // SAFETY: VirtualQueryEx 枚举进程内存区域，结果写进 mbi
+        let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let ret = unsafe {
+            VirtualQueryEx(
+                process,
+                addr as *const _,
+                &mut mbi,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if ret == 0 {
+            return None;
+        }
+        let (base, size) = (mbi.BaseAddress as usize, mbi.RegionSize);
+        let protect = mbi.Protect;
+        if mbi.State == MEM_COMMIT && is_writable_readable_page(protect) && accept(protect, size) {
+            let mut offset = 0usize;
+            while offset < size {
+                let chunk_size = std::cmp::min(CHUNK_SIZE, size - offset);
+                let mut buf = vec![0u8; chunk_size];
+                let mut bytes_read = 0usize;
+                // SAFETY: ReadProcessMemory 读取目标进程内存，写进自己的缓冲区
+                let ok = unsafe {
+                    ReadProcessMemory(
+                        process,
+                        (base + offset) as *const _,
+                        buf.as_mut_ptr().cast(),
+                        chunk_size,
+                        &mut bytes_read,
+                    ) != 0
+                };
+                if ok && bytes_read > 0 {
+                    buf.truncate(bytes_read);
+                    if let Some(found) = scan(&buf) {
+                        return Some(found);
+                    }
+                }
+                offset += if chunk_size > overlap { chunk_size - overlap } else { chunk_size };
+            }
+        }
+        addr = base.saturating_add(size);
+        if addr == 0 {
+            return None; // overflow
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,14 +433,14 @@ mod tests {
 
     #[test]
     fn writable_readable_page_accepts_common_rw_bases() {
-        assert!(is_writable_readable_page(WIN_PAGE_READWRITE));
-        assert!(is_writable_readable_page(WIN_PAGE_WRITECOPY));
-        assert!(is_writable_readable_page(WIN_PAGE_EXECUTE_READWRITE));
-        assert!(is_writable_readable_page(WIN_PAGE_EXECUTE_WRITECOPY));
+        assert!(is_writable_readable_page(PAGE_READWRITE));
+        assert!(is_writable_readable_page(PAGE_WRITECOPY));
+        assert!(is_writable_readable_page(PAGE_EXECUTE_READWRITE));
+        assert!(is_writable_readable_page(PAGE_EXECUTE_WRITECOPY));
         // modifier bits must not hide a writable base
-        assert!(is_writable_readable_page(WIN_PAGE_READWRITE | WIN_PAGE_GUARD));
+        assert!(is_writable_readable_page(PAGE_READWRITE | PAGE_GUARD));
         assert!(is_writable_readable_page(
-            WIN_PAGE_WRITECOPY | WIN_PAGE_NOCACHE | WIN_PAGE_WRITECOMBINE
+            PAGE_WRITECOPY | PAGE_NOCACHE | PAGE_WRITECOMBINE
         ));
     }
 

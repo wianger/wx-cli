@@ -41,8 +41,7 @@ pub fn missing_keys_warning(
 /// - 结果按字典序排序，方便测试和 CLI 稳定显示
 /// - 排除 `_fts*` / `_resource*`，因为它们是索引/附件库，不属于消息分片真相
 pub fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) -> Vec<String> {
-    let known_set: std::collections::HashSet<String> =
-        known.iter().map(|k| k.replace('\\', "/")).collect();
+    let known_set: std::collections::HashSet<&str> = known.iter().map(String::as_str).collect();
 
     let msg_dir = db_dir.join("message");
     let entries = match std::fs::read_dir(&msg_dir) {
@@ -60,7 +59,7 @@ pub fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) ->
             continue;
         }
         let rel = format!("message/{}", name_str);
-        if !known_set.contains(&rel) {
+        if !known_set.contains(rel.as_str()) {
             unknown.push(rel);
         }
     }
@@ -68,10 +67,9 @@ pub fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) ->
     unknown
 }
 
-/// 密钥里的 `message/<文件名>`（Windows 上可能是反斜杠）是不是这一类分片
+/// 密钥里的 `message/<文件名>` 是不是这一类分片
 pub fn is_shard_key(rel_key: &str, prefix: &str) -> bool {
     rel_key
-        .replace('\\', "/")
         .strip_prefix("message/")
         .is_some_and(|name| is_shard(name, prefix))
 }
@@ -103,14 +101,14 @@ mod tests {
     #[test]
     fn shard_key_filter_matches_only_its_kind() {
         assert!(is_shard_key("message/message_0.db", MESSAGE_SHARD));
-        assert!(is_shard_key("message\\message_12.db", MESSAGE_SHARD));
+        assert!(is_shard_key("message/message_12.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message/biz_message_0.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message/message_0.db-wal", MESSAGE_SHARD));
         assert!(!is_shard_key("message/message_0_fts.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message/message_0_resource.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message_0.db", MESSAGE_SHARD));
         assert!(is_shard_key("message/biz_message_0.db", BIZ_SHARD));
-        assert!(is_shard_key("message\\biz_message_3.db", BIZ_SHARD));
+        assert!(is_shard_key("message/biz_message_3.db", BIZ_SHARD));
         assert!(!is_shard_key("message/message_0.db", BIZ_SHARD));
         assert!(!is_shard_key("message/biz_message_0_fts.db", BIZ_SHARD));
     }
@@ -139,17 +137,6 @@ mod tests {
         let known_biz = vec!["message/biz_message_0.db".to_string()];
         let unknown_biz = discover_unknown_shards(&dir, &known_biz, BIZ_SHARD);
         assert_eq!(unknown_biz, vec!["message/biz_message_1.db".to_string()]);
-    }
-
-    #[test]
-    fn discover_unknown_shards_normalizes_backslash_in_known_keys() {
-        let dir = crate::test_dir::TempDir::new("meta");
-        let msg_dir = dir.join("message");
-        std::fs::create_dir_all(&msg_dir).unwrap();
-        std::fs::write(msg_dir.join("message_0.db"), b"").unwrap();
-
-        let known = vec!["message\\message_0.db".to_string()];
-        assert!(discover_unknown_shards(&dir, &known, MESSAGE_SHARD).is_empty());
     }
 
     #[test]

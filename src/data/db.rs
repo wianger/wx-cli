@@ -29,11 +29,7 @@ impl Db {
 
     /// 加密源路径（`db_storage/...`）。
     pub fn source_path(&self, rel_key: &str) -> PathBuf {
-        self.db_dir.join(
-            rel_key
-                .replace('\\', std::path::MAIN_SEPARATOR_STR)
-                .replace('/', std::path::MAIN_SEPARATOR_STR),
-        )
+        self.db_dir.join(rel_key.replace('/', std::path::MAIN_SEPARATOR_STR))
     }
 
     /// 有密钥的数据库
@@ -61,7 +57,7 @@ impl Db {
             Err(e) if sqlcipher::is_wrong_key(&e) => {
                 use super::meta::{is_shard_key, BIZ_SHARD, MESSAGE_SHARD};
                 if is_shard_key(rel_key, MESSAGE_SHARD) || is_shard_key(rel_key, BIZ_SHARD) {
-                    self.stale.lock().unwrap().insert(rel_key.replace('\\', "/"));
+                    self.stale.lock().unwrap().insert(rel_key.to_string());
                     return Ok(None);
                 }
                 Err(e.context(format!(
