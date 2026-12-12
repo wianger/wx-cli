@@ -68,6 +68,7 @@ pub(crate) fn history_of(
         };
         all_msgs.extend(query_messages_conn(
             &conn,
+            &load_id2u(&conn),
             &shard.table,
             username,
             is_group,
@@ -225,14 +226,14 @@ pub(crate) fn history_of_all(
         .collect();
     let group_nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
 
-    // 每个库里有哪些聊天的消息表
+    // 每个库里有哪些聊天的消息表；Name2Id 每个库只读一次
     let mut shards = Vec::new();
     for conn in &conns {
         let tables: HashSet<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        shards.push((conn, tables));
+        shards.push((conn, tables, load_id2u(conn)));
     }
     let empty = HashMap::new();
     let mut all: Vec<Value> = Vec::new();
@@ -248,10 +249,11 @@ pub(crate) fn history_of_all(
         let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
         // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
         let mut msgs = Vec::new();
-        for (conn, tables) in &shards {
+        for (conn, tables, id2u) in &shards {
             if tables.contains(&table) {
                 msgs.extend(query_messages_conn(
                     conn,
+                    id2u,
                     &table,
                     uname,
                     is_group,
@@ -379,6 +381,7 @@ pub(crate) fn find_msg_shards(
 
 pub(crate) fn query_messages_conn(
     conn: &Connection,
+    id2u: &HashMap<i64, String>,
     table: &str,
     chat_username: &str,
     is_group: bool,
@@ -389,8 +392,6 @@ pub(crate) fn query_messages_conn(
     msg_type: Option<i64>,
     limit: usize,
 ) -> Result<Vec<Value>> {
-    let id2u = load_id2u(conn);
-
     let mut filter = Filter::default();
     filter.and("create_time >= ?", since);
     filter.and("create_time <= ?", until);
@@ -414,7 +415,7 @@ pub(crate) fn query_messages_conn(
     let chat = ChatContext {
         username: chat_username,
         is_group,
-        id2u: &id2u,
+        id2u,
         names,
         group_nicknames,
     };
@@ -467,7 +468,7 @@ mod query_messages_tests {
     fn query_messages_filters_appmsg_by_base_type() {
         let conn = test_db::one_message(test_db::QUOTE_TYPE, 0, test_db::QUOTE_XML, 0);
         let rows = query_messages_conn(
-            &conn, "Msg_test", "wxid_r605h38n08mv22", false, &Names::default(), &HashMap::new(),
+            &conn, &load_id2u(&conn), "Msg_test", "wxid_r605h38n08mv22", false, &Names::default(), &HashMap::new(),
             None, None, Some(49), 10,
         )
         .unwrap();
@@ -482,7 +483,7 @@ mod query_messages_tests {
         let group_nicknames = HashMap::from([("wxid_alice".to_string(), "同名".to_string())]);
         let names = Names { map: names, ..Default::default() };
         let rows = query_messages_conn(
-            &conn, "Msg_test", "123@chatroom", true, &names, &group_nicknames, None, None, None, 10,
+            &conn, &load_id2u(&conn), "Msg_test", "123@chatroom", true, &names, &group_nicknames, None, None, None, 10,
         )
         .unwrap();
 
