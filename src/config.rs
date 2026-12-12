@@ -7,6 +7,8 @@ use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
 /// 缺密钥或密钥失效时让用户做的事
 pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init（先登录微信，并打开相关聊天）";
 
+const NOT_INITIALIZED: &str = "还没有初始化：请先登录微信，用管理员身份打开 PowerShell 运行 wx init";
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub db_dir: PathBuf,
@@ -16,6 +18,7 @@ pub struct Config {
 /// 读取 ~/.wx-cli/config.json；密钥在同一目录的 all_keys.json
 pub fn load_config() -> Result<Config> {
     let config_path = config_path();
+    anyhow::ensure!(config_path.exists(), NOT_INITIALIZED);
     let content = std::fs::read_to_string(&config_path)
         .with_context(|| format!("读取 config.json 失败: {}", config_path.display()))?;
     let raw: serde_json::Value =
@@ -24,7 +27,7 @@ pub fn load_config() -> Result<Config> {
         .get("db_dir")
         .and_then(|v| v.as_str())
         .map(PathBuf::from)
-        .context("config.json 里没有 db_dir，请运行 wx init")?;
+        .context(NOT_INITIALIZED)?;
     Ok(Config {
         db_dir,
         keys_file: keys_path(),
@@ -49,6 +52,7 @@ pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
     struct Entry {
         enc_key: String,
     }
+    anyhow::ensure!(path.exists(), NOT_INITIALIZED);
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("读取密钥文件失败: {}", path.display()))?;
     let entries: HashMap<String, Entry> = serde_json::from_str(&content)
