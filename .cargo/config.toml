@@ -1,0 +1,3 @@
+# C 运行库静态链接：wx.exe 拷到没装 VC 运行库的电脑上也能直接运行
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
