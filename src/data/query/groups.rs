@@ -429,7 +429,6 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
             return Ok(json!({
                 "chat": display,
                 "username": username,
-                "count": members.len(),
                 "members": members,
             }));
         }
@@ -441,7 +440,6 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         return Ok(json!({
             "chat": display,
             "username": username,
-            "count": 0,
             "members": [],
             "warning": "本地没有这个群的成员表，也没有这个群的消息",
         }));
@@ -506,7 +504,6 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
     Ok(json!({
         "chat": display,
         "username": username,
-        "count": members.len(),
         "members": members,
         "warning": "本地没有这个群的成员表，只列出了在本地消息里说过话的人",
     }))

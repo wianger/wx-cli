@@ -265,11 +265,11 @@ fn history_without_name_covers_all_chats() {
     }
     let run = |limit, older_than: Option<i64>| q_history(&f.db, &f.names, None, limit, Some(t), older_than.map(|t| t - 1), None);
     let all = run(500, None).unwrap();
-    assert_eq!((&all["count"], &all["has_more"]), (&json!(160), &json!(false)));
+    assert_eq!((all["messages"].as_array().unwrap().len(), all.get("next").is_some()), (160, false));
     let page = run(100, None).unwrap();
-    assert_eq!((&page["count"], &page["has_more"]), (&json!(100), &json!(true)));
+    assert_eq!((page["messages"].as_array().unwrap().len(), page.get("next").is_some()), (100, true));
     let rest = run(100, page["messages"][0]["timestamp"].as_i64()).unwrap();
-    assert_eq!((&rest["count"], &rest["has_more"]), (&json!(60), &json!(false)));
+    assert_eq!((rest["messages"].as_array().unwrap().len(), rest.get("next").is_some()), (60, false));
 }
 
 /// 只有一个聊天有消息、而且超过一页时，也要说还有更多。
@@ -281,7 +281,7 @@ fn history_without_name_says_one_chat_has_more() {
         f.add("busy", t + i, "y");
     }
     let page = q_history(&f.db, &f.names, None, 50, Some(t), None, None).unwrap();
-    assert_eq!((&page["count"], &page["has_more"]), (&json!(50), &json!(true)));
+    assert_eq!((page["messages"].as_array().unwrap().len(), page.get("next").is_some()), (50, true));
     assert_eq!(page["next"], json!(format!("--until {}", t + 69)));
 }
 
@@ -303,7 +303,7 @@ fn stale_shard_key_is_skipped() {
     f.names.msg_db_keys.push(stale.to_string());
 
     let v = q_history(&f.db, &f.names, None, 10, Some(t), None, None).unwrap();
-    assert_eq!(v["count"], json!(1));
+    assert_eq!(v["messages"].as_array().unwrap().len(), 1);
     assert_eq!(f.db.stale_keys(), [stale]);
     let err = f.db.open(CONTACT_DB).unwrap_err();
     assert!(format!("{err:#}").contains("已失效"));
@@ -338,6 +338,6 @@ fn default_search_uses_fts() {
     assert_eq!(texts, [json!("second keyword"), json!("first keyword")]);
     assert_eq!((&all["truncated"], &all["results"][0]["username"]), (&json!(false), &json!("a")));
     let one = search(1);
-    assert_eq!((&one["count"], &one["truncated"]), (&json!(1), &json!(true)));
+    assert_eq!((one["results"].as_array().unwrap().len(), &one["truncated"]), (1, &json!(true)));
     assert_eq!(one["results"][0]["timestamp"], json!(200));
 }

@@ -119,7 +119,7 @@ pub fn q_biz_articles(
             .collect();
         if set.is_empty() {
             // 没有未读公众号 → 直接空返回，避免打 biz 表扫描
-            return Ok(json!({ "count": 0, "articles": [] }));
+            return Ok(json!({ "articles": [] }));
         }
         Some(set)
     } else {
@@ -234,7 +234,7 @@ pub fn q_biz_articles(
         })
         .collect();
 
-    Ok(json!({ "count": results.len(), "articles": results, "truncated": truncated }))
+    Ok(json!({ "articles": results, "truncated": truncated }))
 }
 
 #[cfg(test)]

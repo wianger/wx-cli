@@ -113,7 +113,7 @@ pub fn q_sns_notifications(
     }
     let truncated = out.len() > limit;
     out.truncate(limit);
-    Ok(json!({ "count": out.len(), "notifications": out, "truncated": truncated }))
+    Ok(json!({ "notifications": out, "truncated": truncated }))
 }
 
 /// 一次最多读的 SnsTimeLine 行数，防止数据异常时卡住
@@ -258,12 +258,10 @@ pub fn q_sns_feed(
         .into_iter()
         .map(|p| post_to_value(p, names))
         .collect();
-    let total = posts.len();
     let latest = (newest > 0).then(|| fmt_time(newest, "%Y-%m-%d %H:%M"));
     let mut out = json!({
         "latest_local_post": latest,
         "posts": posts,
-        "total": total,
         "truncated": truncated,
     });
     if let Some(warning) = feed_warning(newest, capped, jiff::Timestamp::now().as_second()) {

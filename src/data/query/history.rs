@@ -100,11 +100,9 @@ pub(crate) fn history_of(
         "chat": display,
         "username": username,
         "chat_type": chat_type,
-        "count": all_msgs.len(),
-        // 时间范围内还有没显示的：加大 -n，或用 --until 往前翻
-        "has_more": has_more,
         "messages": all_msgs,
     });
+    // 时间范围内还有没显示的：加大 -n，或按 next 往前翻
     if has_more {
         out["next"] = next_page(&out["messages"]);
     }
@@ -240,8 +238,6 @@ pub(crate) fn history_of_all(
     all.reverse();
 
     let mut out = json!({
-        "count": all.len(),
-        "has_more": has_more,
         "messages": all,
     });
     if has_more {

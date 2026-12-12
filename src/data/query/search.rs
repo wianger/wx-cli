@@ -99,7 +99,6 @@ pub(crate) fn search_via_fts(
                 "sender": sender_display,
                 "is_self": (!me.is_empty() && !sender_u.is_empty()).then(|| sender_u == *me),
                 "content": snippet,
-                "source": "message_fts",
                 "local_id": local_id,
             });
             // FTS 片段没有完整 XML 时可能没有 appmsg_type
@@ -116,7 +115,6 @@ pub(crate) fn search_via_fts(
 
     Ok(Some(json!({
         "keyword": keyword,
-        "count": results.len(),
         "results": results,
         "truncated": truncated,
     })))
@@ -267,7 +265,6 @@ pub fn q_search(
     results.truncate(limit);
     Ok(json!({
         "keyword": keyword,
-        "count": results.len(),
         "results": results,
         "truncated": truncated,
     }))

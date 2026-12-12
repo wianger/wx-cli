@@ -163,7 +163,6 @@ pub fn new_messages(
     }
     let messages: Vec<Value> = found.into_iter().map(|f| f.message).collect();
     Ok(json!({
-        "count": messages.len(),
         "messages": messages,
         "truncated": truncated,
         "progress": next,

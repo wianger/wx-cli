@@ -102,7 +102,6 @@ pub fn q_favorites(
     let truncated = rows.len() > limit;
     let rows = &rows[..rows.len().min(limit)];
     Ok(json!({
-        "count": rows.len(),
         "items": rows,
         "truncated": truncated,
     }))
