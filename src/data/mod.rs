@@ -123,7 +123,7 @@ pub fn run(req: Request) -> Result<Value> {
         Contacts { query, limit } => query::q_contacts(&names, query.as_deref(), limit),
         Members { chat } => query::q_members(&db, &names, &chat),
         NewMessages { progress, limit } => new_messages::new_messages(&db, &names, progress, limit),
-        Favorites { limit, fav_type, query } => query::q_favorites(&db, limit, fav_type, query),
+        Favorites { limit, fav_type, query } => query::q_favorites(&db, &names, limit, fav_type, query),
         BizArticles { limit, account, since, until, unread } => {
             query::q_biz_articles(&db, &names, limit, account, since, until, unread)
         }

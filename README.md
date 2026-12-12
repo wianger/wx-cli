@@ -197,7 +197,7 @@ wx members "AI交流群"        # 群成员列表
 
 ```bash
 wx favorites                          # 全部收藏
-wx favorites --type image             # 按类型筛选（text/image/video/article/file/chat/note）
+wx favorites --type image             # 按类型筛选（text/image/voice/video/article/file/chat/note/miniprogram）
 wx favorites --query "关键词"         # 搜索收藏内容
 ```
 

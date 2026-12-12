@@ -116,7 +116,7 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "50")]
         limit: usize,
-        /// 类型过滤 [text|image|video|article|file|chat|note]
+        /// 类型过滤 [text|image|voice|video|article|file|chat|note|miniprogram]
         #[arg(long = "type", value_name = "TYPE", value_parser = parse_fav_type)]
         fav_type: Option<i64>,
         /// 内容关键词搜索
@@ -205,9 +205,9 @@ fn at_least_one(value: &str) -> Result<usize, String> {
 
 /// 收藏类型名 -> 微信里的编号
 fn parse_fav_type(value: &str) -> Result<i64, String> {
-    let types = [("text", 1), ("image", 2), ("video", 4), ("article", 5), ("file", 8), ("chat", 14), ("note", 18)];
-    types.iter().find(|(name, _)| *name == value).map(|(_, code)| *code).ok_or_else(|| {
-        let names: Vec<_> = types.iter().map(|(name, _)| *name).collect();
+    let types = crate::data::query::FAV_TYPES;
+    types.iter().find(|(_, name)| *name == value).map(|(code, _)| *code).ok_or_else(|| {
+        let names: Vec<_> = types.iter().map(|(_, name)| *name).collect();
         format!("可选 {}", names.join(" / "))
     })
 }

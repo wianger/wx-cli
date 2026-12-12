@@ -10,9 +10,23 @@ pub(crate) fn extract_favorite_url(content: &str) -> Option<String> {
     Some(url)
 }
 
+/// 收藏类型：微信里的编号 -> 英文名（`--type` 也用这些名字）
+pub const FAV_TYPES: [(i64, &str); 9] = [
+    (1, "text"),
+    (2, "image"),
+    (3, "voice"),
+    (4, "video"),
+    (5, "article"),
+    (8, "file"),
+    (14, "chat"),
+    (18, "note"),
+    (19, "miniprogram"),
+];
+
 /// 查询收藏内容（favorite/favorite.db 的 fav_db_item 表）
 pub fn q_favorites(
     db: &Db,
+    names: &Names,
     limit: usize,
     fav_type: Option<i64>,
     query: Option<String>,
@@ -46,18 +60,10 @@ pub fn q_favorites(
             })?
             .filter_map(|r| r.ok())
             .filter_map(|(local_id, ftype, ts, content, fromusr, chatname)| {
-                let type_str = match ftype {
-                    1 => "文本",
-                    2 => "图片",
-                    5 => "文章",
-                    3 => "语音",
-                    4 => "视频",
-                    8 => "文件",
-                    14 => "聊天记录",
-                    18 => "笔记",
-                    19 => "小程序",
-                    _ => "其他",
-                };
+                let type_name = FAV_TYPES
+                    .iter()
+                    .find(|(code, _)| *code == ftype)
+                    .map_or(format!("type_{ftype}"), |(_, name)| name.to_string());
                 let texts: Vec<String> = ["desc", "pagetitle", "title", "datatitle", "datadesc"]
                     .iter()
                     .filter_map(|tag| extract_xml_text(&content, tag).map(display_text))
@@ -72,13 +78,12 @@ pub fn q_favorites(
                 let preview = texts.first().map(|text| collapse_text(text, 100)).unwrap_or_default();
                 let mut item = json!({
                     "id": local_id,
-                    "type": type_str,
-                    "type_num": ftype,
+                    "type": type_name,
                     "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
                     "timestamp": ts,
                     "preview": preview,
-                    "from": fromusr,
-                    "chat": chatname,
+                    "from": names.display(&fromusr),
+                    "chat": names.display(&chatname),
                 });
                 if ftype == 5 {
                     if let Some(url) = extract_favorite_url(&content) {

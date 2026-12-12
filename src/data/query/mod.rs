@@ -15,7 +15,7 @@ mod xml;
 mod tests;
 
 pub use biz::q_biz_articles;
-pub use favorites::q_favorites;
+pub use favorites::{q_favorites, FAV_TYPES};
 pub use groups::q_members;
 pub use history::q_history;
 pub use names::{load_names, q_contacts, Names};
