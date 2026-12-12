@@ -30,7 +30,7 @@ pub fn get_key(account_dir: &Path) -> Result<ImageKeyMaterial> {
     let wxid = wxid.as_ref();
     let attach_dir = account_dir.join("msg").join("attach");
     let attach_dir = attach_dir.as_path();
-    let templates = find_v2_template_ciphertexts(attach_dir, 3, 64)?;
+    let templates = find_v2_template_ciphertexts(attach_dir, 3, 64);
     if templates.is_empty() {
         bail!("在 {} 下找不到 V2 模板文件", attach_dir.display());
     }
@@ -38,9 +38,7 @@ pub fn get_key(account_dir: &Path) -> Result<ImageKeyMaterial> {
     if let Some(saved) = saved_key(wxid).filter(|key| verify_aes_key(&key.aes_key, &templates)) {
         return Ok(saved);
     }
-    let xor_key = derive_xor_key_from_v2_dat(attach_dir, 10, 3)?
-        .map(|(key, _, _)| key)
-        .unwrap_or(0x88);
+    let xor_key = derive_xor_key_from_v2_dat(attach_dir, 10, 3).unwrap_or(0x88);
 
     let aes_key = scan_wechat_processes(|process| scan_memory_for_key(process, &templates))?
         .context(
@@ -129,70 +127,54 @@ pub fn normalize_wxid(raw: &str) -> String {
     raw.to_string()
 }
 
-fn find_v2_template_ciphertexts(
-    attach_dir: &Path,
-    max_templates: usize,
-    max_files: usize,
-) -> Result<Vec<[u8; 16]>> {
-    if !attach_dir.is_dir() {
-        return Ok(Vec::new());
-    }
-
-    let mut out = collect_templates_with_suffix(attach_dir, "_t.dat", max_templates, max_files)?;
+/// 附件目录里 V2 图片的第一个 AES 块（不同的最多 `max_templates` 个），用来验证候选密钥
+fn find_v2_template_ciphertexts(attach_dir: &Path, max_templates: usize, max_files: usize) -> Vec<[u8; 16]> {
+    let mut out = collect_templates_with_suffix(attach_dir, "_t.dat", max_templates, max_files);
     if out.is_empty() {
-        out = collect_templates_with_suffix(attach_dir, ".dat", max_templates, max_files)?;
+        out = collect_templates_with_suffix(attach_dir, ".dat", max_templates, max_files);
     }
-    Ok(out)
+    out
 }
 
-fn derive_xor_key_from_v2_dat(
-    attach_dir: &Path,
-    sample: usize,
-    min_samples: usize,
-) -> Result<Option<(u8, usize, usize)>> {
-    if !attach_dir.is_dir() {
-        return Ok(None);
-    }
+/// V2 图片末尾一字节和 0xD9（JPEG 结尾）异或出 XOR key，取 `sample` 个文件里最多的那个
+fn derive_xor_key_from_v2_dat(attach_dir: &Path, sample: usize, min_samples: usize) -> Option<u8> {
     let mut votes = Vec::new();
-    visit_files(attach_dir, &mut |path| -> Result<bool> {
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-            return Ok(false);
-        };
-        if !name.ends_with(".dat") {
-            return Ok(false);
-        }
-
-        let meta = fs::metadata(path)?;
-        if meta.len() < 0x20 {
-            return Ok(false);
-        }
-
-        let bytes = fs::read(path)?;
-        if bytes.starts_with(&V2_MAGIC) {
-            let last = *bytes.last().unwrap();
-            votes.push(last ^ 0xD9);
-            if votes.len() >= sample {
-                return Ok(true);
+    visit_files(attach_dir, &mut |path| {
+        if path.extension().is_some_and(|ext| ext == "dat")
+            && read_head(path, 0x20).is_some_and(|head| head.starts_with(&V2_MAGIC))
+        {
+            if let Some(last) = read_last(path) {
+                votes.push(last ^ 0xD9);
             }
         }
-        Ok(false)
-    })?;
-
+        votes.len() >= sample
+    });
     if votes.len() < min_samples {
-        return Ok(None);
+        return None;
     }
-
     let mut counts = [0usize; 256];
-    for vote in &votes {
-        counts[*vote as usize] += 1;
+    for vote in votes {
+        counts[vote as usize] += 1;
     }
-    let (xor_key, top_votes) = counts
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, count)| *count)
-        .map(|(idx, count)| (idx as u8, *count))
-        .expect("votes 非空");
-    Ok(Some((xor_key, top_votes, votes.len())))
+    (0..=255u8).max_by_key(|&key| counts[key as usize])
+}
+
+/// 文件开头 `n` 个字节；文件读不了或不够长时 None
+fn read_head(path: &Path, n: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = vec![0; n];
+    fs::File::open(path).ok()?.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// 文件最后一个字节
+fn read_last(path: &Path) -> Option<u8> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path).ok()?;
+    file.seek(SeekFrom::End(-1)).ok()?;
+    let mut byte = [0];
+    file.read_exact(&mut byte).ok()?;
+    Some(byte[0])
 }
 
 fn verify_aes_key(aes_key: &[u8; 16], templates: &[[u8; 16]]) -> bool {
@@ -217,55 +199,33 @@ fn collect_templates_with_suffix(
     suffix: &str,
     max_templates: usize,
     max_files: usize,
-) -> Result<Vec<[u8; 16]>> {
+) -> Vec<[u8; 16]> {
     let mut out = Vec::new();
-    let mut seen = HashSet::new();
     let mut examined = 0usize;
-    visit_files(dir, &mut |path| -> Result<bool> {
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-            return Ok(false);
-        };
-        if !name.ends_with(suffix) {
-            return Ok(false);
+    visit_files(dir, &mut |path| {
+        if !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(suffix)) {
+            return false;
         }
         examined += 1;
-        let bytes = fs::read(path)?;
-        if bytes.len() >= 0x1F && bytes.starts_with(&V2_MAGIC) {
-            let template: [u8; 16] = bytes[0x0F..0x1F].try_into().unwrap();
-            if seen.insert(template) {
+        if let Some(head) = read_head(path, 0x1F).filter(|head| head.starts_with(&V2_MAGIC)) {
+            let template: [u8; 16] = head[0x0F..0x1F].try_into().unwrap();
+            if !out.contains(&template) {
                 out.push(template);
-                if out.len() >= max_templates {
-                    return Ok(true);
-                }
             }
         }
-        Ok(examined >= max_files && !out.is_empty())
-    })?;
-    Ok(out)
+        out.len() >= max_templates || (examined >= max_files && !out.is_empty())
+    });
+    out
 }
 
-fn visit_files<F>(dir: &Path, f: &mut F) -> Result<bool>
-where
-    F: FnMut(&Path) -> Result<bool>,
-{
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
-    entries.sort();
-
-    for path in entries {
-        if path.is_dir() {
-            if visit_files(&path, f)? {
-                return Ok(true);
-            }
-            continue;
-        }
-        if f(&path)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+/// 按文件名顺序遍历目录树，`f` 返回 true 就停；读不了的目录跳过（微信可能正在写）
+fn visit_files(dir: &Path, f: &mut impl FnMut(&Path) -> bool) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    paths.into_iter().any(|path| if path.is_dir() { visit_files(&path, f) } else { f(&path) })
 }
 
 fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> Option<&'static str> {
