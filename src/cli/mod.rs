@@ -3,7 +3,7 @@ pub(crate) mod init;
 pub mod new_messages;
 pub mod output;
 
-use crate::data::{self, Request};
+use crate::data::{self, meta::{BIZ_SHARD, MESSAGE_SHARD}, query as q};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -212,47 +212,59 @@ fn parse_fav_type(value: &str) -> Result<i64, String> {
     })
 }
 
-/// 查询，结果显示在屏幕上
-fn show(req: Request, json: bool) -> Result<()> {
-    output::print(&data::run(req)?, json)
-}
-
 fn dispatch(cli: Cli) -> Result<()> {
-    match cli.command {
-        Commands::Init => init::cmd_init(),
-        Commands::Sessions { limit, unread, filter, json } => {
-            show(Request::Sessions { limit, unread, filter }, json)
-        }
+    let data = match cli.command {
+        Commands::Init => return init::cmd_init(),
+        Commands::NewMessages { limit, json } => return new_messages::cmd_new_messages(limit, json),
         Commands::History { chat, limit, since, until, msg_type, output, json } => {
-            let req = Request::History { chat, limit, since, until, msg_type };
-            let data = data::run(req)?;
-            match output {
+            let data = data::run(Some(MESSAGE_SHARD), |db, names| {
+                q::q_history(db, names, chat.as_deref(), limit, since, until, msg_type)
+            })?;
+            return match output {
                 Some(path) => output::save(&data, json, &path),
                 None => output::print(&data, json),
-            }
+            };
+        }
+        Commands::Sessions { limit, unread, filter, json } => {
+            (data::run(Some(MESSAGE_SHARD), |db, names| q::q_sessions(db, names, limit, unread, &filter))?, json)
         }
         Commands::Search { keyword, chats, limit, since, until, msg_type, json } => {
             let chats = (!chats.is_empty()).then_some(chats);
-            show(Request::Search { keyword, chats, limit, since, until, msg_type }, json)
+            let data = data::run(Some(MESSAGE_SHARD), |db, names| {
+                q::q_search(db, names, &keyword, chats, limit, since, until, msg_type)
+            })?;
+            (data, json)
         }
-        Commands::Contacts { query, limit, json } => show(Request::Contacts { query, limit }, json),
-        Commands::Members { chat, json } => show(Request::Members { chat }, json),
-        Commands::NewMessages { limit, json } => new_messages::cmd_new_messages(limit, json),
+        Commands::Contacts { query, limit, json } => {
+            (data::run(None, |_, names| q::q_contacts(names, query.as_deref(), limit))?, json)
+        }
+        Commands::Members { chat, json } => (data::run(None, |db, names| q::q_members(db, names, &chat))?, json),
         Commands::Favorites { limit, fav_type, query, json } => {
-            show(Request::Favorites { limit, fav_type, query }, json)
+            (data::run(None, |db, names| q::q_favorites(db, names, limit, fav_type, query))?, json)
         }
         Commands::BizArticles { limit, account, since, until, unread, json } => {
-            show(Request::BizArticles { limit, account, since, until, unread }, json)
+            let data = data::run(Some(BIZ_SHARD), |db, names| {
+                q::q_biz_articles(db, names, limit, account, since, until, unread)
+            })?;
+            (data, json)
         }
         Commands::Sns { keyword, user, notifications, limit, since, until, json } => {
-            show(Request::Sns { keyword, user, notifications, limit, since, until }, json)
+            let data = data::run(None, |db, names| {
+                if notifications {
+                    q::q_sns_notifications(db, names, limit, since, until)
+                } else {
+                    q::q_sns_feed(db, names, keyword.as_deref(), limit, since, until, user.as_deref())
+                }
+            })?;
+            (data, json)
         }
         Commands::Extract { attachment_id, output, overwrite, json } => {
-            // 结果里显示完整路径
+            // 结果里显示完整路径；导出附件用不到联系人，不读
             let output = std::path::absolute(output)?.to_string_lossy().into_owned();
-            show(Request::Extract { attachment_id, output, overwrite }, json)
+            (crate::attachment::extract(&data::open()?, &attachment_id, &output, overwrite)?, json)
         }
-    }
+    };
+    output::print(&data.0, data.1)
 }
 
 #[cfg(test)]
