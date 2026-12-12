@@ -94,9 +94,10 @@ pub fn q_biz_articles(
         }
     }
     if biz_conns.is_empty() {
-        return Err(anyhow::anyhow!(
-            "无法解密任何 biz_message_*.db，请确认 all_keys.json 包含对应密钥"
-        ));
+        anyhow::bail!(
+            "没有可用的公众号消息库密钥，请运行 {}",
+            crate::config::RECOMMENDED_KEY_EXTRACT_HINT
+        );
     }
 
     // 开启 --unread：从 session.db 拿“公众号 + unread_count>0”的 username 子集，

@@ -46,7 +46,6 @@ pub fn q_sns_notifications(
         v.dedup();
         v
     };
-    let conn = db.open_required("sns/sns.db")?;
     let mut feeds: HashMap<i64, (String, String)> = HashMap::new();
     if !feed_ids.is_empty() {
         let placeholders = std::iter::repeat("?")
@@ -116,9 +115,6 @@ pub fn q_sns_notifications(
     out.truncate(limit);
     Ok(json!({ "count": out.len(), "notifications": out, "truncated": truncated }))
 }
-
-/// 一次最多返回的朋友圈条数
-pub(crate) const SNS_MAX_LIMIT: usize = 10_000;
 
 /// 一次最多读的 SnsTimeLine 行数，防止数据异常时卡住
 pub(crate) const SNS_MAX_SCAN: usize = 50_000;
@@ -245,7 +241,6 @@ pub fn q_sns_feed(
 ) -> Result<Value> {
     let conn = db.open_required("sns/sns.db")?;
 
-    let limit = limit.min(SNS_MAX_LIMIT);
     let user_uname = match user {
         Some(q) => Some(resolve_username(db, names, q)?),
         None => None,
