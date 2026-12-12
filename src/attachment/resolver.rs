@@ -68,34 +68,11 @@ pub fn lookup_md5(
 ///
 /// 主路径：搜 4 字节 marker `12 22 0a 20`（field=2 LEN, length=34, sub field=1 LEN, length=32），
 /// 紧跟 32 字节 ASCII hex。
-/// Fallback：扫整个 blob 找连续 32 字节合法 hex 字符。
 pub fn extract_md5_from_packed_info(blob: &[u8]) -> Option<String> {
     const MARKER: &[u8; 4] = &[0x12, 0x22, 0x0A, 0x20];
-
-    // 主路径
-    if let Some(pos) = find_subslice(blob, MARKER) {
-        let start = pos + MARKER.len();
-        if start + 32 <= blob.len() {
-            if let Ok(s) = std::str::from_utf8(&blob[start..start + 32]) {
-                if s.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Some(s.to_ascii_lowercase());
-                }
-            }
-        }
-    }
-
-    // Fallback：连续 32 字节合法 hex
-    if blob.len() >= 32 {
-        for start in 0..=blob.len() - 32 {
-            let chunk = &blob[start..start + 32];
-            if let Ok(s) = std::str::from_utf8(chunk) {
-                if s.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Some(s.to_ascii_lowercase());
-                }
-            }
-        }
-    }
-    None
+    let start = find_subslice(blob, MARKER)? + MARKER.len();
+    let hex = blob.get(start..start + 32)?;
+    hex.iter().all(u8::is_ascii_hexdigit).then(|| String::from_utf8_lossy(hex).to_ascii_lowercase())
 }
 
 /// 简单的子串扫描（避免拉 memchr/memmem 依赖；blob 通常 < 1KB）
@@ -114,45 +91,18 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// 找不到返回 None。
 ///
 /// `attach_root` = `<wxchat_base>/msg/attach`。
-/// `create_time` 用于先定位 `<YYYY-MM>` 子目录；找不到时再 fallback 全月份扫描，
-/// 因为 WeChat 的 `YYYY-MM` 目录有时跟消息时间差 1 个月（按收到时间归档）。
+/// 按 `create_time` 找当月和前后各一个月的 `<YYYY-MM>` 子目录：
+/// 微信按收到时间归档，有时和消息时间差 1 个月。
 pub fn find_dat_file(
     attach_root: &Path,
     chat: &str,
     file_md5: &str,
     create_time: i64,
 ) -> Option<PathBuf> {
-    let chat_hash = format!("{:x}", md5::compute(chat.as_bytes()));
-    let chat_dir = attach_root.join(&chat_hash);
-    if !chat_dir.is_dir() {
-        return None;
-    }
-
-    // 第一步：试 create_time 当月 + 前后各一个月（共 3 个候选目录）
-    let candidates_ym: Vec<String> = three_month_candidates(create_time);
-    for ym in &candidates_ym {
-        let img_dir = chat_dir.join(ym).join("Img");
-        if let Some(p) = pick_best_in_img_dir(&img_dir, file_md5) {
-            return Some(p);
-        }
-    }
-
-    // 第二步 fallback：扫整个 chat_dir 的所有月份子目录
-    let entries = std::fs::read_dir(&chat_dir).ok()?;
-    let mut all_months: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    // 已经试过的 3 个候选可以跳过，但成本极小；保留全量扫
-    all_months.sort();
-    for month_dir in all_months {
-        let img_dir = month_dir.join("Img");
-        if let Some(p) = pick_best_in_img_dir(&img_dir, file_md5) {
-            return Some(p);
-        }
-    }
-    None
+    let chat_dir = attach_root.join(format!("{:x}", md5::compute(chat.as_bytes())));
+    three_month_candidates(create_time)
+        .iter()
+        .find_map(|ym| pick_best_in_img_dir(&chat_dir.join(ym).join("Img"), file_md5))
 }
 
 fn pick_best_in_img_dir(img_dir: &Path, file_md5: &str) -> Option<PathBuf> {
@@ -201,8 +151,8 @@ mod tests {
         let cases = [
             // 有 12 22 0a 20 标记
             (blob(&[&[0xAA, 0xBB, 0xCC], marker, b"deadbeefcafebabe1234567890abcdef", &[0xFF, 0xFF]]), Some("deadbeefcafebabe1234567890abcdef")),
-            // 没有标记，但有合法的 32 位 hex
-            (blob(&[&[0xFF, 0x00], b"00112233445566778899aabbccddeeff", &[0x01]]), Some("00112233445566778899aabbccddeeff")),
+            // 没有标记
+            (blob(&[&[0xFF, 0x00], b"00112233445566778899aabbccddeeff", &[0x01]]), None),
             // 文件的 md5 都是小写，统一转小写才对得上
             (blob(&[marker, b"DEADBEEFCAFEBABE1234567890ABCDEF"]), Some("deadbeefcafebabe1234567890abcdef")),
             (vec![0; 16], None),

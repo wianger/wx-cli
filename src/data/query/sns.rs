@@ -140,34 +140,6 @@ pub(crate) struct ParsedPost {
     pub location: String,
 }
 
-pub(crate) fn parse_post_xml_fallback(tid: i64, user_name_column: &str, content: &str) -> ParsedPost {
-    let create_time = extract_xml_text(content, "createTime")
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0);
-    let text = extract_xml_text(content, "contentDesc")
-        .map(|s| unescape_html(&s))
-        .unwrap_or_default();
-    let author_username = if user_name_column.is_empty() {
-        extract_xml_text(content, "username")
-            .map(|s| unescape_html(&s))
-            .unwrap_or_default()
-    } else {
-        user_name_column.to_string()
-    };
-    let location = extract_xml_attr(content, "location", "poiName")
-        .map(|s| unescape_html(&s))
-        .unwrap_or_default();
-
-    ParsedPost {
-        tid,
-        create_time,
-        author_username,
-        content: text,
-        media_count: 0,
-        location,
-    }
-}
-
 /// 纯 XML 解析，不依赖 Names。
 /// user_name_column 为空时从 TimelineObject/<username> 兜底（转发帖）。
 ///
@@ -175,16 +147,10 @@ pub(crate) fn parse_post_xml_fallback(tid: i64, user_name_column: &str, content:
 /// 取代旧版 regex + DOM 双解析。XML entity 解码（`&lt;` / `&amp;` 等）由 roxmltree 自动处理，
 /// 旧版 `extract_xml_text` 是字符串扫描不解码 —— 因此 `content` / `location` / `username` 字段
 /// 现在会输出解码后的文本，对下游是更正确的语义。
-/// 如果 XML 已损坏到无法 DOM parse，或缺少 `TimelineObject`，则退回轻量 string
-/// fallback，尽量保住 createTime / contentDesc / username / location，避免一条帖子
-/// 因为局部坏 XML 被整体打成零值，影响排序 / 搜索 / 作者过滤语义。
-pub(crate) fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) -> ParsedPost {
-    let Ok(doc) = Document::parse(content) else {
-        return parse_post_xml_fallback(tid, user_name_column, content);
-    };
-    let Some(timeline) = doc.descendants().find(|n| n.has_tag_name("TimelineObject")) else {
-        return parse_post_xml_fallback(tid, user_name_column, content);
-    };
+/// XML 解析不了或没有 `TimelineObject` 时返回 None（真实数据里没遇到过）。
+pub(crate) fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) -> Option<ParsedPost> {
+    let doc = Document::parse(content).ok()?;
+    let timeline = doc.descendants().find(|n| n.has_tag_name("TimelineObject"))?;
 
     let create_time = xml_text(xml_child(timeline, "createTime"))
         .and_then(|s| s.parse::<i64>().ok())
@@ -201,14 +167,14 @@ pub(crate) fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) ->
         .map(str::to_string)
         .unwrap_or_default();
 
-    ParsedPost {
+    Some(ParsedPost {
         tid,
         create_time,
         author_username,
         content: text,
         media_count,
         location,
-    }
+    })
 }
 
 pub(crate) fn post_to_value(p: ParsedPost, names: &Names) -> Value {
@@ -250,7 +216,7 @@ pub fn q_sns_feed(
 
     // user 过滤不在 SQL 层做：SnsTimeLine.user_name 列对部分（转发）帖子是空，
     // 真正作者只在 XML <username> 里。SQL 层 `user_name = ?` 会把这部分提前漏掉，
-    // 让 parse_post_xml 的 fallback 失效。所以扫全表 → parse → 用 ParsedPost.author_username 过滤。
+    // 所以扫全表 → parse → 用 ParsedPost.author_username 过滤。
     // (createTime 也不是列，本来就要扫全表 parse XML 才能正确按时间排序。)
     let (parsed, newest, capped, truncated) = {
         let sql = "SELECT tid, user_name, content FROM SnsTimeLine ORDER BY tid DESC";
@@ -272,7 +238,7 @@ pub fn q_sns_feed(
                 break;
             }
             let (tid, uname, content) = row?;
-            let p = parse_post_xml(tid, &uname, &content);
+            let Some(p) = parse_post_xml(tid, &uname, &content) else { continue };
             newest = newest.max(p.create_time);
             if let Some(u) = user_uname.as_ref() { if &p.author_username != u { continue; } }
             if !p.content.to_lowercase().contains(&keyword) { continue; }
@@ -369,7 +335,7 @@ mod sns_tests {
     #[test]
     fn parse_uses_user_name_column_when_present() {
         let xml = make_post_xml("1700000000", "hello", Some("wxid_xml"), 0, None);
-        let p = parse_post_xml(1, "wxid_column", &xml);
+        let p = parse_post_xml(1, "wxid_column", &xml).unwrap();
         assert_eq!(p.author_username, "wxid_column");
         assert_eq!(p.create_time, 1700000000);
         assert_eq!(p.content, "hello");
@@ -380,14 +346,14 @@ mod sns_tests {
     #[test]
     fn parse_falls_back_to_xml_username_when_column_empty() {
         let xml = make_post_xml("1700000001", "world", Some("wxid_xml_only"), 0, None);
-        let p = parse_post_xml(2, "", &xml);
+        let p = parse_post_xml(2, "", &xml).unwrap();
         assert_eq!(p.author_username, "wxid_xml_only");
     }
 
     #[test]
     fn parse_handles_missing_create_time() {
         let xml = "<TimelineObject><contentDesc>x</contentDesc></TimelineObject>";
-        let p = parse_post_xml(3, "wxid", xml);
+        let p = parse_post_xml(3, "wxid", xml).unwrap();
         assert_eq!(p.create_time, 0);
         assert_eq!(p.content, "x");
     }
@@ -395,7 +361,7 @@ mod sns_tests {
     #[test]
     fn parse_counts_media_and_extracts_location() {
         let xml = make_post_xml("1700000002", "post", None, 3, Some("Wuxi"));
-        let p = parse_post_xml(4, "wxid", &xml);
+        let p = parse_post_xml(4, "wxid", &xml).unwrap();
         assert_eq!(p.media_count, 3);
         assert_eq!(p.location, "Wuxi");
     }
@@ -403,7 +369,7 @@ mod sns_tests {
     #[test]
     fn parse_when_both_column_and_xml_username_empty_returns_empty_author() {
         let xml = "<TimelineObject><createTime>1700000003</createTime><contentDesc>orphan</contentDesc></TimelineObject>";
-        let p = parse_post_xml(5, "", xml);
+        let p = parse_post_xml(5, "", xml).unwrap();
         assert_eq!(p.author_username, "");
     }
 
@@ -413,39 +379,14 @@ mod sns_tests {
         // 旧版 extract_xml_text 字符串扫描不解码，会把 "&lt;world&gt;" 原样输出。
         // 新版语义对下游更正确（拿到的就是用户真实内容），把这个行为锁进测试。
         let xml = "<TimelineObject><contentDesc>Hello &lt;world&gt; &amp; friends</contentDesc></TimelineObject>";
-        let p = parse_post_xml(6, "wxid", xml);
+        let p = parse_post_xml(6, "wxid", xml).unwrap();
         assert_eq!(p.content, "Hello <world> & friends");
     }
 
     #[test]
-    fn parse_malformed_xml_falls_back_to_string_fields_when_column_present() {
-        let xml = "<TimelineObject><createTime>1700000007</createTime><contentDesc>A &amp; B</contentDesc><location poiName=\"Wuxi &amp; Lake\" /><not valid xml";
-        let p = parse_post_xml(7, "wxid_fallback", xml);
-        assert_eq!(p.create_time, 1700000007);
-        assert_eq!(p.content, "A & B");
-        assert_eq!(p.author_username, "wxid_fallback");
-        assert!(p.media_count == 0);
-        assert_eq!(p.location, "Wuxi & Lake");
-    }
-
-    #[test]
-    fn parse_malformed_xml_can_still_use_xml_username_when_column_empty() {
-        let xml = "<TimelineObject><createTime>1700000008</createTime><contentDesc>broken</contentDesc><username>wxid_xml_only</username><not valid xml";
-        let p = parse_post_xml(8, "", xml);
-        assert_eq!(p.create_time, 1700000008);
-        assert_eq!(p.content, "broken");
-        assert_eq!(p.author_username, "wxid_xml_only");
-        assert!(p.media_count == 0);
-    }
-
-    #[test]
-    fn parse_without_timeline_object_falls_back_to_string_fields() {
-        let xml = "<SnsDataItem><createTime>1700000009</createTime><contentDesc>still here</contentDesc><username>wxid_outer</username></SnsDataItem>";
-        let p = parse_post_xml(9, "", xml);
-        assert_eq!(p.create_time, 1700000009);
-        assert_eq!(p.content, "still here");
-        assert_eq!(p.author_username, "wxid_outer");
-        assert!(p.media_count == 0);
+    fn unparsable_post_is_skipped() {
+        assert!(parse_post_xml(7, "u", "<TimelineObject><createTime>1</createTime><not valid xml").is_none());
+        assert!(parse_post_xml(9, "", "<SnsDataItem><createTime>1</createTime></SnsDataItem>").is_none());
     }
 
     #[test]
@@ -469,8 +410,8 @@ mod sns_tests {
 </SnsDataItem>
         "#;
 
-        assert_eq!(parse_post_xml(1, "u", without_media_list).media_count, 0);
-        assert_eq!(parse_post_xml(1, "u", empty_media_list).media_count, 0);
+        assert_eq!(parse_post_xml(1, "u", without_media_list).unwrap().media_count, 0);
+        assert_eq!(parse_post_xml(1, "u", empty_media_list).unwrap().media_count, 0);
     }
 
     #[test]
@@ -488,6 +429,6 @@ mod sns_tests {
 </SnsDataItem>
         "#;
 
-        assert_eq!(parse_post_xml(1, "u", xml).media_count, 0);
+        assert!(parse_post_xml(1, "u", xml).is_none());
     }
 }

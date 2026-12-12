@@ -279,7 +279,7 @@ pub(crate) fn appmsg_url_for_message(local_type: i64, content: &str) -> Option<S
     extract_appmsg_url(content)
 }
 
-/// 从 appmsg XML 中提取链接 URL（优先取 <url>，fallback 到 <url1>）
+/// 从 appmsg XML 中提取链接 URL（<url>）
 pub(crate) fn extract_appmsg_url(text: &str) -> Option<String> {
     let xml = strip_group_prefix(text, "");
     if !xml.contains("<appmsg") {
@@ -288,9 +288,7 @@ pub(crate) fn extract_appmsg_url(text: &str) -> Option<String> {
     if extract_xml_text(&xml, "type").as_deref() == Some("57") {
         return None;
     }
-    let url = extract_xml_text(&xml, "url")
-        .or_else(|| extract_xml_text(&xml, "url1"))
-        .map(display_text)?;
+    let url = extract_xml_text(&xml, "url").map(display_text)?;
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
     }
@@ -399,7 +397,6 @@ mod url_tests {
                 format!("wxid_sender:\n{}", appmsg(5, "<url><![CDATA[https://example.com/x?a=1&b=2]]></url>")),
                 Some("https://example.com/x?a=1&b=2"),
             ),
-            (appmsg(5, "<url1>https://example.com/fallback</url1>"), Some("https://example.com/fallback")),
             (appmsg(5, "<url>weixin://bizmsgmenu?msgmenucontent=foo</url>"), None),
             // 引用消息里的链接是被引用的那条的
             (appmsg(57, "<url>https://example.com/nested</url>"), None),
