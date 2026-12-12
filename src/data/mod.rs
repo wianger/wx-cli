@@ -98,6 +98,10 @@ pub fn run(req: Request) -> Result<Value> {
 
     let cfg = config::load_config()?;
     let db = db::Db::new(cfg.db_dir.clone(), config::load_keys(&cfg.keys_file)?);
+    // 导出附件用不到联系人，不用读
+    if let Extract { attachment_id, output, overwrite } = req {
+        return crate::attachment::extract(&db, &attachment_id, &output, overwrite);
+    }
     let mut names = query::load_names(&db).unwrap_or_else(|e| {
         eprintln!("[wx] 加载联系人失败，结果里只显示 username: {e:#}");
         query::Names::default()
@@ -135,9 +139,7 @@ pub fn run(req: Request) -> Result<Value> {
                 query::q_sns_feed(&db, &names, keyword, limit, since, until, user)
             }
         }
-        Extract { attachment_id, output, overwrite } => {
-            crate::attachment::extract(&db, &attachment_id, &output, overwrite)
-        }
+        Extract { .. } => unreachable!("上面已经处理"),
     }?;
 
     if let Some(account_dir) = db.db_dir().parent() {
