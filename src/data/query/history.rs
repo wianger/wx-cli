@@ -60,7 +60,7 @@ pub(crate) fn history_of(
     } else {
         HashMap::new()
     };
-    // 无时间窗/类型过滤时，可按分片 max_ts 做安全早停（见 history_can_early_stop）
+    // 无时间窗/类型过滤时，可按分片的最新时间提前停
     let allow_early_stop = since.is_none() && until.is_none() && msg_type.is_none();
     for (idx, shard) in shards.iter().enumerate() {
         let Some(conn) = db.open(&shard.rel_key)? else {
@@ -80,22 +80,18 @@ pub(crate) fn history_of(
             limit + SAME_SECOND_MAX,
         )?);
 
-        if allow_early_stop {
-            all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-            let top_min = all_msgs
-                .iter()
-                .take(limit)
-                .filter_map(|m| m["timestamp"].as_i64())
-                .min();
+        if allow_early_stop && all_msgs.len() >= limit {
+            all_msgs.sort_by_key(|m| std::cmp::Reverse(timestamp(m)));
+            // 已经够一页，而且下一个分片的消息都比第 limit 条更早：后面的分片进不了这一页
             let next_max = shards.get(idx + 1).map(|s| s.max_ts);
-            if history_can_early_stop(limit, all_msgs.len(), top_min, next_max) {
+            if next_max.is_none_or(|next| next < timestamp(&all_msgs[limit - 1])) {
                 has_more = next_max.is_some();
                 break;
             }
         }
     }
 
-    all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+    all_msgs.sort_by_key(|m| std::cmp::Reverse(timestamp(m)));
     let page_end = whole_seconds_end(&all_msgs, limit);
     has_more |= page_end < all_msgs.len();
     all_msgs.truncate(page_end);
@@ -144,56 +140,8 @@ pub(crate) fn whole_seconds_end(msgs: &[Value], n: usize) -> usize {
 }
 
 
-/// history 跨分片早停：堆已满 `needed` 且下一分片 max_ts 严格小于堆内最旧消息。
-///
-/// 若 `next_shard_max_ts` 为 None（无更多分片），可停。
-/// 重叠时间窗时禁止「凑够条数就停」，否则会丢掉仍可能进入 top-N 的消息。
-pub(crate) fn history_can_early_stop(
-    needed: usize,
-    collected_count: usize,
-    collected_top_min_ts: Option<i64>,
-    next_shard_max_ts: Option<i64>,
-) -> bool {
-    if collected_count < needed {
-        return false;
-    }
-    let Some(min_ts) = collected_top_min_ts else {
-        return false;
-    };
-    match next_shard_max_ts {
-        None => true,
-        Some(next_max) => next_max < min_ts,
-    }
-}
-
-/// 全局堆已满 `needed` 条，且剩余会话的 last_timestamp 都严格小于堆内最旧消息 → 可早停。
-pub(crate) fn timeline_can_early_stop(
-    needed: usize,
-    collected_count: usize,
-    top_needed_min_ts: Option<i64>,
-    remaining_sessions_max_last_ts: i64,
-) -> bool {
-    if collected_count < needed {
-        return false;
-    }
-    let Some(min_ts) = top_needed_min_ts else {
-        return false;
-    };
-    // 更冷会话不可能再贡献进 top-needed（按 create_time 排序）
-    remaining_sessions_max_last_ts < min_ts
-}
-
-/// 从已收集消息中取时间最新的 `needed` 条的最小 timestamp（用于早停判定）。
-pub(crate) fn timeline_top_needed_min_ts(timestamps: &[i64], needed: usize) -> Option<i64> {
-    if needed == 0 || timestamps.is_empty() {
-        return None;
-    }
-    let mut ts: Vec<i64> = timestamps.to_vec();
-    ts.sort_by_key(|t| std::cmp::Reverse(*t));
-    if ts.len() < needed {
-        return None;
-    }
-    ts.into_iter().take(needed).min()
+fn timestamp(msg: &Value) -> i64 {
+    msg["timestamp"].as_i64().unwrap_or(0)
 }
 
 /// 所有聊天的消息按时间合在一起。
@@ -237,8 +185,9 @@ pub(crate) fn history_of_all(
     let empty = HashMap::new();
     let mut all: Vec<Value> = Vec::new();
     let mut sessions_queried = 0usize;
-    // 某个聊天自己就有超过一页的消息
+    // 某个聊天自己就有超过一页的消息；或者合起来超过一页、截掉了更早的
     let mut more_in_a_chat = false;
+    let mut cut = false;
 
     for (idx, (uname, _)) in sessions.iter().enumerate() {
         sessions_queried += 1;
@@ -265,7 +214,7 @@ pub(crate) fn history_of_all(
                 )?);
             }
         }
-        msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
+        msgs.sort_by_key(|m| std::cmp::Reverse(timestamp(m)));
         let end = whole_seconds_end(&msgs, needed);
         more_in_a_chat |= end < msgs.len();
         msgs.truncate(end);
@@ -276,23 +225,18 @@ pub(crate) fn history_of_all(
             all.push(row);
         }
 
-        // 早停：堆内 top-needed 已满，且更冷会话 last_ts 进不了堆
-        let ts: Vec<i64> = all
-            .iter()
-            .filter_map(|m| m["timestamp"].as_i64())
-            .collect();
-        let top_min = timeline_top_needed_min_ts(&ts, needed);
+        // 只留这一页要的；已经够一页、而且后面的聊天最新一条都更早时就不用再查了
+        all.sort_by_key(|m| std::cmp::Reverse(timestamp(m)));
+        let end = whole_seconds_end(&all, needed);
+        cut |= end < all.len();
+        all.truncate(end);
         let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
-        if timeline_can_early_stop(needed, ts.len(), top_min, remaining_max) {
+        if all.len() >= needed && remaining_max < timestamp(&all[needed - 1]) {
             break;
         }
     }
 
-    all.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
-    let has_more = whole_seconds_end(&all, needed) < all.len()
-        || sessions_queried < sessions.len()
-        || more_in_a_chat;
-    all.truncate(whole_seconds_end(&all, needed));
+    let has_more = cut || sessions_queried < sessions.len() || more_in_a_chat;
     all.reverse();
 
     let mut out = json!({
@@ -419,43 +363,6 @@ pub(crate) fn query_messages_conn(
     Ok(rows.into_iter().map(|row| chat.message(&row)).collect())
 }
 
-
-#[cfg(test)]
-mod timeline_helpers_tests {
-    use super::{
-        history_can_early_stop, timeline_can_early_stop, timeline_top_needed_min_ts,
-    };
-
-    #[test]
-    fn history_early_stop_requires_next_shard_colder_than_heap_floor() {
-        // needed=2, heap full, next shard max still hot → must NOT stop
-        assert!(!history_can_early_stop(2, 2, Some(10), Some(99)));
-        // next shard strictly colder → safe
-        assert!(history_can_early_stop(2, 2, Some(100), Some(99)));
-        // no more shards → stop
-        assert!(history_can_early_stop(2, 2, Some(100), None));
-        // heap not full → never
-        assert!(!history_can_early_stop(3, 2, Some(100), Some(1)));
-    }
-
-    #[test]
-    fn top_needed_min_ts_requires_full_heap() {
-        let ts = [100, 90, 80, 70];
-        assert_eq!(timeline_top_needed_min_ts(&ts, 3), Some(80));
-        assert_eq!(timeline_top_needed_min_ts(&ts, 5), None);
-        assert_eq!(timeline_top_needed_min_ts(&[], 1), None);
-    }
-
-    #[test]
-    fn early_stop_only_when_heap_full_and_remaining_colder() {
-        assert!(!timeline_can_early_stop(10, 5, Some(100), 50));
-        assert!(!timeline_can_early_stop(10, 10, None, 50));
-        // remaining session still as hot as heap min → cannot stop
-        assert!(!timeline_can_early_stop(10, 10, Some(100), 100));
-        // remaining strictly colder than heap floor → stop
-        assert!(timeline_can_early_stop(10, 10, Some(100), 99));
-    }
-}
 
 #[cfg(test)]
 mod query_messages_tests {
