@@ -37,7 +37,7 @@ npx skills add wianger/wx-cli -g
 ## 特性
 
 - **零依赖安装** — 单一 Rust 二进制，一行命令装完
-- **毫秒级响应** — 后台 daemon 直接读取加密数据库，不在磁盘上留解密副本
+- **直接读加密库** — 每条命令用 SQLCipher 只读打开微信的加密数据库，不在磁盘上留解密副本，也没有后台进程
 - **AI 友好** — `history` / `search` / `sessions` / `new-messages` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `sns` / `new-messages` / `favorites` / `biz-articles` 被 `-n` 截断时带 `"truncated": true`
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
@@ -76,11 +76,8 @@ cargo build --release --locked
 ```bash
 git pull
 cargo build --release --locked
-wx daemon stop   # 后台 daemon 占着旧程序，不停掉就覆盖不了
 cp target/release/wx ~/.local/bin/wx
 ```
-
-换了新程序后，下一次查询发现后台 daemon 还是旧程序，会自动重启它。
 
 <details>
 <summary>其他方式（需仓库权限 / 发布配置）</summary>
@@ -168,7 +165,7 @@ wx --version
 wx sessions
 ```
 
-能看到最近会话即表示正常。daemon 在首次查询时自动启动。
+能看到最近会话即表示正常。
 
 若查询结果里有 `warning`（分片没有密钥或密钥已失效），或报错说某个库的密钥已失效：
 
@@ -314,34 +311,17 @@ wx search "关键词" --json | jq '.results[0].content'
 wx new-messages --json
 ```
 
-### Daemon 管理
-
-daemon 由查询命令自动启动；启动失败时报错里会给出日志 `~/.wx-cli/daemon.log` 的路径。
-
-```bash
-wx daemon stop    # 覆盖升级 wx 之前先停掉
-```
-
 ---
 
 ## 架构
 
-```
-wx (CLI) ──Unix socket / Windows 命名管道──▶ wx-daemon (后台进程)
-                              │
-                    ┌─────────┴──────────┐
-            SQLCipher              联系人缓存
-         (直接读加密库)        (有变化时重新读取)
-```
+每条命令都是独立的进程：读 `~/.wx-cli` 里的配置和密钥，用 SQLCipher 只读打开微信的加密库，读一遍联系人，查完就退出。没有后台进程，也不缓存任何东西。
 
 ```
 ~/.wx-cli/
 ├── config.json       # 配置
 ├── all_keys.json     # 数据库密钥
-├── image_keys.json   # 图片密钥（Windows）
-├── daemon.sock       # Unix socket（Windows 用命名管道，没有这个文件）
-├── daemon.lock       # 保证只有一个 daemon 在运行
-└── daemon.log
+└── image_keys.json   # 图片密钥（Windows）
 ```
 
 ---
@@ -353,7 +333,7 @@ wx (CLI) ──Unix socket / Windows 命名管道──▶ wx-daemon (后台进�
 - **首次**：`sudo wx init` — 内存扫描（`x'key+salt'` + salt 邻接）+ 可选 LLDB hook，写入 `~/.wx-cli/all_keys.json`
 - **补齐 / 新分片**：`sudo wx init --force --hook-seconds 90`
 
-之后 daemon 用 SQLCipher 直接只读打开加密库。
+之后每条命令用 SQLCipher 直接只读打开加密库。
 
 macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是否关闭 SIP 无关**（SIP 保护的是系统组件，不是「能不能读微信内存」的开关）。
 
@@ -364,10 +344,9 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 | 问题 | 处理 |
 |------|------|
 | 有 `warning`，或报错说密钥已失效 | 重新提取密钥（各平台命令见上面「验证」一节），等待时打开相关聊天 |
-| `wx --version` 偏旧 | 见上面「已有 clone 时升级」，覆盖前先 `wx daemon stop` |
+| `wx --version` 偏旧 | 见上面「已有 clone 时升级」 |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |
-| 提示 wx-daemon 没有响应 | 结束卡住的 wx 进程（Windows 任务管理器里结束 wx.exe，Mac/Linux `pkill -x wx`），之后任意查询会自动重启 |
 
 ---
 

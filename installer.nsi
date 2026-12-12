@@ -32,11 +32,9 @@ SetCompressor /SOLID lzma
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=2000
 !macroend
 
-; 停掉后台服务，等 wx.exe 可以删除
+; 等 wx.exe 可以删除（可能有 wx 命令正在运行）
 !macro RemoveExe ID
   IfFileExists "$INSTDIR\wx.exe" 0 removed_${ID}
-  nsExec::Exec '"$INSTDIR\wx.exe" daemon stop'
-  Pop $0
   StrCpy $1 0
   retry_${ID}:
     Delete "$INSTDIR\wx.exe"

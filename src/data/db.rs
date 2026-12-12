@@ -12,7 +12,7 @@ pub struct Db {
     db_dir: PathBuf,
     /// rel_key -> enc_key(hex)
     all_keys: HashMap<String, String>,
-    /// 密钥已失效、打开时被跳过的消息分片；wx init 后 daemon 会重启，这里随之清空
+    /// 这次命令里密钥已失效、打开时被跳过的消息分片
     stale: Mutex<BTreeSet<String>>,
 }
 
@@ -34,14 +34,6 @@ impl Db {
                 .replace('\\', std::path::MAIN_SEPARATOR_STR)
                 .replace('/', std::path::MAIN_SEPARATOR_STR),
         )
-    }
-
-    /// 加密源（主库, WAL）的 mtime，用来判断内容有没有变。
-    pub fn source_stamp(&self, rel_key: &str) -> (u64, u64) {
-        let path = self.source_path(rel_key);
-        let mut wal = path.clone().into_os_string();
-        wal.push("-wal");
-        (mtime_nanos(&path), mtime_nanos(Path::new(&wal)))
     }
 
     /// 有密钥的数据库
@@ -92,15 +84,4 @@ impl Db {
         self.open(rel_key)?
             .with_context(|| format!("无法打开 {}（没有密钥或文件不存在）", rel_key))
     }
-}
-
-fn mtime_nanos(path: &Path) -> u64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .map(|t| {
-            t.duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos() as u64
-        })
-        .unwrap_or(0)
 }

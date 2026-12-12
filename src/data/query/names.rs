@@ -51,8 +51,6 @@ pub struct Names {
     pub verify_flags: HashMap<String, i64>,
     /// 通讯录里的好友和关注的公众号；联系人表的其余部分多是同群的陌生人
     pub friends: HashSet<String>,
-    /// 读取时 contact.db 的 mtime，变了就要重新读
-    pub contact_stamp: (u64, u64),
 }
 
 impl Names {
@@ -78,7 +76,6 @@ pub(crate) const CONTACT_DB: &str = "contact/contact.db";
 pub(crate) const ME: &str = "我";
 
 pub fn load_names(db: &Db) -> Result<Names> {
-    let contact_stamp = db.source_stamp(CONTACT_DB);
     let mut map = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();
     let mut friends = HashSet::new();
@@ -151,7 +148,6 @@ pub fn load_names(db: &Db) -> Result<Names> {
         biz_msg_db_keys: Vec::new(),
         verify_flags,
         friends,
-        contact_stamp,
     })
 }
 
@@ -189,31 +185,6 @@ pub fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Result<Va
     let total = contacts.len();
     contacts.truncate(limit);
     Ok(json!({ "contacts": contacts, "total": total, "truncated": total > limit }))
-}
-
-/// 当前的联系人；contact.db 有变化（新好友、改备注）时先重新读取。
-pub fn fresh_names(
-    db: &Db,
-    names: &RwLock<Arc<Names>>,
-) -> Arc<Names> {
-    // 别的线程拿着锁时 panic 了，锁里的数据仍然完整，照常用
-    let current = Arc::clone(&names.read().unwrap_or_else(|e| e.into_inner()));
-    if current.contact_stamp == db.source_stamp(CONTACT_DB) {
-        return current;
-    }
-    match load_names(db) {
-        Ok(mut new) => {
-            let mut guard = names.write().unwrap_or_else(|e| e.into_inner());
-            new.msg_db_keys = guard.msg_db_keys.clone();
-            new.biz_msg_db_keys = guard.biz_msg_db_keys.clone();
-            *guard = Arc::new(new);
-            Arc::clone(&*guard)
-        }
-        Err(e) => {
-            eprintln!("[daemon] 重新加载联系人失败，沿用旧的: {:#}", e);
-            current
-        }
-    }
 }
 
 /// 把用户输入的聊天名（或 username）换成 username；找不到、对得上多个时报错。

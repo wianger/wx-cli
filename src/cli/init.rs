@@ -136,7 +136,6 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     std::fs::write(&config_path, serde_json::to_string_pretty(&cfg)?)
         .context("写入 config.json 失败")?;
     println!("配置已保存: {}", config_path.display());
-    super::transport::restart_daemon_later();
     println!("初始化完成，可以使用 wx sessions / wx history 等命令了");
 
     #[cfg(target_os = "macos")]
@@ -199,7 +198,7 @@ fn load_existing_entries(keys_path: &Path, db_dir: &Path) -> Result<Vec<KeyEntry
 
 /// 如果当前以 root 身份运行且是通过 sudo 启动的，drop 到调用用户身份。
 ///
-/// 只影响本进程；daemon（后续 fork）会继承调用用户身份。
+/// 只影响本进程，之后写出的配置和密钥文件归调用用户所有。
 #[cfg(unix)]
 fn drop_privileges_if_sudo() -> Result<()> {
     // 当前不是 root（用户直接以非 root 跑的 `wx init`）→ 什么都不做

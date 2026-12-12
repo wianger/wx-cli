@@ -18,7 +18,7 @@ pub fn to_jpg(wxgf: &[u8]) -> Result<Vec<u8>> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW：daemon 没有控制台，不加会弹窗
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW：不弹出控制台窗口
     }
     let mut child = cmd.spawn().context("运行 ffmpeg 失败（没有安装？）")?;
     let mut stdin = child.stdin.take().context("ffmpeg 没有 stdin")?;

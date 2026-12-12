@@ -33,7 +33,7 @@ pub fn missing_keys_warning(
     })
 }
 
-/// 扫描 `<db_dir>/message/` 下真实存在的 `message_*.db`，diff 出 daemon 当前没有 key
+/// 扫描 `<db_dir>/message/` 下真实存在的 `message_*.db`，diff 出没有 key
 /// 的未知分片。
 ///
 /// 契约：

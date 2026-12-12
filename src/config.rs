@@ -89,10 +89,6 @@ fn sudo_user_home_dir() -> Option<PathBuf> {
     None
 }
 
-pub fn sock_path() -> PathBuf {
-    cli_dir().join("daemon.sock")
-}
-
 /// 读取 all_keys.json：数据库相对路径 -> 密钥（hex）
 pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
     #[derive(Deserialize)]
@@ -104,10 +100,6 @@ pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
     let entries: HashMap<String, Entry> = serde_json::from_str(&content)
         .with_context(|| format!("密钥文件格式错误: {}", path.display()))?;
     Ok(entries.into_iter().map(|(db, e)| (db, e.enc_key)).collect())
-}
-
-pub fn log_path() -> PathBuf {
-    cli_dir().join("daemon.log")
 }
 
 /// 自动检测微信 db_storage 目录

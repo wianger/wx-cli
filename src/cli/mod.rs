@@ -2,9 +2,8 @@ pub mod history;
 pub(crate) mod init;
 pub mod new_messages;
 pub mod output;
-pub mod transport;
 
-use crate::ipc::Request;
+use crate::data::{self, Request};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -195,23 +194,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// 管理 wx-daemon
-    Daemon {
-        #[command(subcommand)]
-        cmd: DaemonCommands,
-    },
-}
-
-#[derive(Subcommand)]
-enum DaemonCommands {
-    /// 停止 daemon（覆盖升级 wx 之前要先停）
-    Stop,
 }
 
 pub fn run() {
     let cli = Cli::parse();
     if let Err(e) = dispatch(cli) {
-        eprintln!("错误: {}", e);
+        eprintln!("错误: {:#}", e);
         std::process::exit(1);
     }
 }
@@ -234,9 +222,9 @@ fn parse_fav_type(value: &str) -> Result<i64, String> {
     })
 }
 
-/// 发给 daemon，结果显示在屏幕上
+/// 查询，结果显示在屏幕上
 fn show(req: Request, json: bool) -> Result<()> {
-    output::print(&transport::send(req)?.data, json)
+    output::print(&data::run(req)?, json)
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
@@ -255,7 +243,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 (u, a) => u.or(a.map(|a| a - 1)),
             };
             let req = Request::History { chat, limit, since, until, msg_type };
-            let data = transport::send(req)?.data;
+            let data = data::run(req)?;
             match output {
                 Some(path) => output::save(&data, json, &path),
                 None => output::print(&data, json),
@@ -278,18 +266,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             show(Request::Sns { keyword, user, notifications, limit, since, until }, json)
         }
         Commands::Extract { attachment_id, output, overwrite, json } => {
-            // daemon 的当前目录和这里不同，相对路径要先换成绝对路径
+            // 结果里显示完整路径
             let output = std::path::absolute(output)?.to_string_lossy().into_owned();
             show(Request::Extract { attachment_id, output, overwrite }, json)
-        }
-        Commands::Daemon { cmd: DaemonCommands::Stop } => {
-            if transport::is_alive() {
-                transport::stop_daemon()?;
-                println!("已停止 wx-daemon");
-            } else {
-                println!("wx-daemon 未运行");
-            }
-            Ok(())
         }
     }
 }

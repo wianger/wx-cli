@@ -8,14 +8,14 @@
 //!   4. 在 `<wxchat_base>/msg/attach/<md5(chat)>/<YYYY-MM>/Img/<md5>[_t|_h].dat`
 //!      下找对应文件，按 full > _h > _t 优先级选一个
 //!
-//! `<wxchat_base>` 由 daemon 已知（同 `db_dir` 的父目录），路径 layout 平台差异：
+//! `<wxchat_base>` 已知（同 `db_dir` 的父目录），路径 layout 平台差异：
 //! - Linux: `~/Documents/xwechat_files/<wxid>`
 //! - macOS: `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/<wxid>`
 //!   （msg/attach/... 这部分目录结构在 macOS 上未实测）
 //! - Windows: `<root>\xwechat_files\<wxid>`（root 从 `%APPDATA%\Tencent\xwechat\config\*.ini` 读）
 
 use anyhow::{Context, Result};
-use crate::daemon::query::fmt_time;
+use crate::data::query::fmt_time;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 

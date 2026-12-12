@@ -120,7 +120,7 @@ pub fn q_sns_notifications(
 /// 一次最多返回的朋友圈条数
 pub(crate) const SNS_MAX_LIMIT: usize = 10_000;
 
-/// 一次最多读的 SnsTimeLine 行数，防止数据异常时把 daemon 卡住
+/// 一次最多读的 SnsTimeLine 行数，防止数据异常时卡住
 pub(crate) const SNS_MAX_SCAN: usize = 50_000;
 
 /// 帖子里的图片和视频数（`<mediaList>/<media>`）

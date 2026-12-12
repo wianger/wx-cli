@@ -44,7 +44,7 @@ pub const APPMSG_FILE: i64 = (6 << 32) | 49;
 
 /// 将消息类型字符串转为 local_type 整数，未知类型返回 None
 pub fn parse_msg_type(s: &str) -> Option<i64> {
-    use crate::daemon::query::MSG_TYPES;
+    use crate::data::query::MSG_TYPES;
     match s {
         // 微信 4.x 的 local_type 高 32 位是 appmsg 子类型：5 链接，6 文件
         "link" => Some(APPMSG_LINK),

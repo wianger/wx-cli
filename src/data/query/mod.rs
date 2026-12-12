@@ -18,7 +18,7 @@ pub use biz::q_biz_articles;
 pub use favorites::q_favorites;
 pub use groups::q_members;
 pub use history::q_history;
-pub use names::{fresh_names, load_names, q_contacts, Names};
+pub use names::{load_names, q_contacts, Names};
 pub use search::q_search;
 pub use sessions::q_sessions;
 pub use sns::{q_sns_feed, q_sns_notifications};
@@ -41,7 +41,6 @@ use roxmltree::{Document, Node};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
 use crate::attachment::{normalize_wxid, AttachmentId};
 use super::db::Db;
 

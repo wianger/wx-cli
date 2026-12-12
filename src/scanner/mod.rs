@@ -199,7 +199,7 @@ pub fn list_missing_encrypted_dbs(db_dir: &Path, known: &[KeyEntry]) -> Vec<Miss
 
 /// `message/message_<N>.db` 聊天历史分片（影响 history/sessions 完整性）。
 fn is_chat_message_shard(rel: &str) -> bool {
-    crate::daemon::meta::is_shard_key(rel, crate::daemon::meta::MESSAGE_SHARD)
+    crate::data::meta::is_shard_key(rel, crate::data::meta::MESSAGE_SHARD)
 }
 
 /// 缺失时是否应判定为「健康检查失败」（聊天分片 / 核心库）。

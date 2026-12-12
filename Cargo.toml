@@ -48,10 +48,6 @@ md5 = "0.8"
 
 roxmltree = "0.21"
 
-# IPC Windows named pipe（Unix 直接用标准库的 UnixListener）
-[target.'cfg(windows)'.dependencies]
-interprocess = "2"
-
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

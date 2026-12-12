@@ -13,7 +13,7 @@ mod silk;
 pub use attachment_id::{AttachmentId, AttachmentKind};
 pub use image_key::normalize_wxid;
 
-use crate::daemon::db::Db;
+use crate::data::db::Db;
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};

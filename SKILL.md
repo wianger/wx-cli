@@ -61,4 +61,3 @@ Linux 上导不出图片（语音和文件可以）。
 ## 出问题时
 
 - 结果里有 `warning`，或报错说密钥已失效：微信开着时重新初始化，命令加 `--force`。macOS 再加 `--hook-seconds 90`，等待时点开缺的聊天。
-- 提示 wx-daemon 没有响应：请用户结束卡住的 wx 进程（Windows 在任务管理器里结束 wx.exe，Mac/Linux 运行 `pkill -x wx`），下一条命令会自动重新启动后台服务。

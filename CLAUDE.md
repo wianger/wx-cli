@@ -26,10 +26,6 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 
 这两条 check 命令用于提前暴露 Linux/Windows 特有的编译错误，**只做类型检查**（不 link）。
 
-## IPC / 跨平台同库约定
-
-动任何 IPC / 网络代码时：**两端必须用同一个库、同一套 API**。例如 Windows 上 server 用 `interprocess::local_socket::ListenerOptions::create_sync`，client 就必须用 `interprocess::local_socket::Stream::connect`，不能用 `std::fs::OpenOptions` 打开同名路径——即使 kernel 名字对上了，底层的 framing / overlapped 模式也不兼容。
-
 ## Cargo.toml 修改规则
 
 - 修改版本号后，必须运行 `cargo update --workspace` 更新 Cargo.lock
@@ -50,7 +46,6 @@ brew install mingw-w64   # 提供 x86_64-w64-mingw32-gcc，zstd-sys 等 C 依赖
 - [ ] `libc::` 调用 → 确认函数在 Linux 和 macOS 都存在（`__error` 是 macOS 专属，用 `std::io::Error::last_os_error()` 代替）
 - [ ] `#[cfg(unix)]` 块 → unix 包括 macOS 和 Linux，不能用 macOS 专属 API
 - [ ] `Cargo.toml` dependency section 顺序 → 检查是否有 dep 意外落入 target section
-- [ ] Windows named pipe 代码 → 确认函数都已定义，trait import 齐全
 
 ## CI 结构
 
