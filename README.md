@@ -231,7 +231,7 @@ wx new-messages --json
 
 微信 4.x 使用 SQLCipher 4 加密本地数据库（AES-256-CBC + HMAC-SHA512，页级 raw key）。每个 DB 有独立的 32-byte AES key；密钥在微信进程打开 DB 时出现在内存中。
 
-- **首次**：`wx init`（管理员）— 扫 `Weixin.exe` 进程内存里的 `x'<key><salt>'`，用每个库第一页的 HMAC 验证，写入 `~/.wx-cli/all_keys.json`
+- **首次**：`wx init`（管理员）— 扫 `Weixin.exe` 进程内存里异或混淆过的 `x'<key><salt>'`，用每个库第一页的 HMAC 验证，写入 `~/.wx-cli/all_keys.json`
 - **补齐 / 新分片**：再运行一次 `wx init`，已有的有效密钥会保留
 
 之后每条命令用 SQLCipher 直接只读打开加密库。
