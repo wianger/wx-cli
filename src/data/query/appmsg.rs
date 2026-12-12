@@ -17,7 +17,7 @@ pub(crate) fn parse_appmsg(text: &str) -> Option<String> {
     if let Some(parsed) = parse_appmsg_dom(text) {
         return Some(parsed);
     }
-    parse_appmsg_legacy(text)
+    parse_appmsg_text(text)
 }
 
 pub(crate) fn parse_appmsg_dom(text: &str) -> Option<String> {
@@ -32,7 +32,8 @@ pub(crate) fn parse_appmsg_dom(text: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn parse_appmsg_legacy(text: &str) -> Option<String> {
+/// 链接、引用、小程序等：直接按标签取标题和摘要。文件（6）和聊天记录（19）走上面的 DOM 解析
+pub(crate) fn parse_appmsg_text(text: &str) -> Option<String> {
     let get = |tag| extract_xml_text(text, tag).map(display_text).unwrap_or_default();
     let title = get("title");
     let atype = extract_xml_text(text, "type").unwrap_or_default();

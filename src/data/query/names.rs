@@ -32,7 +32,7 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
     "private"
 }
 
-/// 联系人名称缓存
+/// 联系人名称和类型，每条命令读一次
 #[derive(Default)]
 pub struct Names {
     /// 本机登录账号的 username，读不到时为空

@@ -137,13 +137,8 @@ pub(crate) struct ParsedPost {
     pub location: String,
 }
 
-/// 纯 XML 解析，不依赖 Names。
-/// user_name_column 为空时从 TimelineObject/<username> 兜底（转发帖）。
-///
-/// 单 roxmltree DOM 解析一次出全部字段（createTime / contentDesc / username / media / location），
-/// 取代旧版 regex + DOM 双解析。XML entity 解码（`&lt;` / `&amp;` 等）由 roxmltree 自动处理，
-/// 旧版 `extract_xml_text` 是字符串扫描不解码 —— 因此 `content` / `location` / `username` 字段
-/// 现在会输出解码后的文本，对下游是更正确的语义。
+/// 解析一条朋友圈的 XML，取出时间、正文、作者、图片视频数和位置（`&lt;` 这类实体会解码）。
+/// user_name_column 为空时（转发帖）作者取 TimelineObject/<username>。
 /// XML 解析不了或没有 `TimelineObject` 时返回 None（真实数据里没遇到过）。
 pub(crate) fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) -> Option<ParsedPost> {
     let doc = Document::parse(content).ok()?;
@@ -370,9 +365,7 @@ mod tests {
 
     #[test]
     fn parse_decodes_xml_entities_in_content() {
-        // 单 DOM 解析的副作用：roxmltree 自动把 &lt; / &amp; / &quot; 等还原成原字符；
-        // 旧版 extract_xml_text 字符串扫描不解码，会把 "&lt;world&gt;" 原样输出。
-        // 新版语义对下游更正确（拿到的就是用户真实内容），把这个行为锁进测试。
+        // &lt; / &amp; 这类实体要还原成原字符
         let xml = "<TimelineObject><contentDesc>Hello &lt;world&gt; &amp; friends</contentDesc></TimelineObject>";
         let p = parse_post_xml(6, "wxid", xml).unwrap();
         assert_eq!(p.content, "Hello <world> & friends");

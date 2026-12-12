@@ -1,6 +1,6 @@
 //! V2 .dat 解码：`AES-128-ECB(PKCS7) + raw + XOR` 三段拼接。
 //!
-//! 文件结构（来自上游 `decode_image.py::v2_decrypt_file`）：
+//! 文件结构：
 //!   `[6B magic] [4B aes_size LE] [4B xor_size LE] [1B padding]`
 //!   `[aligned_aes_size bytes AES-ECB ciphertext]`
 //!   `[len - aligned_aes_size - xor_size bytes raw_data (不加密)]`

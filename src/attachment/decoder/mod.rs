@@ -13,8 +13,7 @@ pub struct DecodedImage {
 
 /// 从解密后的字节流头部探测图片格式扩展名。
 ///
-/// 与上游 `decode_image.py::detect_image_format` 一致；新增 wxgf (HEVC 裸流) 的探测，
-/// 因为 V2 解码后产物可能直接是 wxgf 容器。
+/// 除了常见图片格式，还认微信自己的 wxgf（HEVC 裸流）：V2 解码后可能直接是它。
 pub fn detect_image_format(bytes: &[u8]) -> &'static str {
     if bytes.len() >= 4 && &bytes[..4] == b"wxgf" {
         return "hevc";

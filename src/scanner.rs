@@ -45,11 +45,8 @@ pub fn collect_db_salts(db_dir: &Path) -> Vec<(String, String)> {
     result
 }
 
-/// 将内存中的候选 key 映射到实际数据库文件。
-///
-/// 旧版 WCDB 会把 `raw key + file salt` 连续保存在内存字符串里，因此 salt
-/// 相同的候选优先尝试；最终仍以数据库第一页的 HMAC/解密结果为准。新版构建即使
-/// 不再保留 key/salt 邻接关系，也能从其余候选中找到对应 key。
+/// 给每个数据库找出能打开它的候选密钥。内存里的密钥串带着 salt，
+/// salt 和数据库相同的先试，其余的也都试一遍。
 pub(crate) fn match_raw_keys(
     db_dir: &Path,
     raw_keys: &[(String, String)],

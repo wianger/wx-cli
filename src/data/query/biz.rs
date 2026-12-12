@@ -76,7 +76,7 @@ pub(crate) fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
 
 /// 查询公众号文章推送（biz_message_*.db 分片）
 ///
-/// 每条消息可能包含多篇文章（多图文推送）。返回所有文章展开就的平底列表。
+/// 每条消息可能包含多篇文章（多图文推送）。返回时把所有文章展开成一个列表。
 pub fn q_biz_articles(
     db: &Db,
     names: &Names,

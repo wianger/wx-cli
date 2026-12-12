@@ -2,7 +2,7 @@
 //!
 //! 流程：
 //!   1. `chat` username → `ChatName2Id.rowid`（资源库）
-//!   2. `(chat_id, local_id)` + `ORDER BY message_create_time DESC LIMIT 1` →
+//!   2. `(chat_id, local_id, create_time)` 精确匹配，同一条有多行时取 rowid 最大的 →
 //!      `MessageResourceInfo.packed_info`
 //!   3. 从 `packed_info` (protobuf) 提取 32 字节 ASCII hex MD5
 //!   4. 在 `<wxchat_base>/msg/attach/<md5(chat)>/<YYYY-MM>/Img/<md5>[_t|_h].dat`
