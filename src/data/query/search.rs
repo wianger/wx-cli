@@ -32,15 +32,14 @@ pub(crate) fn search_via_fts(
         }
 
         let like = format!("%{}%", escape_like_pattern(&kw));
-        let content_tables = [
-            "message_fts_v4_0_content",
-            "message_fts_v4_1_content",
-            "message_fts_v4_2_content",
-            "message_fts_v4_3_content",
-        ];
+        // 正文在 message_fts_v4_<N>_content 表里，有几张查几张
+        let content_tables = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'message_fts_v4_*_content'")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         // (snippet, local_id, sort_seq, local_type, session_id, sender_id, create_time)
         let mut hits: Vec<(String, i64, i64, i64, i64, i64, i64)> = Vec::new();
-        for table in content_tables {
+        for table in &content_tables {
             let mut filter = Filter::default();
             filter.and("c0 LIKE ? ESCAPE '\\'", Some(like.clone()));
             filter.and("c6 >= ?", since);
@@ -50,8 +49,7 @@ pub(crate) fn search_via_fts(
                 table,
                 filter.sql()
             );
-            // 这一版微信没有这张表时跳过
-            let Ok(mut stmt) = conn.prepare(&sql) else { continue };
+            let mut stmt = conn.prepare(&sql)?;
             // 每张表都取够 limit 条，合起来再截
             let rows = stmt.query_map(filter.params(&[limit as i64 + 1]).as_slice(), |r| {
                 Ok((
