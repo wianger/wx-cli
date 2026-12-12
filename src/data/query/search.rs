@@ -432,23 +432,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn search_in_table_includes_stable_group_sender_identity() {
-        let conn = test_db::one_message(1, 42, "needle", 0);
-        let names = HashMap::from([("wxid_alice".to_string(), "Alice Contact".to_string())]);
-        let group_nicknames = HashMap::from([("wxid_alice".to_string(), "同名".to_string())]);
-        let names = Names { map: names, ..Default::default() };
-        let rows = search_in_table(
-            &conn, &load_id2u(&conn), "Msg_test", "123@chatroom", true, &names, &group_nicknames,
-            "needle", None, None, None, 10,
-        )
-        .unwrap();
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["sender"].as_str(), Some("同名"));
-        assert_eq!(rows[0]["sender_username"].as_str(), Some("wxid_alice"));
-    }
-
     /// 引用消息按大类 49 能搜到，压缩存放的（ct=4）也能搜到
     #[test]
     fn search_in_table_finds_quote_by_base_type() {

@@ -293,3 +293,36 @@ fn stale_shard_key_is_skipped() {
     let err = f.db.open(CONTACT_DB).unwrap_err();
     assert!(format!("{err:#}").contains("已失效"));
 }
+
+/// 默认搜索走 message_fts.db：新的在前，-n 截断时说明，内容换成原消息。
+#[test]
+fn default_search_uses_fts() {
+    let mut f = Fixture::new("fts");
+    f.add("a", 100, "first keyword");
+    f.add("a", 200, "second keyword");
+    f.add("a", 300, "other");
+    let fts = "message/message_fts.db";
+    let conn = Connection::open(f.root.join("db").join(fts)).unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA key = \"x'{KEY}'\";
+         CREATE TABLE name2id(username TEXT); INSERT INTO name2id(rowid, username) VALUES (1, 'a');
+         CREATE TABLE message_fts_v4_0_content(c0, c1, c2, c3, c4, c5, c6);
+         CREATE TABLE message_fts_v4_1_content(c0, c1, c2, c3, c4, c5, c6);
+         INSERT INTO message_fts_v4_0_content VALUES ('first keyword', 1, 100000, 1, 1, 0, 100);
+         INSERT INTO message_fts_v4_1_content VALUES ('second keyword', 2, 200000, 1, 1, 0, 200);
+         INSERT INTO message_fts_v4_0_content VALUES ('other', 3, 300000, 1, 1, 0, 300);"
+    ))
+    .unwrap();
+    drop(conn);
+    let keys = [MSG, SESSION_DB, CONTACT_DB, fts].map(|k| (k.to_string(), KEY.to_string()));
+    f.db = Db::new(f.root.join("db"), HashMap::from(keys));
+
+    let search = |limit| q_search(&f.db, &f.names, "keyword", None, limit, None, None, None).unwrap();
+    let all = search(10);
+    let texts: Vec<_> = all["results"].as_array().unwrap().iter().map(|r| r["content"].clone()).collect();
+    assert_eq!(texts, [json!("second keyword"), json!("first keyword")]);
+    assert_eq!((&all["truncated"], &all["results"][0]["username"]), (&json!(false), &json!("a")));
+    let one = search(1);
+    assert_eq!((&one["count"], &one["truncated"]), (&json!(1), &json!(true)));
+    assert_eq!(one["results"][0]["timestamp"], json!(200));
+}

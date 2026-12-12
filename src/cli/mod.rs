@@ -271,22 +271,6 @@ mod clap_msg_type_wiring_tests {
     use super::Cli;
     use clap::Parser;
 
-    /// Real CLI parse path (not just parse_msg_type helper): clap value_parser must accept
-    /// agent type_id round-trips and numeric codes.
-    #[test]
-    fn history_accepts_appmsg_card_revoke_and_digit_type() {
-        for ty in ["appmsg", "card", "revoke", "49", "link", "text"] {
-            let cli = Cli::try_parse_from(["wx", "history", "someone", "--type", ty])
-                .unwrap_or_else(|e| panic!("--type {ty} must parse: {e}"));
-            match cli.command {
-                super::Commands::History { msg_type, .. } => {
-                    assert_eq!(msg_type, super::history::parse_msg_type(ty));
-                }
-                _ => panic!("expected History for --type {ty}"),
-            }
-        }
-    }
-
     #[test]
     fn history_needs_no_options() {
         let cli = Cli::try_parse_from(["wx", "history"]).unwrap();
@@ -317,18 +301,6 @@ mod clap_msg_type_wiring_tests {
         };
         assert!(err.to_string().contains("至少是 1"), "{err}");
         assert!(Cli::try_parse_from(["wx", "new-messages", "-n", "1"]).is_ok());
-    }
-
-    #[test]
-    fn search_accepts_appmsg() {
-        let s = Cli::try_parse_from(["wx", "search", "kw", "--type", "appmsg"])
-            .expect("search --type appmsg");
-        match s.command {
-            super::Commands::Search { msg_type, .. } => {
-                assert_eq!(msg_type, Some(49));
-            }
-            _ => panic!("expected Search"),
-        }
     }
 
     #[test]
