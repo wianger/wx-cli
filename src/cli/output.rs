@@ -59,6 +59,10 @@ const LISTS: [(&str, fn(&Value) -> String); 9] = [
 
 fn text(data: &Value) -> String {
     let mut lines: Vec<String> = Vec::new();
+    // 名字是模糊匹配的，说明实际查的是哪个聊天
+    if let Some(chat) = data["chat"].as_str() {
+        lines.push(format!("聊天：{chat}"));
+    }
     for (key, line) in LISTS {
         if let Some(rows) = data[key].as_array() {
             for row in rows {
@@ -198,6 +202,7 @@ mod tests {
     #[test]
     fn one_line_per_message() {
         let data = json!({
+            "chat": "张三",
             "next": "--older-than 1577808060",
             "messages": [
                 { "time": "2020-01-01 00:01", "sender": "张三", "content": "[引用] 好\n  ↳ 我: 几点" },
@@ -207,7 +212,8 @@ mod tests {
         });
         assert_eq!(
             render(&data, false).unwrap(),
-            "2020-01-01 00:01 张三: [引用] 好\n      ↳ 我: 几点\n\
+            "聊天：张三\n\
+             2020-01-01 00:01 张三: [引用] 好\n      ↳ 我: 几点\n\
              2020-01-01 00:02 [群] [图片] image.1\n\
              2020-01-01 00:03 我: [文件] a.pdf（本地没有）\n\
              （还有没显示的，继续看加 --older-than 1577808060）\n"
