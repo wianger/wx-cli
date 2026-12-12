@@ -316,10 +316,10 @@ wx new-messages --json
 
 ### Daemon 管理
 
+daemon 由查询命令自动启动；启动失败时报错里会给出日志 `~/.wx-cli/daemon.log` 的路径。
+
 ```bash
-wx daemon status
-wx daemon stop
-wx daemon logs
+wx daemon stop    # 覆盖升级 wx 之前先停掉
 ```
 
 ---

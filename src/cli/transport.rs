@@ -52,15 +52,6 @@ pub fn is_alive() -> bool {
     !matches!(ping(), Ping::NotRunning)
 }
 
-/// 正在运行的 daemon 的 PID；没运行是 None，卡住了报错。不会启动或重启 daemon
-pub fn daemon_pid() -> Result<Option<u64>> {
-    match ping() {
-        Ping::NotRunning => Ok(None),
-        Ping::Hung => bail!(HUNG),
-        Ping::Alive(data) => Ok(Some(data["pid"].as_u64().unwrap_or(0))),
-    }
-}
-
 /// 确保 daemon 运行，必要时自动启动；wx 升级或替换过就换掉旧的 daemon
 pub fn ensure_daemon() -> Result<()> {
     match ping() {

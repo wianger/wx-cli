@@ -82,7 +82,6 @@ fn dispatch(req: Request, db: &Db, names: &RwLock<Arc<Names>>) -> Response {
         Ping => {
             return Response::ok(serde_json::json!({
                 "pong": true,
-                "pid": std::process::id(),
                 "exe": EXE_STAMP.get().map_or("", String::as_str),
             }))
         }

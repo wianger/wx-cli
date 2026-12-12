@@ -1,4 +1,3 @@
-pub mod daemon_cmd;
 pub mod history;
 pub(crate) mod init;
 pub mod new_messages;
@@ -204,17 +203,9 @@ enum Commands {
 }
 
 #[derive(Subcommand)]
-pub enum DaemonCommands {
-    /// 查看 daemon 运行状态
-    Status,
-    /// 停止 daemon
+enum DaemonCommands {
+    /// 停止 daemon（覆盖升级 wx 之前要先停）
     Stop,
-    /// 查看 daemon 日志
-    Logs {
-        /// 显示最近 N 行
-        #[arg(short = 'n', long, default_value = "50")]
-        lines: usize,
-    },
 }
 
 pub fn run() {
@@ -291,7 +282,15 @@ fn dispatch(cli: Cli) -> Result<()> {
             let output = std::path::absolute(output)?.to_string_lossy().into_owned();
             show(Request::Extract { attachment_id, output, overwrite }, json)
         }
-        Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
+        Commands::Daemon { cmd: DaemonCommands::Stop } => {
+            if transport::is_alive() {
+                transport::stop_daemon()?;
+                println!("已停止 wx-daemon");
+            } else {
+                println!("wx-daemon 未运行");
+            }
+            Ok(())
+        }
     }
 }
 
