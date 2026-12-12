@@ -25,8 +25,9 @@ pub(crate) fn search_via_fts(
         {
             let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-            for row in rows.flatten() {
-                id2name.insert(row.0, row.1);
+            for row in rows {
+                let (id, name) = row?;
+                id2name.insert(id, name);
             }
         }
 
@@ -63,7 +64,9 @@ pub(crate) fn search_via_fts(
                     r.get::<_, i64>(6).unwrap_or(0),
                 ))
             })?;
-            hits.extend(rows.flatten());
+            for row in rows {
+                hits.push(row?);
+            }
         }
 
         // 新的在前；同一秒按 sort_seq
@@ -367,8 +370,7 @@ pub(crate) fn search_in_table(
     let mut stmt = conn.prepare(&sql)?;
     // 逐行读取，够数就停，不把整张表读进内存
     let rows = stmt
-        .query_map(filter.params(&[]).as_slice(), read_message)?
-        .filter_map(|r| r.ok());
+        .query_map(filter.params(&[]).as_slice(), read_message)?;
 
     let chat = ChatContext {
         username: chat_username,
@@ -379,6 +381,7 @@ pub(crate) fn search_in_table(
     };
     let mut result = Vec::new();
     for row in rows {
+        let row = row?;
         // 文字消息先看原文，省掉整理的时间
         let is_text = type_code(row.local_type) == 1;
         if is_text && !contains_search_text(&row.content, keyword, &keyword_lower) {

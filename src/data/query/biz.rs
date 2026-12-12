@@ -107,10 +107,9 @@ pub fn q_biz_articles(
         let unread_rows: Vec<String> = {
             let mut stmt =
                 conn.prepare("SELECT username FROM SessionTable WHERE unread_count > 0")?;
-            let rows: Vec<String> = stmt
+            let rows = stmt
                 .query_map([], |row| row.get::<_, String>(0))?
-                .filter_map(|r| r.ok())
-                .collect();
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
         // 仅保留公众号类型的未读会话
@@ -147,10 +146,9 @@ pub fn q_biz_articles(
             let mut stmt = conn.prepare(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'",
             )?;
-            let table_names: Vec<String> = stmt
-                .query_map([], |row| row.get(0))?
-                .filter_map(|r| r.ok())
-                .collect();
+            let table_names = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
 
             for tname in &table_names {
                 if !is_msg_table(tname) {
@@ -175,19 +173,17 @@ pub fn q_biz_articles(
                     if since.is_none() && until.is_none() { format!(" LIMIT {limit}") } else { String::new() }
                 );
 
-                if let Ok(mut inner_stmt) = conn.prepare(&sql) {
-                    let msg_rows: Vec<_> = inner_stmt
-                        .query_map(filter.params(&[]).as_slice(), |row| {
-                            Ok((
-                                username.clone(),
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, i64>(1).unwrap_or(0),
-                                get_content_bytes(row, 2),
-                            ))
-                        })
-                        .map(|it| it.filter_map(|r| r.ok()).collect())
-                        .unwrap_or_default();
-                    all_rows.extend(msg_rows);
+                let mut inner_stmt = conn.prepare(&sql)?;
+                let msg_rows = inner_stmt.query_map(filter.params(&[]).as_slice(), |row| {
+                    Ok((
+                        username.clone(),
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1).unwrap_or(0),
+                        get_content_bytes(row, 2),
+                    ))
+                })?;
+                for row in msg_rows {
+                    all_rows.push(row?);
                 }
             }
         }

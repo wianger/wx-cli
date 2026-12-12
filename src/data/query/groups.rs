@@ -374,7 +374,8 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
                         row.get::<_, String>(2).unwrap_or_default(),
                     ))
                 })?
-                .filter_map(|r| r.ok())
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter()
                 .filter(|(uid, _, _)| !uid.is_empty())
                 .collect();
 
@@ -458,10 +459,9 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
                 "SELECT DISTINCT real_sender_id FROM [{}] WHERE real_sender_id > 0",
                 tname
             ))?;
-            let ids: Vec<i64> = stmt
-                .query_map([], |row| row.get(0))?
-                .filter_map(|r| r.ok())
-                .collect();
+            let ids = stmt
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             let senders: Vec<String> = ids
                 .iter()
                 .filter_map(|id| id2u.get(id))

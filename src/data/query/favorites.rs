@@ -58,7 +58,8 @@ pub fn q_favorites(
                     row.get::<_, String>(5).unwrap_or_default(),
                 ))
             })?
-            .filter_map(|r| r.ok())
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
             .filter_map(|(local_id, ftype, ts, content, fromusr, chatname)| {
                 let type_name = FAV_TYPES
                     .iter()

@@ -407,8 +407,7 @@ pub(crate) fn query_messages_conn(
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
         .query_map(filter.params(&[limit as i64]).as_slice(), read_message)?
-        .filter_map(|r| r.ok())
-        .collect::<Vec<_>>();
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let chat = ChatContext {
         username: chat_username,
