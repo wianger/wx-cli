@@ -293,3 +293,27 @@ fn zero_limit_first_run_only_sets_baseline() {
     f.add("a", t + 5, "a2");
     assert_eq!(f.check(&mut state, 10), ["a2"]);
 }
+
+/// 某个消息分片的密钥失效：跳过它、记下来，其他分片照常查；必需的库直接报错。
+#[test]
+fn stale_shard_key_is_skipped() {
+    let mut f = Fixture::new("stale-key");
+    let t = 1_700_000_000;
+    f.add("a", t, "ok");
+    let other = "ff".repeat(32);
+    let stale = "message/message_1.db";
+    let conn = Connection::open(f.root.join("db").join(stale)).unwrap();
+    conn.execute_batch(&format!("PRAGMA key = \"x'{other}'\"; CREATE TABLE t(x);")).unwrap();
+    drop(conn);
+    let keys = [MSG, stale, SESSION_DB].map(|k| (k.to_string(), KEY.to_string()));
+    let mut keys = HashMap::from(keys);
+    keys.insert(CONTACT_DB.to_string(), other);
+    f.db = Db::new(f.root.join("db"), keys);
+    f.names.msg_db_keys.push(stale.to_string());
+
+    let v = q_history(&f.db, &f.names, None, 10, Some(t), None, None).unwrap();
+    assert_eq!(v["count"], json!(1));
+    assert_eq!(f.db.stale_keys(), [stale]);
+    let err = f.db.open(CONTACT_DB).unwrap_err();
+    assert!(format!("{err:#}").contains("已失效"));
+}

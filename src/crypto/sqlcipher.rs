@@ -33,6 +33,16 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     Ok(conn)
 }
 
+/// 密钥不对（SQLCipher 报 “file is not a database”）
+pub fn is_wrong_key(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| {
+        matches!(
+            e.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::SqliteFailure(f, _)) if f.code == rusqlite::ErrorCode::NotADatabase
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

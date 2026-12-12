@@ -148,7 +148,7 @@ fn dispatch(req: Request, db: &Db, names: &RwLock<Arc<Names>>) -> Response {
     }
     let missing = shards.and_then(|prefix| {
         let known = if prefix == meta::BIZ_SHARD { &names_arc.biz_msg_db_keys } else { &names_arc.msg_db_keys };
-        meta::missing_keys_warning(db.db_dir(), known, prefix)
+        meta::missing_keys_warning(db.db_dir(), known, &db.stale_keys(), prefix)
     });
     if let Some(missing) = missing {
         if let Some(data) = resp.data.as_object_mut() {

@@ -7,13 +7,27 @@ pub const MESSAGE_SHARD: &str = "message_";
 /// 公众号分片 `biz_message_N.db`
 pub const BIZ_SHARD: &str = "biz_message_";
 
-/// 有分片没密钥时的提醒；`prefix` 是分片文件名的开头
-pub fn missing_keys_warning(db_dir: &Path, known: &[String], prefix: &str) -> Option<String> {
+/// 有分片没密钥、或密钥已失效（打开时被跳过）时的提醒；`prefix` 是分片文件名的开头
+pub fn missing_keys_warning(
+    db_dir: &Path,
+    known: &[String],
+    stale: &[String],
+    prefix: &str,
+) -> Option<String> {
     let unknown = discover_unknown_shards(db_dir, known, prefix);
-    (!unknown.is_empty()).then(|| {
+    let stale: Vec<&str> =
+        stale.iter().map(String::as_str).filter(|k| is_shard_key(k, prefix)).collect();
+    let mut parts = Vec::new();
+    if !unknown.is_empty() {
+        parts.push(format!("{} 没有密钥", unknown.join("、")));
+    }
+    if !stale.is_empty() {
+        parts.push(format!("{} 的密钥已失效，已跳过", stale.join("、")));
+    }
+    (!parts.is_empty()).then(|| {
         format!(
-            "{} 没有密钥，结果可能不完整；请运行 {}",
-            unknown.join("、"),
+            "{}，结果可能不完整；请运行 {}",
+            parts.join("；"),
             crate::config::RECOMMENDED_KEY_EXTRACT_HINT
         )
     })
@@ -151,5 +165,14 @@ mod tests {
     fn discover_unknown_shards_returns_empty_when_message_dir_missing() {
         let dir = crate::test_dir::TempDir::new("meta");
         assert!(discover_unknown_shards(&dir, &[], MESSAGE_SHARD).is_empty());
+    }
+
+    #[test]
+    fn warning_lists_stale_shards_of_this_kind() {
+        let dir = std::path::Path::new("/nonexistent");
+        let stale = ["message/message_1.db".to_string(), "message/biz_message_0.db".to_string()];
+        let w = missing_keys_warning(dir, &[], &stale, MESSAGE_SHARD).unwrap();
+        assert!(w.contains("message/message_1.db 的密钥已失效") && !w.contains("biz"));
+        assert!(missing_keys_warning(dir, &[], &[], MESSAGE_SHARD).is_none());
     }
 }

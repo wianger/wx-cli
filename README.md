@@ -168,30 +168,26 @@ wx init
 
 ```bash
 wx --version
-wx doctor          # 密钥 / 分片 / SQLCipher 健康检查
 wx sessions
 ```
 
-能看到最近会话且 `wx doctor` 关键项通过即表示正常。daemon 在首次查询时自动启动。
+能看到最近会话即表示正常。daemon 在首次查询时自动启动。
 
-若 `doctor` 提示关键分片缺密钥，或查询结果里有 `warning`：
+若查询结果里有 `warning`（分片没有密钥或密钥已失效），或报错说某个库的密钥已失效：
 
 ```bash
 sudo wx init --force --hook-seconds 90   # macOS：等待期间在微信里打开相关聊天（冷分片可能需触发加载）
 sudo wx init --force                     # Linux：先在微信里打开相关聊天
 wx init --force                          # Windows（管理员 PowerShell）：先在微信里打开相关聊天
-wx doctor
 ```
 
 ---
 
 ## 命令
 
-### 诊断与密钥
+### 密钥
 
 ```bash
-wx doctor                                 # 环境 / 密钥 / 分片检查
-wx doctor --json                          # JSON，含修复建议；有检查没通过时退出码为 1
 wx init --force                           # 重新提取密钥
 ```
 
@@ -371,7 +367,7 @@ macOS 取钥依赖本机 Terminal 的 `task_for_pid` / 调试能力，**与是�
 
 | 问题 | 处理 |
 |------|------|
-| 有 `warning` / doctor 缺关键分片 | 按 `wx doctor` 给的命令补密钥（各平台命令见上面「验证」一节），等待时打开相关聊天 |
+| 有 `warning`，或报错说密钥已失效 | 重新提取密钥（各平台命令见上面「验证」一节），等待时打开相关聊天 |
 | `wx --version` 偏旧 | 见上面「已有 clone 时升级」，覆盖前先 `wx daemon stop` |
 | 是否必须关 SIP？ | **否** |
 | 是否必须 ad-hoc 重签微信？ | **默认否**；仅 SSH/无 GUI 且 attach 失败时考虑 |

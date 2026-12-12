@@ -1,5 +1,4 @@
 pub mod daemon_cmd;
-pub mod doctor;
 pub mod history;
 pub(crate) mod init;
 #[cfg(windows)]
@@ -215,12 +214,6 @@ enum Commands {
         #[command(subcommand)]
         cmd: DaemonCommands,
     },
-    /// 环境 / 密钥 / 分片健康检查
-    Doctor {
-        /// 输出 JSON
-        #[arg(long)]
-        json: bool,
-    },
     /// 一直运行，有新消息就马上输出（每条一行，适合接通知程序）
     Watch {
         /// 检查间隔（毫秒）
@@ -327,7 +320,6 @@ fn dispatch(cli: Cli) -> Result<()> {
             show(Request::Extract { attachment_id, output, overwrite }, json)
         }
         Commands::Daemon { cmd } => daemon_cmd::cmd_daemon(cmd),
-        Commands::Doctor { json } => doctor::cmd_doctor(json),
         Commands::Watch { interval, json } => watch::cmd_watch(interval, json),
     }
 }
