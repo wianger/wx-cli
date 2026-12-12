@@ -116,11 +116,13 @@ fn message(row: &Value) -> String {
         Some(_) => "（本地没有）".into(),
         None => String::new(),
     };
+    // 自己发的消息显示的是自己的微信名，加个标记才分得清
+    let me = if row["is_self"] == true { "（我）" } else { "" };
     format!(
         "{} {}{}{}{}{}{}",
         time(row),
         wrap("[", get(row, "chat"), "] "),
-        wrap("", get(row, "sender"), ": "),
+        wrap("", get(row, "sender"), &format!("{me}: ")),
         get(row, "content"),
         wrap(" ", get(row, "url"), ""),
         wrap(" ", get(row, "attachment_id"), ""),
@@ -198,7 +200,7 @@ mod tests {
             "messages": [
                 { "time": "2020-01-01 00:01", "sender": "张三", "content": "[引用] 好\n  ↳ 我: 几点" },
                 { "time": "2020-01-01 00:02", "chat": "群", "sender": "", "content": "[图片]", "attachment_id": "image.1" },
-                { "time": "2020-01-01 00:03", "sender": "我", "content": "[文件] a.pdf", "file": null },
+                { "time": "2020-01-01 00:03", "sender": "小王", "is_self": true, "content": "[文件] a.pdf", "file": null },
             ],
         });
         assert_eq!(
@@ -206,7 +208,7 @@ mod tests {
             "聊天：张三\n\
              2020-01-01 00:01 张三: [引用] 好\n      ↳ 我: 几点\n\
              2020-01-01 00:02 [群] [图片] image.1\n\
-             2020-01-01 00:03 我: [文件] a.pdf（本地没有）\n\
+             2020-01-01 00:03 小王（我）: [文件] a.pdf（本地没有）\n\
              （还有没显示的，继续看加 --until 1577808059）\n"
         );
         assert_eq!(render(&json!({ "contacts": [] }), false).unwrap(), "没有结果\n");
