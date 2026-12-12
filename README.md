@@ -49,10 +49,7 @@ npx skills add wianger/wx-cli -g
 
 从 [Release](https://github.com/wianger/wx-cli/releases/latest) 下载 `wx-setup.exe`，双击安装，然后重新打开终端。安装器没有数字签名，如果 Windows 提示“已保护你的电脑”，点“更多信息”→“仍要运行”。
 
-```powershell
-wx update      # 更新到最新版（需要登录 GitHub CLI）；也可以下载新的安装器再双击一次
-wx uninstall   # 卸载，并删除配置、密钥和日志；也可以在 Windows 设置的“应用”里卸载
-```
+更新：下载新的 `wx-setup.exe` 再双击一次。卸载：在 Windows 设置的“应用”里卸载 wx，会同时删除配置、密钥和日志。
 
 ### 从源码构建
 

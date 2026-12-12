@@ -1,8 +1,6 @@
 pub mod daemon_cmd;
 pub mod history;
 pub(crate) mod init;
-#[cfg(windows)]
-mod manage_install;
 pub mod new_messages;
 pub mod output;
 pub mod transport;
@@ -24,16 +22,6 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// 下载并安装最新版（需要登录 gh）
-    #[cfg(windows)]
-    Update,
-    /// 卸载 wx，并删除本机的配置、密钥和日志
-    #[cfg(windows)]
-    Uninstall {
-        /// 不询问，直接卸载
-        #[arg(long)]
-        yes: bool,
-    },
     /// 初始化：检测数据目录并扫描加密密钥
     Init {
         /// 强制重新扫描（与已有有效密钥合并，不会因部分失败而清空）
@@ -274,10 +262,6 @@ fn show(req: Request, json: bool) -> Result<()> {
 
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
-        #[cfg(windows)]
-        Commands::Update => manage_install::update(),
-        #[cfg(windows)]
-        Commands::Uninstall { yes } => manage_install::uninstall(yes),
         Commands::Init {
             force,
             hook_seconds,
