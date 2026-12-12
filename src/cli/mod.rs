@@ -25,7 +25,7 @@ enum Commands {
     /// 列出最近会话
     Sessions {
         /// 会话数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = at_least_one)]
         limit: usize,
         /// 只看有未读消息的
         #[arg(long)]
@@ -43,7 +43,7 @@ enum Commands {
         /// 好友或群的名字；不写就是所有聊天
         chat: Option<String>,
         /// 消息数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = at_least_one)]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
         #[arg(long, value_parser = history::parse_time)]
@@ -68,7 +68,7 @@ enum Commands {
         #[arg(long = "in", value_name = "CHAT")]
         chats: Vec<String>,
         /// 结果数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = at_least_one)]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
         #[arg(long, value_parser = history::parse_time)]
@@ -88,7 +88,7 @@ enum Commands {
         #[arg(short = 'q', long)]
         query: Option<String>,
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = at_least_one)]
         limit: usize,
         /// 输出完整数据（JSON）
         #[arg(long)]
@@ -114,7 +114,7 @@ enum Commands {
     /// 查看微信收藏内容
     Favorites {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = at_least_one)]
         limit: usize,
         /// 类型过滤 [text|image|voice|video|article|file|chat|note|miniprogram]
         #[arg(long = "type", value_name = "TYPE", value_parser = parse_fav_type)]
@@ -129,7 +129,7 @@ enum Commands {
     /// 查询公众号文章推送（本地缓存）
     BizArticles {
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "50")]
+        #[arg(short = 'n', long, default_value = "50", value_parser = at_least_one)]
         limit: usize,
         /// 限定公众号（名称模糊匹配）
         #[arg(long)]
@@ -158,7 +158,7 @@ enum Commands {
         #[arg(long, conflicts_with_all = ["keyword", "user"])]
         notifications: bool,
         /// 显示数量
-        #[arg(short = 'n', long, default_value = "20")]
+        #[arg(short = 'n', long, default_value = "20", value_parser = at_least_one)]
         limit: usize,
         /// 起始时间 YYYY-MM-DD
         #[arg(long, value_parser = history::parse_time)]
@@ -194,7 +194,7 @@ pub fn run() {
     }
 }
 
-/// new-messages -n 0 什么都不显示，却会把消息都记成已读
+/// -n 至少是 1：-n 0 没有用途，new-messages 还会把消息都记成已读
 fn at_least_one(value: &str) -> Result<usize, String> {
     match value.parse() {
         Ok(0) => Err("至少是 1".into()),
@@ -288,12 +288,19 @@ mod clap_msg_type_wiring_tests {
     }
 
     #[test]
-    fn new_messages_rejects_zero() {
+    fn every_limit_rejects_zero() {
         let Err(err) = Cli::try_parse_from(["wx", "new-messages", "-n", "0"]) else {
             panic!("-n 0 应该报错");
         };
         assert!(err.to_string().contains("至少是 1"), "{err}");
         assert!(Cli::try_parse_from(["wx", "new-messages", "-n", "1"]).is_ok());
+        for cmd in ["sessions", "history", "search", "contacts", "favorites", "biz-articles", "sns"] {
+            let mut args = vec!["wx", cmd, "-n", "0"];
+            if cmd == "search" {
+                args.insert(2, "kw");
+            }
+            assert!(Cli::try_parse_from(args).is_err(), "{cmd} -n 0 应该报错");
+        }
     }
 
     #[test]

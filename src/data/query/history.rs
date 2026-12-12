@@ -84,7 +84,7 @@ pub(crate) fn history_of(
             all_msgs.sort_by_key(|m| std::cmp::Reverse(m["timestamp"].as_i64().unwrap_or(0)));
             let top_min = all_msgs
                 .iter()
-                .take(limit.max(1))
+                .take(limit)
                 .filter_map(|m| m["timestamp"].as_i64())
                 .min();
             let next_max = shards.get(idx + 1).map(|s| s.max_ts);
@@ -207,7 +207,7 @@ pub(crate) fn history_of_all(
     until: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
-    let needed = limit.max(1);
+    let needed = limit;
 
     // 时间范围内可能有消息的会话全部查，最近活跃的在前，便于早停
     let mut sessions = session_timestamps(db)?;
