@@ -82,10 +82,9 @@ pub fn q_sessions(
         results.push(json!({
             "chat": display,
             "username": username,
-            "is_group": is_group,
             "chat_type": chat_type,
             "unread": unread,
-            "last_msg_type": fmt_type(msg_type),
+            "last_msg_type": type_id(msg_type),
             "last_sender": sender_display,
             "summary": summary,
             "timestamp": ts,

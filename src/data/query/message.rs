@@ -66,16 +66,12 @@ impl ChatContext<'_> {
             "sender": self.sender(raw, &sender_username),
             "is_self": self.is_self(raw, &sender_username),
             "content": fmt_content(raw.local_type, content, self.is_group, &sender_username),
-            "type": fmt_type(raw.local_type),
         });
         attach_type_fields(&mut msg, raw.local_type, content);
-        add_sender_identity(
-            &mut msg,
-            self.is_group,
-            &sender_username,
-            &self.names.map,
-            self.group_nicknames,
-        );
+        // 群里同名的成员靠 wxid 区分
+        if self.is_group && !sender_username.is_empty() {
+            msg["sender_username"] = json!(sender_username);
+        }
         if let Some(url) = appmsg_url_for_message(raw.local_type, content) {
             msg["url"] = json!(url);
         }
@@ -186,25 +182,6 @@ pub(crate) fn sender_username(
         .unwrap_or_default()
 }
 
-pub(crate) fn add_sender_identity(
-    row: &mut Value,
-    is_group: bool,
-    username: &str,
-    names: &HashMap<String, String>,
-    group_nicknames: &HashMap<String, String>,
-) {
-    if !is_group || username.is_empty() {
-        return;
-    }
-    row["sender_username"] = Value::String(username.to_string());
-    row["sender_contact_display"] = Value::String(
-        names.get(username).cloned().unwrap_or_else(|| username.to_string())
-    );
-    row["sender_group_nickname"] = Value::String(
-        group_nicknames.get(username).cloned().unwrap_or_default()
-    );
-}
-
 /// 读取消息内容列（兼容 TEXT 和 BLOB 两种存储类型）
 ///
 /// SQLite 中 message_content 在未压缩时为 TEXT，zstd 压缩后为 BLOB。
@@ -263,38 +240,31 @@ pub fn type_code(t: i64) -> i64 {
 }
 
 /// 消息类型：local_type 低 32 位、英文名（和命令行 `--type` 一致）、中文名
-pub const MSG_TYPES: [(i64, &str, &str); 11] = [
-    (1, "text", "文本"),
-    (3, "image", "图片"),
-    (34, "voice", "语音"),
-    (42, "card", "名片"),
-    (43, "video", "视频"),
-    (47, "sticker", "表情"),
-    (48, "location", "位置"),
-    (49, "appmsg", "链接/文件"), // 链接/文件/引用/合并… 见 appmsg_type
-    (50, "call", "通话"),
-    (10000, "system", "系统"),
-    (10002, "revoke", "撤回"),
+pub const MSG_TYPES: [(i64, &str); 11] = [
+    (1, "text"),
+    (3, "image"),
+    (34, "voice"),
+    (42, "card"),
+    (43, "video"),
+    (47, "sticker"),
+    (48, "location"),
+    (49, "appmsg"), // 链接/文件/引用/合并… 见 appmsg_type
+    (50, "call"),
+    (10000, "system"),
+    (10002, "revoke"),
 ];
 
 /// 英文名；未知类型为 `type_<code>`
 pub fn type_id(t: i64) -> String {
     let code = type_code(t);
-    MSG_TYPES.iter().find(|(c, ..)| *c == code).map_or(format!("type_{code}"), |(_, id, _)| id.to_string())
+    MSG_TYPES.iter().find(|(c, _)| *c == code).map_or(format!("type_{code}"), |(_, id)| id.to_string())
 }
 
-pub fn fmt_type(t: i64) -> String {
-    let code = type_code(t);
-    MSG_TYPES.iter().find(|(c, ..)| *c == code).map_or(format!("type={code}"), |(.., label)| label.to_string())
-}
-
-/// 写入 Agent 友好的类型字段（不覆盖已有 `type` 显示名）。
+/// 类型字段：`type` 是英文名（和 `--type` 的写法一致），链接/文件类再带 `appmsg_type`
 pub fn attach_type_fields(msg: &mut Value, local_type: i64, content: &str) {
-    let code = type_code(local_type);
     if let Some(obj) = msg.as_object_mut() {
-        obj.insert("type_code".into(), json!(code));
-        obj.insert("type_id".into(), json!(type_id(local_type)));
-        if code == 49 {
+        obj.insert("type".into(), json!(type_id(local_type)));
+        if type_code(local_type) == 49 {
             if let Some(at) = appmsg_type_code(content) {
                 obj.insert("appmsg_type".into(), json!(at));
             }
@@ -470,11 +440,10 @@ mod type_fields_tests {
 
     #[test]
     fn attach_type_fields_sets_agent_keys() {
-        let mut msg = json!({"type": "链接/文件"});
+        let mut msg = json!({});
         let xml = r#"wxid_x:\n<msg><appmsg><type>6</type></appmsg></msg>"#;
         attach_type_fields(&mut msg, 49, xml);
-        assert_eq!(msg["type_code"], 49);
-        assert_eq!(msg["type_id"], "appmsg");
+        assert_eq!(msg["type"], "appmsg");
         assert_eq!(msg["appmsg_type"], 6);
     }
 }

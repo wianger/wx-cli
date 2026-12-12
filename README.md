@@ -116,14 +116,11 @@ wx search "会议" --in "工作群" --since 2026-01-01
 
 群聊里的 `last_sender` 和 `sender` 会优先使用群昵称（群名片）。如果本地数据库里没有对应群昵称，则回退到联系人备注、微信昵称或 username。
 
-`history` / `search` / `new-messages` 的每条消息都带 `is_self`，群聊里的消息还带另外三个身份字段（`sender_username` / `sender_contact_display` / `sender_group_nickname`）：
+`history` / `search` / `new-messages` 的每条消息都带：
 
-- `sender_username`：稳定 wxid，用来区分两个昵称同名的成员
+- `type`：消息类型的英文名，和 `--type` 的写法一致（`text` / `image` / `voice` / `video` / `appmsg` …，不认识的是 `type_<编号>`）；链接、文件这类再带 `appmsg_type`
 - `is_self`：是不是本机账号发的；`null` 表示无法确定。自己发的消息显示你的微信名，判断是不是你发的要看它，不要看显示名
-- `sender_contact_display`：通讯录里的显示名（备注 > 昵称 > wxid 兜底）
-- `sender_group_nickname`：群名片本身（同 `sender` 的来源，方便机器读取时不必再解析）
-
-解析不到发送者 wxid 时（id2u 没命中，老格式 `wxid_xxx:\n...` 前缀也不存在），这三个字段不输出，免得用空值误导下游过滤。
+- `sender_username`（只有群聊）：发送者的 wxid，用来区分两个昵称同名的成员；解析不到时不输出
 
 有消息分片缺密钥，或查到的消息明显比会话列表旧时，结果里会带 `warning`（同时显示在 stderr），说明原因和要运行的命令。
 
@@ -160,7 +157,7 @@ wx biz-articles --unread                          # 仅有未读的公众号，�
 wx biz-articles --json | jq '.articles[].url'     # 下游消费 URL
 ```
 
-每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time` / `recv_time_str`。多图文推送会展开成多行。
+每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp`（发布时间）/ `recv_time`（收到时间）。多图文推送会展开成多行。
 
 ### 图片和语音
 

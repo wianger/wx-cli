@@ -103,7 +103,6 @@ pub(crate) fn history_of(
     let mut out = json!({
         "chat": display,
         "username": username,
-        "is_group": is_group,
         "chat_type": chat_type,
         "count": all_msgs.len(),
         // 时间范围内还有没显示的：加大 -n，或用 --older-than 往前翻
@@ -273,7 +272,6 @@ pub(crate) fn history_of_all(
         for mut row in msgs {
             row["chat"] = json!(names.display(uname));
             row["username"] = json!(uname);
-            row["is_group"] = json!(is_group);
             row["chat_type"] = json!(chat_type);
             all.push(row);
         }
@@ -490,7 +488,5 @@ mod query_messages_tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["sender"].as_str(), Some("同名"));
         assert_eq!(rows[0]["sender_username"].as_str(), Some("wxid_alice"));
-        assert_eq!(rows[0]["sender_contact_display"].as_str(), Some("Alice Contact"));
-        assert_eq!(rows[0]["sender_group_nickname"].as_str(), Some("同名"));
     }
 }

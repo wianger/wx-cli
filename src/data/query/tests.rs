@@ -213,7 +213,7 @@ fn typed_search_names_unsaved_group() {
         .unwrap();
     let v = q_search(&f.db, &f.names, "keyword", None, 10, None, None, Some(1)).unwrap();
     let hit = &v["results"][0];
-    assert_eq!((&hit["username"], &hit["is_group"], &hit["content"]), (&json!(group), &json!(true), &json!("hello keyword")));
+    assert_eq!((&hit["username"], &hit["chat_type"], &hit["content"]), (&json!(group), &json!("group"), &json!("hello keyword")));
 }
 
 /// 备注优先于微信名；通讯录里没有自己时显示「我」，有就显示微信名。

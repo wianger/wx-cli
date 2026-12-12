@@ -98,11 +98,10 @@ pub(crate) fn search_via_fts(
                 "sender": sender_display,
                 "is_self": (!me.is_empty() && !sender_u.is_empty()).then(|| sender_u == *me),
                 "content": snippet,
-                "type": fmt_type(local_type),
                 "source": "message_fts",
                 "local_id": local_id,
             });
-            // FTS 片段无完整 XML 时 appmsg_type 可能缺失；type_code/type_id 仍可机读
+            // FTS 片段没有完整 XML 时可能没有 appmsg_type
             attach_type_fields(&mut row, local_type, &snippet);
             out.push(row);
         }
@@ -112,7 +111,6 @@ pub(crate) fn search_via_fts(
     for row in &mut results {
         let chat_type = chat_type_of(row["username"].as_str().unwrap_or_default(), names);
         row["chat_type"] = json!(chat_type);
-        row["is_group"] = json!(chat_type == "group");
     }
 
     Ok(Some(json!({
@@ -249,7 +247,6 @@ pub fn q_search(
                             row["chat"] = json!(chat);
                             row["username"] = json!(uname);
                             row["chat_type"] = json!(chat_type);
-                            row["is_group"] = json!(chat_type == "group");
                             found.push(row);
                         }
                     }
@@ -322,7 +319,6 @@ fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
             row["chat"] = hit["chat"].clone();
             row["username"] = json!(uname);
             row["chat_type"] = json!(chat_type);
-            row["is_group"] = json!(chat_type == "group");
             *hit = row;
             break;
         }
@@ -451,8 +447,6 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["sender"].as_str(), Some("同名"));
         assert_eq!(rows[0]["sender_username"].as_str(), Some("wxid_alice"));
-        assert_eq!(rows[0]["sender_contact_display"].as_str(), Some("Alice Contact"));
-        assert_eq!(rows[0]["sender_group_nickname"].as_str(), Some("同名"));
     }
 
     /// 引用消息按大类 49 能搜到，压缩存放的（ct=4）也能搜到

@@ -122,7 +122,6 @@ pub fn new_messages(
                     let mut message = chat.message(&row);
                     message["chat"] = json!(names.display(&uname));
                     message["username"] = json!(uname);
-                    message["is_group"] = json!(chat.is_group);
                     message["chat_type"] = json!(chat_type);
                     found.push(Found {
                         shard: shard.clone(),

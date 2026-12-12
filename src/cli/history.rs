@@ -51,7 +51,7 @@ pub fn parse_msg_type(s: &str) -> Option<i64> {
         "file" => Some(APPMSG_FILE),
         // 允许 agent 直接传数字 type_code
         other if !other.is_empty() && other.chars().all(|c| c.is_ascii_digit()) => other.parse().ok(),
-        other => MSG_TYPES.iter().find(|(_, id, _)| *id == other).map(|(code, ..)| *code),
+        other => MSG_TYPES.iter().find(|(_, id)| *id == other).map(|(code, _)| *code),
     }
 }
 
@@ -60,7 +60,7 @@ pub fn parse_msg_type_required(s: &str) -> Result<i64> {
     parse_msg_type(s).ok_or_else(|| {
         anyhow::anyhow!(
             "未知消息类型 '{}'。支持: text, image, voice, video, card, sticker, location, \
-             link, file, appmsg, call, system, revoke，或数字 type_code",
+             link, file, appmsg, call, system, revoke，或数字编号",
             s
         )
     })

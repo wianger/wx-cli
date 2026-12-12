@@ -228,7 +228,6 @@ pub fn q_biz_articles(
                 "time": fmt_time(a.pub_time, "%Y-%m-%d %H:%M"),
                 "timestamp": a.pub_time,
                 "recv_time": a.recv_time,
-                "recv_time_str": fmt_time(a.recv_time, "%Y-%m-%d %H:%M"),
                 "account": account_display,
                 "account_username": a.account_username,
                 "title": a.title,
