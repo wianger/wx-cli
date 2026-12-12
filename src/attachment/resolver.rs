@@ -12,7 +12,6 @@
 //! （root 从 `%APPDATA%\Tencent\xwechat\config\*.ini` 读）。
 
 use anyhow::{Context, Result};
-use crate::data::query::fmt_time;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
@@ -124,10 +123,17 @@ fn pick_best_in_img_dir(img_dir: &Path, file_md5: &str) -> Option<PathBuf> {
     None
 }
 
+/// 消息所在的月份和前后各一个月（按日历月算，`YYYY-MM`）
 fn three_month_candidates(unix_ts: i64) -> Vec<String> {
-    [-31, 0, 31]
+    use jiff::ToSpan;
+    let Ok(time) = jiff::Timestamp::from_second(unix_ts) else {
+        return Vec::new();
+    };
+    let month = time.to_zoned_datetime(jiff::tz::TimeZone::system()).date().first_of_month();
+    [-1, 0, 1]
         .into_iter()
-        .map(|days| fmt_time(unix_ts + days * 86400, "%Y-%m"))
+        .filter_map(|n| month.checked_add(n.months()).ok())
+        .map(|date| date.strftime("%Y-%m").to_string())
         .collect()
 }
 
@@ -229,13 +235,15 @@ mod tests {
 
     #[test]
     fn three_month_candidates_includes_prev_curr_next() {
-        // 2025-08-15 (mid-month) → 2025-07, 2025-08, 2025-09
-        let ts = jiff::civil::date(2025, 8, 15).at(12, 0, 0, 0);
-        let ts = ts.to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap().timestamp().as_second();
-        let v = three_month_candidates(ts);
-        assert!(v.contains(&"2025-07".to_string()));
-        assert!(v.contains(&"2025-08".to_string()));
-        assert!(v.contains(&"2025-09".to_string()));
+        let months = |y, m, d| {
+            let ts = jiff::civil::date(y, m, d).at(12, 0, 0, 0);
+            three_month_candidates(ts.to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap().timestamp().as_second())
+        };
+        assert_eq!(months(2025, 8, 15), ["2025-07", "2025-08", "2025-09"]);
+        // 月初、月末不能跳过 2 月；跨年也要对
+        assert_eq!(months(2026, 3, 1), ["2026-02", "2026-03", "2026-04"]);
+        assert_eq!(months(2026, 1, 31), ["2025-12", "2026-01", "2026-02"]);
+        assert_eq!(months(2025, 12, 31), ["2025-11", "2025-12", "2026-01"]);
     }
 
     #[test]
