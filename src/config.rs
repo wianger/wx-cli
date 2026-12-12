@@ -4,11 +4,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
 
-/// 缺密钥时让用户运行的命令
-pub const RECOMMENDED_KEY_EXTRACT: &str = "wx init --force";
-
-/// 同上，带操作说明
-pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init --force（先登录微信，并打开相关聊天）";
+/// 缺密钥或密钥失效时让用户做的事
+pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init（先登录微信，并打开相关聊天）";
 
 #[derive(Debug, Clone)]
 pub struct Config {

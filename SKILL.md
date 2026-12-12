@@ -53,4 +53,4 @@ wx extract <attachment_id> -o photo.jpg       # 语音存成 .wav
 
 ## 出问题时
 
-- 结果里有 `warning`，或报错说密钥已失效：微信开着时，请用户先点开缺的聊天，再用管理员 PowerShell 运行 `wx init --force`。
+- 结果里有 `warning`，或报错说密钥已失效：微信开着时，请用户先点开缺的聊天，再用管理员 PowerShell 运行 `wx init`。

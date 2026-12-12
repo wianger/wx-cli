@@ -20,12 +20,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// 初始化：检测数据目录并扫描加密密钥
-    Init {
-        /// 强制重新扫描（与已有有效密钥合并，不会因部分失败而清空）
-        #[arg(long)]
-        force: bool,
-    },
+    /// 初始化：检测数据目录并扫描加密密钥；再运行一次会补上新的，仍有效的旧密钥保留
+    Init,
     /// 列出最近会话
     Sessions {
         /// 会话数量
@@ -223,7 +219,7 @@ fn show(req: Request, json: bool) -> Result<()> {
 
 fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
-        Commands::Init { force } => init::cmd_init(force),
+        Commands::Init => init::cmd_init(),
         Commands::Sessions { limit, unread, filter, json } => {
             show(Request::Sessions { limit, unread, filter }, json)
         }

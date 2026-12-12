@@ -26,13 +26,12 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
     }
     if critical > 0 {
         println!(
-            "补齐关键分片：{}\n等待期间请在微信中打开相关聊天/滚动历史，触发冷分片加载。",
-            config::RECOMMENDED_KEY_EXTRACT
+            "补齐关键分片：先在微信里打开相关聊天、往上翻一翻历史，再运行 wx init"
         );
     }
 }
 
-pub fn cmd_init(force: bool) -> Result<()> {
+pub fn cmd_init() -> Result<()> {
     let config_path = config::config_path();
     // 已有的 config.json；保存时保留其中别的设置
     let mut cfg: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&config_path)
@@ -41,27 +40,11 @@ pub fn cmd_init(force: bool) -> Result<()> {
         .unwrap_or_default();
     let configured = cfg.get("db_dir").and_then(|v| v.as_str()).filter(|dir| !dir.is_empty());
 
-    // 检查是否已初始化
-    if !force {
-        if let Some(db_dir) = configured {
-            let keys_path = config::keys_path();
-            if Path::new(db_dir).exists() && keys_path.exists() {
-                println!("已初始化，数据目录: {}", db_dir);
-                println!("如需重新扫描密钥，使用 --force");
-                // 仍检查磁盘上是否有未收录的分片
-                if let Ok(existing) = load_existing_entries(&keys_path, Path::new(db_dir)) {
-                    report_missing(Path::new(db_dir), &existing);
-                }
-                return Ok(());
-            }
-        }
-    }
-
     // Step 1: 解析 db_dir —— 已有有效配置时优先沿用，避免多账号下 auto-detect 切错库。
     let db_dir = resolve_db_dir(configured.map(PathBuf::from))?;
     println!("数据目录: {}", db_dir.display());
 
-    // 读取已有密钥（验证仍有效的保留，避免 force 扫描不全时丢 key）
+    // 读取已有密钥（仍有效的保留，这次没扫到也不会丢）
     let keys_file_path = config::keys_path();
     let existing_entries = load_existing_entries(&keys_file_path, &db_dir).unwrap_or_default();
     if !existing_entries.is_empty() {
@@ -82,11 +65,8 @@ pub fn cmd_init(force: bool) -> Result<()> {
             "没有任何候选 key 能解密所选数据目录中的数据库，已保留现有配置和 key 文件。\n\
              当前数据目录: {}\n\
              如果本机登录过多个微信账号，请确认该目录属于当前正在运行的账号；\
-             退出其他账号并让当前账号产生一条新消息后，再运行：\n\
-             {}\n\
-             冷分片（久未打开的 message_N.db）同一命令，等待期间滚动/打开对应会话。",
-            db_dir.display(),
-            config::RECOMMENDED_KEY_EXTRACT
+             退出其他账号并让当前账号产生一条新消息后，再运行 wx init。",
+            db_dir.display()
         );
     }
 
@@ -130,7 +110,7 @@ pub fn cmd_init(force: bool) -> Result<()> {
 /// 优先使用 config 里已配置且仍存在的 `db_dir`；否则再 auto-detect。
 ///
 /// 多账号场景下，`auto_detect` 按 mtime 选最新目录可能切到闲置号，
-/// 导致 force 提取时已有密钥全部校验失败、用户误以为密钥丢了。
+/// 导致已有密钥全部校验失败、用户误以为密钥丢了。
 fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(p) = configured {
         if p.is_dir() {
