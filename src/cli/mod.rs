@@ -45,10 +45,10 @@ enum Commands {
         /// 消息数量
         #[arg(short = 'n', long, default_value = "50", value_parser = at_least_one)]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间：YYYY-MM-DD、YYYY-MM-DD HH:MM 或 Unix 秒
         #[arg(long, value_parser = history::parse_time)]
         since: Option<i64>,
-        /// 结束时间 YYYY-MM-DD 或 Unix 秒（翻页时按提示加）
+        /// 结束时间（含）：写法同 --since，只写日期算到当天结束；翻页时按提示加
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
@@ -70,10 +70,10 @@ enum Commands {
         /// 结果数量
         #[arg(short = 'n', long, default_value = "20", value_parser = at_least_one)]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间：YYYY-MM-DD、YYYY-MM-DD HH:MM 或 Unix 秒
         #[arg(long, value_parser = history::parse_time)]
         since: Option<i64>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间（含）：写法同 --since，只写日期算到当天结束
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
         #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
@@ -134,10 +134,10 @@ enum Commands {
         /// 限定公众号（名称模糊匹配）
         #[arg(long)]
         account: Option<String>,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间：YYYY-MM-DD、YYYY-MM-DD HH:MM 或 Unix 秒
         #[arg(long, value_parser = history::parse_time)]
         since: Option<i64>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间（含）：写法同 --since，只写日期算到当天结束
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
         /// 只看有未读的公众号，每个公众号取最新 1 篇
@@ -160,10 +160,10 @@ enum Commands {
         /// 显示数量
         #[arg(short = 'n', long, default_value = "20", value_parser = at_least_one)]
         limit: usize,
-        /// 起始时间 YYYY-MM-DD
+        /// 起始时间：YYYY-MM-DD、YYYY-MM-DD HH:MM 或 Unix 秒
         #[arg(long, value_parser = history::parse_time)]
         since: Option<i64>,
-        /// 结束时间 YYYY-MM-DD
+        /// 结束时间（含）：写法同 --since，只写日期算到当天结束
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
         /// 输出完整数据（JSON）
@@ -293,6 +293,9 @@ mod tests {
         let cli = Cli::try_parse_from(["wx", "history", "--until", "2026-01-02", "--until", "1700000000"]).unwrap();
         let super::Commands::History { until, .. } = cli.command else { panic!("expected History") };
         assert_eq!(until, Some(1_700_000_000));
+        let cli = Cli::try_parse_from(["wx", "history", "--since", "1700000000"]).unwrap();
+        let super::Commands::History { since, .. } = cli.command else { panic!("expected History") };
+        assert_eq!(since, Some(1_700_000_000));
         let Err(err) = Cli::try_parse_from(["wx", "favorites", "--type", "music"]) else {
             panic!("unknown favorite type should fail");
         };
