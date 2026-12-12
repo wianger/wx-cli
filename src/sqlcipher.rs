@@ -1,7 +1,7 @@
-//! 用 SQLCipher 在线打开微信加密数据库（无需 full_decrypt）。
+//! 用 SQLCipher 只读打开微信的加密数据库，不在磁盘上留解密副本。
 //!
-//! 密钥来自 all_keys.json 的 32-byte raw page key（init 用第一页的 HMAC 校验过）。
-//! keyspec 使用 SQLCipher raw-key 语法：`x'<64hex>'`（跳过 PBKDF2）。
+//! 密钥是 32 字节的 raw key，用 SQLCipher 的 `x'<64hex>'` 写法（跳过 PBKDF2）。
+//! 打开后读一次表结构：密钥不对就是这一步报错，wx init 也靠它判断候选密钥对不对。
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
@@ -24,6 +24,8 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     )
     .with_context(|| format!("打开加密 DB 失败: {}", path.display()))?;
 
+    // 密钥不对时 SQLCipher 默认会往错误输出打日志；wx init 要逐个试候选密钥，关掉
+    let _ = conn.execute_batch("PRAGMA cipher_log_level = NONE");
     // 原始密钥 x'<hex>'（跳过 PBKDF2）；salt 由 SQLCipher 从文件头读取。上面已确认全是 hex，拼进来是安全的
     conn.pragma_update(None, "key", format!("x'{}'", key_hex.to_lowercase()))?;
     // 密钥不对时第一次读才会报错

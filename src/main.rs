@@ -2,7 +2,7 @@
 compile_error!("wx 只支持 Windows");
 
 mod config;
-mod crypto;
+mod sqlcipher;
 mod scanner;
 mod data;
 mod cli;

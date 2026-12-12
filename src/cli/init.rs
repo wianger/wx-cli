@@ -138,11 +138,7 @@ fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
 fn load_existing_entries(keys_path: &Path, db_dir: &Path) -> Result<Vec<KeyEntry>> {
     let mut out = Vec::new();
     for (db_name, enc_key) in config::load_keys(keys_path)? {
-        let db_path = db_dir.join(&db_name);
-        let Some(key) = scanner::decode_key_hex(&enc_key) else {
-            continue;
-        };
-        if db_path.exists() && crate::crypto::validate_raw_key_for_db(&db_path, &key) {
+        if crate::sqlcipher::open_encrypted_readonly(&db_dir.join(&db_name), &enc_key).is_ok() {
             out.push(KeyEntry { db_name, enc_key });
         }
     }

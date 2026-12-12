@@ -27,9 +27,6 @@ rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"]
 
 # 加密
 aes = "0.9"
-hmac = "0.13"
-sha2 = "0.11"
-pbkdf2 = { version = "0.13", features = ["hmac"] }
 
 # 解压
 zstd = "0.14"

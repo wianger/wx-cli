@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::crypto::sqlcipher;
+use crate::sqlcipher;
 
 /// 微信的加密数据库：每次查询都用 SQLCipher 只读打开原文件，不在磁盘上留解密副本。
 pub struct Db {

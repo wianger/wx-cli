@@ -53,10 +53,8 @@ pub(crate) fn match_raw_keys(
             if !seen_keys.insert(key_hex.as_str()) {
                 continue;
             }
-            let Some(key) = decode_key_hex(key_hex) else {
-                continue;
-            };
-            if crate::crypto::validate_raw_key_for_db(&db_path, &key) {
+            // 能用这个密钥打开、读得出表结构，就是对的
+            if crate::sqlcipher::open_encrypted_readonly(&db_path, key_hex).is_ok() {
                 entries.push(KeyEntry { db_name: db_name.clone(), enc_key: key_hex.clone() });
                 break;
             }
@@ -153,18 +151,6 @@ pub fn format_db_size(bytes: u64) -> String {
     } else {
         format!("{bytes}B")
     }
-}
-
-pub(crate) fn decode_key_hex(value: &str) -> Option<[u8; 32]> {
-    if value.len() != 64 {
-        return None;
-    }
-    let mut key = [0u8; 32];
-    for (index, chunk) in value.as_bytes().chunks_exact(2).enumerate() {
-        let pair = std::str::from_utf8(chunk).ok()?;
-        key[index] = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(key)
 }
 
 /// Windows `PAGE_*` base protect（不含 modifier），与 WinNT.h 一致。
@@ -327,14 +313,6 @@ mod tests {
         let want = [("11".repeat(16), "root.db"), ("22".repeat(16), "sub/nested.db")];
         let want: Vec<(String, String)> = want.into_iter().map(|(s, n)| (s, n.to_string())).collect();
         assert_eq!(salts, want);
-    }
-
-    #[test]
-    fn test_decode_key_hex() {
-        let key = decode_key_hex(&"ab".repeat(32)).unwrap();
-        assert_eq!(key, [0xabu8; 32]);
-        assert!(decode_key_hex("not-a-key").is_none());
-        assert!(decode_key_hex(&"gg".repeat(32)).is_none());
     }
 
     #[test]
