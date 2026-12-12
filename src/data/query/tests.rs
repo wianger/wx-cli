@@ -144,6 +144,21 @@ fn truncated_messages_are_returned_later() {
     assert!(f.check(&mut progress, 2).is_empty());
 }
 
+/// 截断时遇到迟到的消息（编号大、时间早）也不能重复给。
+#[test]
+fn truncation_with_late_message_does_not_repeat() {
+    let f = Fixture::new("late-limit");
+    let t = jiff::Timestamp::now().as_second() - 1000;
+    f.add("a", t, "a1");
+    let mut progress = None;
+    assert_eq!(f.check(&mut progress, 10), ["a1"]);
+    f.add("a", t + 100, "newer");
+    f.add("a", t + 50, "late");
+    // 只要 1 条时，时间最早的 late 编号更大，newer 也要一起给，下次不再重复
+    assert_eq!(f.check(&mut progress, 1), ["late", "newer"]);
+    assert!(f.check(&mut progress, 10).is_empty());
+}
+
 /// 按游标往前翻页要不重不漏，同一秒的消息保持原来的顺序。
 #[test]
 fn history_pages_cover_every_message_once() {

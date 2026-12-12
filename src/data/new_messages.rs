@@ -136,13 +136,27 @@ pub fn new_messages(
         found.extend(rows);
     }
 
-    found.sort_by(|a, b| {
+    let by_time = |a: &Found, b: &Found| {
         let key = |f: &Found| f.message["timestamp"].as_i64();
         key(a).cmp(&key(b)).then_with(|| (&a.table, a.local_id).cmp(&(&b.table, b.local_id)))
-    });
-    let truncated = found.len() > limit;
+    };
+    found.sort_by(by_time);
+    let rest = found.split_off(limit.min(found.len()));
+    // 迟到的消息编号大、时间早。同一张表里编号比这次显示的更小的也一起显示，
+    // 否则进度退回去以后，下次会把这次已经显示过的再给一遍
+    let mut shown: HashMap<(&str, &str), i64> = HashMap::new();
+    for f in &found {
+        let max = shown.entry((&f.shard, &f.table)).or_insert(f.local_id);
+        *max = (*max).max(f.local_id);
+    }
+    let (more, rest): (Vec<_>, Vec<_>) = rest
+        .into_iter()
+        .partition(|r| shown.get(&(r.shard.as_str(), r.table.as_str())).is_some_and(|&max| r.local_id < max));
+    found.extend(more);
+    found.sort_by(by_time);
+    let truncated = !rest.is_empty();
     // 这次放不下的：把那张表的进度退回去，下次再返回
-    for rest in found.drain(limit.min(found.len())..) {
+    for rest in rest {
         if let Some(seen) = next.seen.get_mut(&rest.shard).and_then(|s| s.get_mut(&rest.table)) {
             *seen = (*seen).min(rest.local_id - 1);
         }
