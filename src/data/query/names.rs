@@ -15,7 +15,7 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
     if username.contains("@chatroom") {
         return "group";
     }
-    if username == "brandsessionholder" || username == "@placeholder_foldgroup" {
+    if matches!(username, "brandsessionholder" | "brandservicesessionholder" | "@placeholder_foldgroup") {
         return "folded";
     }
     if names.is_verified(username) {
@@ -155,7 +155,7 @@ pub fn load_names(db: &Db) -> Result<Names> {
 ///
 /// 只返回真实联系人（`chat_type_of == "private"`）。`names.map` 是从 `contact` 表
 /// 全量加载的，里面同时包含群（`@chatroom`）、公众号（`gh_*` / `biz_*` / verify_flag != 0）、
-/// 折叠入口（`brandsessionholder` / `@placeholder_foldgroup`）以及微信内部 `@xxx` 系统账号。
+/// 折叠入口（`brandsessionholder` / `brandservicesessionholder` / `@placeholder_foldgroup`）以及微信内部 `@xxx` 系统账号。
 /// 这些都不应该出现在 `wx contacts` 输出里，统一走 `chat_type_of` 这条同样的真相判定。
 pub fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Result<Value> {
     let mut contacts: Vec<Value> = names
