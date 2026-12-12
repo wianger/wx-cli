@@ -226,7 +226,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             };
         }
         Commands::Sessions { limit, unread, filter, json } => {
-            (data::run(Some(MESSAGE_SHARD), |db, names| q::q_sessions(db, names, limit, unread, &filter))?, json)
+            (data::run(None, |db, names| q::q_sessions(db, names, limit, unread, &filter))?, json)
         }
         Commands::Search { keyword, chats, limit, since, until, msg_type, json } => {
             let chats = (!chats.is_empty()).then_some(chats);

@@ -38,7 +38,7 @@ npx skills add wianger/wx-cli -g
 
 - **零依赖安装** — 单一可执行文件，双击安装器装完；只有导出微信 wxgf 格式的图片时需要另装 ffmpeg
 - **直接读加密库** — 每条命令用 SQLCipher 只读打开微信的加密数据库，不在磁盘上留解密副本，也没有后台进程
-- **AI 友好** — `history` / `search` / `sessions` / `new-messages` / `members` / `sns` / `biz-articles` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `sns` / `new-messages` / `favorites` / `biz-articles` 被 `-n` 截断时带 `"truncated": true`
+- **AI 友好** — `history` / `search` / `new-messages` / `members` / `sns` / `biz-articles` 数据可能不完整时，结果里会带 `warning`；`search` / `contacts` / `sessions` / `sns` / `new-messages` / `favorites` / `biz-articles` 被 `-n` 截断时带 `"truncated": true`
 - **完全本地** — 数据不出本机，实时解密，无需全量预解密
 
 ---
