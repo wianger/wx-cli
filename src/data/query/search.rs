@@ -160,7 +160,7 @@ pub fn q_search(
             }
             Ok(None) => {}
             Err(e) => {
-                eprintln!("[search] FTS 路径失败，回退全库扫描: {:#}", e);
+                eprintln!("[wx] 读全文索引失败，改为逐个聊天查找（会慢一些）: {:#}", e);
             }
         }
     }

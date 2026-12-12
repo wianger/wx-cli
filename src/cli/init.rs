@@ -12,20 +12,20 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
         return;
     }
     let critical = missing.iter().filter(|m| scanner::is_critical_missing_db(&m.rel)).count();
-    println!(
+    eprintln!(
         "[wx] 警告：仍有 {} 个加密 DB 没有密钥（其中 {} 个影响聊天完整性）：",
         missing.len(),
         critical
     );
     for m in missing.iter().take(12) {
         let tag = if scanner::is_critical_missing_db(&m.rel) { " [关键]" } else { "" };
-        println!("  - {} ({}){}", m.rel, scanner::format_db_size(m.size), tag);
+        eprintln!("  - {} ({}){}", m.rel, scanner::format_db_size(m.size), tag);
     }
     if missing.len() > 12 {
-        println!("  … 另有 {} 个", missing.len() - 12);
+        eprintln!("  … 另有 {} 个", missing.len() - 12);
     }
     if critical > 0 {
-        println!(
+        eprintln!(
             "补齐关键分片：先在微信里打开相关聊天、往上翻一翻历史，再运行 wx init"
         );
     }
@@ -42,20 +42,20 @@ pub fn cmd_init() -> Result<()> {
 
     // Step 1: 解析 db_dir —— 已有有效配置时优先沿用，避免多账号下 auto-detect 切错库。
     let db_dir = resolve_db_dir(configured.map(PathBuf::from))?;
-    println!("数据目录: {}", db_dir.display());
+    eprintln!("数据目录: {}", db_dir.display());
 
     // 读取已有密钥（仍有效的保留，这次没扫到也不会丢）
     let keys_file_path = config::keys_path();
     let existing_entries = load_existing_entries(&keys_file_path, &db_dir).unwrap_or_default();
     if !existing_entries.is_empty() {
-        println!(
+        eprintln!(
             "已有 {} 个仍可解密的密钥，将与新扫描结果合并",
             existing_entries.len()
         );
     }
 
     // Step 2: 扫描密钥
-    println!("扫描加密密钥…");
+    eprintln!("扫描加密密钥…");
     let scanned = scanner::scan_keys(&db_dir)?;
     // 这次没扫到、但原来仍有效的密钥保留
     let entries = scanner::merge_key_entries(&scanned, &existing_entries);
@@ -129,7 +129,7 @@ fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
             return Ok(p);
         }
     }
-    println!("检测微信数据目录...");
+    eprintln!("检测微信数据目录...");
     config::auto_detect_db_dir()
         .context("未能自动检测到微信数据目录\n请手动编辑 config.json 中的 db_dir 字段")
 }
