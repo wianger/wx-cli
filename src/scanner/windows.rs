@@ -7,15 +7,13 @@
 /// - ReadProcessMemory: 读取内存内容
 use anyhow::{bail, Result};
 use std::path::Path;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows::Win32::System::Diagnostics::ToolHelp::{
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Memory::{
-    VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT,
-};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
+use windows_sys::Win32::System::Memory::{VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 
 use super::{
     collect_db_salts, is_writable_readable_page, match_raw_keys, scan_key_patterns, KeyEntry,
@@ -29,23 +27,21 @@ pub(crate) fn find_wechat_pids() -> Vec<u32> {
     let mut pids = Vec::new();
     // SAFETY: 标准的进程快照遍历
     unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
             return pids;
-        };
-        let mut entry = PROCESSENTRY32 {
-            dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32,
-            ..Default::default()
-        };
+        }
+        let mut entry: PROCESSENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32>() as u32;
         let mut next = Process32First(snap, &mut entry);
-        while next.is_ok() {
-            let name =
-                std::ffi::CStr::from_ptr(entry.szExeFile.as_ptr() as *const i8).to_string_lossy();
+        while next != 0 {
+            let name = std::ffi::CStr::from_ptr(entry.szExeFile.as_ptr().cast()).to_string_lossy();
             if name.eq_ignore_ascii_case("Weixin.exe") {
                 pids.push(entry.th32ProcessID);
             }
             next = Process32Next(snap, &mut entry);
         }
-        let _ = CloseHandle(snap);
+        CloseHandle(snap);
     }
     pids
 }
@@ -61,16 +57,13 @@ pub(crate) fn scan_wechat_processes<T>(
     let mut opened = false;
     for pid in pids {
         // SAFETY: 只请求读取权限，用完即关闭
-        let process =
-            unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid) };
-        let Ok(process) = process else {
+        let process = unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
+        if process.is_null() {
             continue;
-        };
+        }
         opened = true;
         let found = scan(process);
-        unsafe {
-            let _ = CloseHandle(process);
-        }
+        unsafe { CloseHandle(process) };
         if found.is_some() {
             return Ok(found);
         }
@@ -122,12 +115,12 @@ pub(crate) fn scan_readable_memory<T>(
 ) -> Option<T> {
     let mut addr = 0usize;
     loop {
-        let mut mbi = MEMORY_BASIC_INFORMATION::default();
-        // SAFETY: VirtualQueryEx 枚举进程内存区域
+        // SAFETY: VirtualQueryEx 枚举进程内存区域，结果写进 mbi
+        let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         let ret = unsafe {
             VirtualQueryEx(
                 process,
-                Some(addr as *const _),
+                addr as *const _,
                 &mut mbi,
                 std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
             )
@@ -136,7 +129,7 @@ pub(crate) fn scan_readable_memory<T>(
             return None;
         }
         let (base, size) = (mbi.BaseAddress as usize, mbi.RegionSize);
-        let protect = mbi.Protect.0;
+        let protect = mbi.Protect;
         if mbi.State == MEM_COMMIT && is_writable_readable_page(protect) && accept(protect, size) {
             let mut offset = 0usize;
             while offset < size {
@@ -148,11 +141,10 @@ pub(crate) fn scan_readable_memory<T>(
                     ReadProcessMemory(
                         process,
                         (base + offset) as *const _,
-                        buf.as_mut_ptr() as *mut _,
+                        buf.as_mut_ptr().cast(),
                         chunk_size,
-                        Some(&mut bytes_read),
-                    )
-                    .is_ok()
+                        &mut bytes_read,
+                    ) != 0
                 };
                 if ok && bytes_read > 0 {
                     buf.truncate(bytes_read);

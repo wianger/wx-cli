@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
+use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
 
 /// 缺密钥时让用户运行的命令
 pub const RECOMMENDED_KEY_EXTRACT: &str = "wx init --force";
@@ -145,18 +145,23 @@ fn resolve_windows_data_root(content: &str) -> Option<PathBuf> {
 }
 
 /// 用户目录、文档目录等（会跟着用户在系统里改过的位置走）
-fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
-    // SAFETY: 成功时返回的字符串由调用方用 CoTaskMemFree 释放
+    // SAFETY: 成功时返回以 0 结尾的宽字符串，由调用方用 CoTaskMemFree 释放
     unsafe {
-        let pwstr = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
-        let path = PathBuf::from(OsString::from_wide(pwstr.as_wide()));
-        CoTaskMemFree(Some(pwstr.0 as *const _));
-        (!path.as_os_str().is_empty()).then_some(path)
+        let mut pwstr = std::ptr::null_mut();
+        let ok = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as _, std::ptr::null_mut(), &mut pwstr) >= 0;
+        if pwstr.is_null() {
+            return None;
+        }
+        let len = (0..).take_while(|&i| *pwstr.add(i) != 0).count();
+        let path = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(pwstr, len)));
+        CoTaskMemFree(pwstr.cast());
+        (ok && !path.as_os_str().is_empty()).then_some(path)
     }
 }
 

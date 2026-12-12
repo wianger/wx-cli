@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Memory::PAGE_GUARD;
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::Memory::PAGE_GUARD;
 
 use crate::attachment::decoder::{detect_image_format, v2::V2_MAGIC};
 use crate::config;
@@ -85,7 +85,7 @@ fn save_key(wxid: &str, key: ImageKeyMaterial) -> Result<()> {
 fn scan_memory_for_key(process: HANDLE, templates: &[[u8; 16]]) -> Option<[u8; 16]> {
     let mut seen = HashSet::<[u8; 16]>::new();
     // 候选串最长 32 字节；跳过保护页和过大的区域
-    let accept = |protect: u32, size: usize| protect & PAGE_GUARD.0 == 0 && size <= MAX_REGION_SIZE;
+    let accept = |protect: u32, size: usize| protect & PAGE_GUARD == 0 && size <= MAX_REGION_SIZE;
     scan_readable_memory(process, 31, accept, |buf| scan_candidate_buffer(buf, templates, &mut seen))
 }
 
