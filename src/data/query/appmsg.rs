@@ -227,7 +227,6 @@ pub(crate) fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> 
 
 pub(crate) fn quote_refermsg_type_label(t: &str) -> Option<&'static str> {
     match t {
-        "1" => None,
         "3" => Some("[图片]"),
         "34" => Some("[语音]"),
         "43" => Some("[视频]"),
@@ -269,13 +268,6 @@ fn format_decimal_unit(value: f64, unit: &str) -> String {
         s.truncate(s.len() - 2);
     }
     format!("{} {}", s, unit)
-}
-
-pub(crate) fn appmsg_url_for_message(local_type: i64, content: &str) -> Option<String> {
-    if type_code(local_type) != 49 {
-        return None;
-    }
-    extract_appmsg_url(content)
 }
 
 /// 从 appmsg XML 中提取链接 URL（<url>）

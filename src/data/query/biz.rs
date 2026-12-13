@@ -103,14 +103,10 @@ pub fn q_biz_articles(
     // 作为合集过滤（与 --account 取交集），后续结果按 account_username 去重取顶 1 篇。
     let unread_usernames: Option<std::collections::HashSet<String>> = if unread {
         let conn = db.open_required(SESSION_DB)?;
-        let unread_rows: Vec<String> = {
-            let mut stmt =
-                conn.prepare("SELECT username FROM SessionTable WHERE unread_count > 0")?;
-            let rows = stmt
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+        let mut stmt = conn.prepare("SELECT username FROM SessionTable WHERE unread_count > 0")?;
+        let unread_rows: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         // 仅保留公众号类型的未读会话
         let set: std::collections::HashSet<String> = unread_rows
             .into_iter()
@@ -138,56 +134,52 @@ pub fn q_biz_articles(
         .collect();
 
     // 查询每个号的推送
-    let rows: Vec<(String, i64, i64, Vec<u8>)> = {
-        let mut all_rows: Vec<(String, i64, i64, Vec<u8>)> = Vec::new();
+    let mut rows: Vec<(String, i64, i64, Vec<u8>)> = Vec::new();
+    for conn in biz_conns {
+        let mut stmt = conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'",
+        )?;
+        let table_names = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        for conn in biz_conns {
-            let mut stmt = conn.prepare(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'",
-            )?;
-            let table_names = stmt
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+        for tname in &table_names {
+            if !is_msg_table(tname) {
+                continue;
+            }
+            let Some(username) = targets.get(&tname[4..]) else {
+                continue;
+            };
 
-            for tname in &table_names {
-                if !is_msg_table(tname) {
-                    continue;
-                }
-                let Some(username) = targets.get(&tname[4..]) else {
-                    continue;
-                };
+            // 类型 49 是 appmsg（公众号文章）；收到的时间不会早于发布时间，先用它缩小范围
+            let mut filter = Filter::default();
+            filter.msg_type(49);
+            filter.and("create_time >= ?", since);
 
-                // 类型 49 是 appmsg（公众号文章）；收到的时间不会早于发布时间，先用它缩小范围
-                let mut filter = Filter::default();
-                filter.msg_type(49);
-                filter.and("create_time >= ?", since);
+            // 不限时间时只看每个号最近的 limit 条推送：每条至少一篇，够取最新的 limit 篇
+            // （发布时间一般和收到时间同序；只有晚收到的推送里夹着更早发布的旧文时才会有出入）
+            let sql = format!(
+                "SELECT create_time, WCDB_CT_message_content, message_content \
+                 FROM [{}] {} ORDER BY create_time DESC{}",
+                tname,
+                filter.sql(),
+                if since.is_none() && until.is_none() { format!(" LIMIT {limit}") } else { String::new() }
+            );
 
-                // 不限时间时只看每个号最近的 limit 条推送：每条至少一篇，够取最新的 limit 篇
-                // （发布时间一般和收到时间同序；只有晚收到的推送里夹着更早发布的旧文时才会有出入）
-                let sql = format!(
-                    "SELECT create_time, WCDB_CT_message_content, message_content \
-                     FROM [{}] {} ORDER BY create_time DESC{}",
-                    tname,
-                    filter.sql(),
-                    if since.is_none() && until.is_none() { format!(" LIMIT {limit}") } else { String::new() }
-                );
-
-                let mut inner_stmt = conn.prepare(&sql)?;
-                let msg_rows = inner_stmt.query_map(filter.params(&[]).as_slice(), |row| {
-                    Ok((
-                        username.clone(),
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1).unwrap_or(0),
-                        get_content_bytes(row, 2),
-                    ))
-                })?;
-                for row in msg_rows {
-                    all_rows.push(row?);
-                }
+            let mut inner_stmt = conn.prepare(&sql)?;
+            let msg_rows = inner_stmt.query_map(filter.params(&[]).as_slice(), |row| {
+                Ok((
+                    username.clone(),
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1).unwrap_or(0),
+                    get_content_bytes(row, 2),
+                ))
+            })?;
+            for row in msg_rows {
+                rows.push(row?);
             }
         }
-        all_rows
-    };
+    }
 
     // 4. 解压并解析 XML
     let mut articles: Vec<BizArticle> = Vec::new();

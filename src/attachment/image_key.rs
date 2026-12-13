@@ -92,18 +92,14 @@ fn scan_candidate_buffer(
     templates: &[[u8; 16]],
     seen: &mut HashSet<[u8; 16]>,
 ) -> Option<[u8; 16]> {
-    for candidate in ascii_alnum_candidates(buf, 32) {
-        let mut key = [0u8; 16];
-        key.copy_from_slice(&candidate[..16]);
-        if seen.insert(key) && verify_aes_key(&key, templates) {
-            return Some(key);
-        }
-    }
-    for candidate in ascii_alnum_candidates(buf, 16) {
-        let mut key = [0u8; 16];
-        key.copy_from_slice(candidate);
-        if seen.insert(key) && verify_aes_key(&key, templates) {
-            return Some(key);
+    // 32 字节的串先试，取前 16 字节
+    for len in [32, 16] {
+        for candidate in ascii_alnum_candidates(buf, len) {
+            let mut key = [0u8; 16];
+            key.copy_from_slice(&candidate[..16]);
+            if seen.insert(key) && verify_aes_key(&key, templates) {
+                return Some(key);
+            }
         }
     }
     None
@@ -160,17 +156,11 @@ fn read_last(path: &Path) -> Option<u8> {
 }
 
 fn verify_aes_key(aes_key: &[u8; 16], templates: &[[u8; 16]]) -> bool {
-    !templates.is_empty()
-        && templates
-            .iter()
-            .all(|template| decrypt_template_block(aes_key, template).is_some())
+    templates.iter().all(|template| decrypt_template_block(aes_key, template))
 }
 
 /// 前后都不是字母数字、正好 `len` 个字母数字的串（16 或 32）
 fn ascii_alnum_candidates<'a>(buf: &'a [u8], len: usize) -> Vec<&'a [u8]> {
-    if !matches!(len, 16 | 32) {
-        return Vec::new();
-    }
     buf.split(|b| !b.is_ascii_alphanumeric())
         .filter(|run| run.len() == len)
         .collect()
@@ -210,15 +200,14 @@ fn visit_files(dir: &Path, f: &mut impl FnMut(&Path) -> bool) -> bool {
     paths.into_iter().any(|path| if path.is_dir() { visit_files(&path, f) } else { f(&path) })
 }
 
-fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> Option<&'static str> {
+fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> bool {
     use aes::cipher::{BlockCipherDecrypt, KeyInit};
 
     let cipher = aes::Aes128::new(aes_key.into());
     let mut block = aes::Block::from(*ciphertext);
     cipher.decrypt_block(&mut block);
     let block: [u8; 16] = block.into();
-    let format = detect_image_format(&block);
-    (format != "bin").then_some(format)
+    detect_image_format(&block) != "bin"
 }
 
 #[cfg(test)]

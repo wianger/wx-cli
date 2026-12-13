@@ -68,13 +68,10 @@ pub fn new_messages(
             }
             continue;
         };
-        let (conn, current) = {
-            let current = conn
-                .prepare("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'Msg_%'")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<HashMap<String, i64>>>()?;
-            (conn, current)
-        };
+        let current = conn
+            .prepare("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'Msg_%'")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<String, i64>>>()?;
         let seen = old.seen.get(shard);
         let tables: Vec<(String, String, i64)> = current
             .iter()
@@ -101,55 +98,50 @@ pub fn new_messages(
     // 有聊天一次没取完
     let mut cut = false;
     for (shard, conn, tables) in changed {
-        let rows = {
-            let id2u = load_id2u(&conn);
-            let empty = HashMap::new();
-            let mut found = Vec::new();
-            for (table, uname, last) in tables {
-                let chat_type = chat_type_of(&uname, &names);
-                let chat = ChatContext {
-                    username: &uname,
-                    is_group: chat_type == "group",
-                    id2u: &id2u,
-                    names: &names,
-                    group_nicknames: nicknames.get(&uname).unwrap_or(&empty),
-                };
-                // 多取一条，才知道有没有取完
-                let sql = format!(
-                    "SELECT local_id, local_type, create_time, real_sender_id,
+        let id2u = load_id2u(&conn);
+        let empty = HashMap::new();
+        for (table, uname, last) in tables {
+            let chat_type = chat_type_of(&uname, &names);
+            let chat = ChatContext {
+                username: &uname,
+                is_group: chat_type == "group",
+                id2u: &id2u,
+                names: &names,
+                group_nicknames: nicknames.get(&uname).unwrap_or(&empty),
+            };
+            // 多取一条，才知道有没有取完
+            let sql = format!(
+                "SELECT local_id, local_type, create_time, real_sender_id,
                             message_content, WCDB_CT_message_content
                      FROM [{table}] WHERE local_id > ? AND create_time > ?
                      ORDER BY local_id LIMIT ?"
-                );
-                let mut stmt = conn.prepare(&sql)?;
-                let rows = stmt.query_map((last, since, limit as i64 + 1), read_message)?;
-                let (mut count, mut fetched) = (0, last);
-                for row in rows {
-                    let row = row?;
-                    count += 1;
-                    fetched = row.local_id;
-                    let mut message = chat.message(&row);
-                    message["chat"] = json!(names.display(&uname));
-                    message["username"] = json!(uname);
-                    message["chat_type"] = json!(chat_type);
-                    found.push(Found {
-                        shard: shard.clone(),
-                        table: table.clone(),
-                        local_id: row.local_id,
-                        message,
-                    });
-                }
-                // 取满了说明后面还有：进度只记到取到的这条，剩下的下次再取
-                if count > limit {
-                    cut = true;
-                    if let Some(seen) = next.seen.get_mut(&shard).and_then(|s| s.get_mut(&table)) {
-                        *seen = (*seen).min(fetched);
-                    }
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map((last, since, limit as i64 + 1), read_message)?;
+            let (mut count, mut fetched) = (0, last);
+            for row in rows {
+                let row = row?;
+                count += 1;
+                fetched = row.local_id;
+                let mut message = chat.message(&row);
+                message["chat"] = json!(names.display(&uname));
+                message["username"] = json!(uname);
+                message["chat_type"] = json!(chat_type);
+                found.push(Found {
+                    shard: shard.clone(),
+                    table: table.clone(),
+                    local_id: row.local_id,
+                    message,
+                });
+            }
+            // 取满了说明后面还有：进度只记到取到的这条，剩下的下次再取
+            if count > limit {
+                cut = true;
+                if let Some(seen) = next.seen.get_mut(&shard).and_then(|s| s.get_mut(&table)) {
+                    *seen = (*seen).min(fetched);
                 }
             }
-            found
-        };
-        found.extend(rows);
+        }
     }
 
     let by_time = |a: &Found, b: &Found| {

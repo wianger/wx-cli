@@ -125,15 +125,14 @@ pub(crate) const SAME_SECOND_MAX: usize = 100;
 
 /// 前 `n` 条消息的结尾位置，延伸到同一秒的消息取完为止。
 ///
-/// 翻页游标只精确到秒，同一秒的消息拆到两页会漏掉后一半。
+/// 翻页游标只精确到秒，同一秒的消息拆到两页会漏掉后一半。`n` 至少是 1（-n 由 clap 检查）。
 pub(crate) fn whole_seconds_end(msgs: &[Value], n: usize) -> usize {
-    if n == 0 || n >= msgs.len() {
-        return n.min(msgs.len());
+    if n >= msgs.len() {
+        return msgs.len();
     }
     let last = &msgs[n - 1]["timestamp"];
     n + msgs[n..].iter().take_while(|m| &m["timestamp"] == last).count()
 }
-
 
 fn timestamp(msg: &Value) -> i64 {
     msg["timestamp"].as_i64().unwrap_or(0)
@@ -150,8 +149,6 @@ pub(crate) fn history_of_all(
     until: Option<i64>,
     msg_type: Option<i64>,
 ) -> Result<Value> {
-    let needed = limit;
-
     // 时间范围内可能有消息的会话全部查，最近活跃的在前，便于早停
     let mut sessions = session_timestamps(db)?;
     sessions.retain(|(_, last)| since.map_or(true, |s| *last >= s));
@@ -179,18 +176,18 @@ pub(crate) fn history_of_all(
     }
     let empty = HashMap::new();
     let mut all: Vec<Value> = Vec::new();
-    let mut sessions_queried = 0usize;
+    // 早停时后面还有没查的会话
+    let mut sessions_left = false;
     // 某个聊天自己就有超过一页的消息；或者合起来超过一页、截掉了更早的
     let mut more_in_a_chat = false;
     let mut cut = false;
 
     for (idx, (uname, _)) in sessions.iter().enumerate() {
-        sessions_queried += 1;
         let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
         let chat_type = chat_type_of(uname, &names);
         let is_group = chat_type == "group";
         let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
-        // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 needed 条
+        // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 limit 条
         let mut msgs = Vec::new();
         for (conn, tables, id2u) in &shards {
             if tables.contains(&table) {
@@ -205,12 +202,12 @@ pub(crate) fn history_of_all(
                     since,
                     until,
                     msg_type,
-                    needed + SAME_SECOND_MAX,
+                    limit + SAME_SECOND_MAX,
                 )?);
             }
         }
         msgs.sort_by_key(|m| std::cmp::Reverse(timestamp(m)));
-        let end = whole_seconds_end(&msgs, needed);
+        let end = whole_seconds_end(&msgs, limit);
         more_in_a_chat |= end < msgs.len();
         msgs.truncate(end);
         for mut row in msgs {
@@ -222,16 +219,17 @@ pub(crate) fn history_of_all(
 
         // 只留这一页要的；已经够一页、而且后面的聊天最新一条都更早时就不用再查了
         all.sort_by_key(|m| std::cmp::Reverse(timestamp(m)));
-        let end = whole_seconds_end(&all, needed);
+        let end = whole_seconds_end(&all, limit);
         cut |= end < all.len();
         all.truncate(end);
         let remaining_max = sessions.get(idx + 1).map_or(0, |(_, last)| *last);
-        if all.len() >= needed && remaining_max < timestamp(&all[needed - 1]) {
+        if all.len() >= limit && remaining_max < timestamp(&all[limit - 1]) {
+            sessions_left = idx + 1 < sessions.len();
             break;
         }
     }
 
-    let has_more = cut || sessions_queried < sessions.len() || more_in_a_chat;
+    let has_more = cut || sessions_left || more_in_a_chat;
     all.reverse();
 
     let mut out = json!({
@@ -355,7 +353,6 @@ pub(crate) fn query_messages_conn(
     };
     Ok(rows.into_iter().map(|row| chat.message(&row)).collect())
 }
-
 
 #[cfg(test)]
 mod tests {

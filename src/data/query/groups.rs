@@ -36,7 +36,10 @@ pub(crate) fn load_group_nickname_map_from_conn(
     if !chat_username.contains("@chatroom") {
         return HashMap::new();
     }
-    let ext = load_group_ext_buffer(conn, chat_username);
+    let ext: Option<Vec<u8>> = conn
+        .query_row("SELECT ext_buffer FROM chat_room WHERE username = ?", [chat_username], |row| row.get(0))
+        .ok()
+        .flatten();
 
     let owned_targets = if targets.is_none() {
         group_members(conn, chat_username)
@@ -51,12 +54,6 @@ pub(crate) fn load_group_nickname_map_from_conn(
     ext.as_deref()
         .map(|buf| parse_group_nickname_map(buf, targets))
         .unwrap_or_default()
-}
-
-pub(crate) fn load_group_ext_buffer(conn: &Connection, chat_username: &str) -> Option<Vec<u8>> {
-    conn.query_row("SELECT ext_buffer FROM chat_room WHERE username = ?", [chat_username], |row| row.get(0))
-        .ok()
-        .flatten()
 }
 
 /// 群主和成员（username、昵称、备注），来自 contact.db 的 chat_room + chatroom_member；

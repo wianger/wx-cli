@@ -58,19 +58,9 @@ pub fn lookup_md5(
 /// 紧跟 32 字节 ASCII hex。
 pub fn extract_md5_from_packed_info(blob: &[u8]) -> Option<String> {
     const MARKER: &[u8; 4] = &[0x12, 0x22, 0x0A, 0x20];
-    let start = find_subslice(blob, MARKER)? + MARKER.len();
+    let start = blob.windows(MARKER.len()).position(|w| w == MARKER)? + MARKER.len();
     let hex = blob.get(start..start + 32)?;
     hex.iter().all(u8::is_ascii_hexdigit).then(|| String::from_utf8_lossy(hex).to_ascii_lowercase())
-}
-
-/// 简单的子串扫描（避免拉 memchr/memmem 依赖；blob 通常 < 1KB）
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|w| w == needle)
 }
 
 /// 在 `<attach_root>/<md5(chat)>/<YYYY-MM>/Img/<md5>[_t|_h].dat` 下找文件。
@@ -97,19 +87,11 @@ fn pick_best_in_img_dir(img_dir: &Path, file_md5: &str) -> Option<PathBuf> {
     if !img_dir.is_dir() {
         return None;
     }
-    let full = img_dir.join(format!("{}.dat", file_md5));
-    if full.is_file() {
-        return Some(full);
-    }
-    let hd = img_dir.join(format!("{}_h.dat", file_md5));
-    if hd.is_file() {
-        return Some(hd);
-    }
-    let thumb = img_dir.join(format!("{}_t.dat", file_md5));
-    if thumb.is_file() {
-        return Some(thumb);
-    }
-    None
+    // full > _h > _t
+    ["", "_h", "_t"]
+        .into_iter()
+        .map(|suffix| img_dir.join(format!("{file_md5}{suffix}.dat")))
+        .find(|path| path.is_file())
 }
 
 /// 消息所在的月份和前后各一个月（按日历月算，`YYYY-MM`）

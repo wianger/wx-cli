@@ -95,7 +95,6 @@ pub fn q_favorites(
         .take(limit + 1) // 多取一条，看还有没有
         .collect();
 
-
     let truncated = rows.len() > limit;
     let rows = &rows[..rows.len().min(limit)];
     Ok(json!({

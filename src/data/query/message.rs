@@ -72,8 +72,10 @@ impl ChatContext<'_> {
         if self.is_group && !sender_username.is_empty() {
             msg["sender_username"] = json!(sender_username);
         }
-        if let Some(url) = appmsg_url_for_message(raw.local_type, content) {
-            msg["url"] = json!(url);
+        if type_code(raw.local_type) == 49 {
+            if let Some(url) = extract_appmsg_url(content) {
+                msg["url"] = json!(url);
+            }
         }
         if appmsg_type_code(content) == Some(6) {
             // 之后由 files::locate 换成本地路径
@@ -150,14 +152,11 @@ pub(crate) fn sender_username(
     id2u: &HashMap<i64, String>,
 ) -> String {
     let sender_uname = id2u.get(&real_sender_id).cloned().unwrap_or_default();
-    if !is_group {
-        if !sender_uname.is_empty() && sender_uname != chat_username {
-            return sender_uname;
-        }
-        return String::new();
-    }
     if !sender_uname.is_empty() && sender_uname != chat_username {
         return sender_uname;
+    }
+    if !is_group {
+        return String::new();
     }
     split_group_prefix(content, "")
         .map(|(sender, _)| sender.to_string())
@@ -444,7 +443,6 @@ mod tests {
         assert_eq!(msg["type"], "appmsg");
         assert_eq!(msg["appmsg_type"], 6);
     }
-
 
     #[test]
     fn only_the_sender_line_is_removed() {

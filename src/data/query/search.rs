@@ -18,7 +18,7 @@ pub(crate) fn search_via_fts(
         return Ok(None);
     };
 
-    let (mut results, truncated) = {
+    let (results, truncated) = {
         let mut id2name: HashMap<i64, String> = HashMap::new();
         {
             let mut stmt = conn.prepare("SELECT rowid, username FROM name2id")?;
@@ -77,23 +77,16 @@ pub(crate) fn search_via_fts(
                 .cloned()
                 .unwrap_or_else(|| format!("session:{}", session_id));
             let sender_u = id2name.get(&sender_id).cloned().unwrap_or_default();
-            let display = names.map
-                .get(&talker)
-                .cloned()
-                .unwrap_or_else(|| talker.clone());
-            let sender_display = if sender_u.is_empty() {
-                String::new()
-            } else {
-                names.map
-                    .get(&sender_u)
-                    .cloned()
-                    .unwrap_or_else(|| sender_u.clone())
-            };
+            let display = names.display(&talker);
+            let sender_display = if sender_u.is_empty() { String::new() } else { names.display(&sender_u) };
+            // 和逐个分片扫描的结果一样带上会话类型
+            let chat_type = chat_type_of(&talker, names);
             let mut row = json!({
                 "timestamp": ts,
                 "time": fmt_time(ts, "%Y-%m-%d %H:%M"),
                 "chat": display,
                 "username": talker,
+                "chat_type": chat_type,
                 "sender": sender_display,
                 "is_self": (!names.me.is_empty() && !sender_u.is_empty()).then(|| sender_u == names.me),
                 "content": snippet,
@@ -105,11 +98,6 @@ pub(crate) fn search_via_fts(
         }
         (out, truncated)
     };
-    // 和逐个分片扫描的结果一样带上会话类型
-    for row in &mut results {
-        let chat_type = chat_type_of(row["username"].as_str().unwrap_or_default(), names);
-        row["chat_type"] = json!(chat_type);
-    }
 
     Ok(Some(json!({
         "keyword": keyword,

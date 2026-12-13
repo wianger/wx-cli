@@ -33,8 +33,8 @@ fn local_timestamp(time: DateTime) -> Result<i64> {
     Ok(time.to_zoned_datetime(TimeZone::system())?.timestamp().as_second())
 }
 
-pub const APPMSG_LINK: i64 = (5 << 32) | 49;
-pub const APPMSG_FILE: i64 = (6 << 32) | 49;
+const APPMSG_LINK: i64 = (5 << 32) | 49;
+const APPMSG_FILE: i64 = (6 << 32) | 49;
 
 /// 将消息类型字符串转为 local_type 整数，未知类型返回 None
 pub fn parse_msg_type(s: &str) -> Option<i64> {

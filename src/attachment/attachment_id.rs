@@ -4,14 +4,14 @@ use anyhow::{Context, Result};
 use std::fmt;
 use std::str::FromStr;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum AttachmentKind {
     Image,
     Voice,
 }
 
 /// 同一个聊天里 local_id 会被微信复用，所以要连 create_time 一起才能确定一条消息。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AttachmentId {
     pub kind: AttachmentKind,
     pub local_id: i64,

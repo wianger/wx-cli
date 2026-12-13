@@ -47,8 +47,8 @@ pub struct Names {
     pub msg_db_keys: Vec<String>,
     /// 公众号推送 DB 的相对路径列表（message/biz_message_N.db）
     pub biz_msg_db_keys: Vec<String>,
-    /// username -> contact.verify_flag（0=真人，非 0 通常为公众号/服务号/认证账号）
-    pub verify_flags: HashMap<String, i64>,
+    /// contact.verify_flag 非 0 的 username（通常为公众号/服务号/认证账号）
+    pub verified: HashSet<String>,
     /// 通讯录里的好友和关注的公众号；联系人表的其余部分多是同群的陌生人
     pub friends: HashSet<String>,
 }
@@ -63,7 +63,7 @@ impl Names {
 
     /// 是否被微信官方标了认证/服务号 flag。未在 contact 表中的 username 返回 false。
     pub fn is_verified(&self, username: &str) -> bool {
-        self.verify_flags.get(username).copied().unwrap_or(0) != 0
+        self.verified.contains(username)
     }
 }
 
@@ -77,28 +77,24 @@ pub(crate) const ME: &str = "我";
 /// 读联系人（contact/contact.db）：显示名、消息分片、自己的 wxid 等
 pub fn load_names(db: &Db) -> Result<Names> {
     let mut map = HashMap::new();
-    let mut verify_flags: HashMap<String, i64> = HashMap::new();
+    let mut verified = HashSet::new();
     let mut friends = HashSet::new();
     let mut nicknames = HashMap::new();
     if let Some(conn) = db.open(CONTACT_DB)? {
-        let rows: Vec<(String, String, String, i64, i64)> =
-            {
-                let mut stmt = conn.prepare(
-                    "SELECT username, nick_name, remark, verify_flag, flag FROM contact",
-                )?;
-                let rows = stmt
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1).unwrap_or_default(),
-                            row.get::<_, String>(2).unwrap_or_default(),
-                            row.get::<_, i64>(3).unwrap_or(0),
-                            row.get::<_, i64>(4).unwrap_or(0),
-                        ))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
+        let mut stmt = conn.prepare(
+            "SELECT username, nick_name, remark, verify_flag, flag FROM contact",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1).unwrap_or_default(),
+                    row.get::<_, String>(2).unwrap_or_default(),
+                    row.get::<_, i64>(3).unwrap_or(0),
+                    row.get::<_, i64>(4).unwrap_or(0),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
         for (uname, nick, remark, vf, flag) in rows {
             let display = if !remark.is_empty() {
@@ -114,7 +110,12 @@ pub fn load_names(db: &Db) -> Result<Names> {
             if flag & 1 != 0 {
                 friends.insert(uname.clone());
             }
-            verify_flags.insert(uname.clone(), vf);
+            // 同一 username 有多行时和 map 一样以最后一行为准
+            if vf != 0 {
+                verified.insert(uname.clone());
+            } else {
+                verified.remove(&uname);
+            }
             map.insert(uname, display);
         }
     }
@@ -146,7 +147,7 @@ pub fn load_names(db: &Db) -> Result<Names> {
         md5_to_uname,
         msg_db_keys: Vec::new(),
         biz_msg_db_keys: Vec::new(),
-        verify_flags,
+        verified,
         friends,
     })
 }

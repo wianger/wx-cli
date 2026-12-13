@@ -26,7 +26,7 @@ pub struct KeyEntry {
 }
 
 /// 读取 DB 文件前 16 字节作为 salt（hex），如果是明文 SQLite 则返回 None
-pub fn read_db_salt(path: &Path) -> Option<String> {
+fn read_db_salt(path: &Path) -> Option<String> {
     let mut buf = [0u8; 16];
     let mut f = std::fs::File::open(path).ok()?;
     use std::io::Read;
@@ -47,7 +47,7 @@ pub fn collect_db_salts(db_dir: &Path) -> Vec<(String, String)> {
 
 /// 给每个数据库找出能打开它的候选密钥。内存里的密钥串带着 salt，
 /// salt 和数据库相同的先试，其余的也都试一遍。
-pub(crate) fn match_raw_keys(
+fn match_raw_keys(
     db_dir: &Path,
     raw_keys: &[(String, String)],
     db_salts: &[(String, String)],
@@ -92,7 +92,7 @@ fn is_writable_readable_page(protect: u32) -> bool {
 }
 
 /// `x'<64hex_key><32hex_salt>'` 模式的最大字节长度（含前后引号）。
-pub(crate) const MAX_PATTERN_BYTES: usize = 99; // x' + 96 hex + '
+const MAX_PATTERN_BYTES: usize = 99; // x' + 96 hex + '
 const HEX_PATTERN_LEN: usize = 96; // 64(key) + 32(salt)
 
 /// 微信 4.x 在内存里存的 `x'<64hex_key><32hex_salt>'`（99 字节）用这个 32 字节
@@ -123,19 +123,9 @@ fn decode_xhex_pattern(window: &[u8]) -> Option<(String, String)> {
     Some((key_hex, salt_hex))
 }
 
-fn push_unique_key_pattern(results: &mut Vec<(String, String)>, (key_hex, salt_hex): (String, String)) {
-    if !results.iter().any(|(k, s)| k == &key_hex && s == &salt_hex) {
-        results.push((key_hex, salt_hex));
-    }
-}
-
 /// 在缓冲区中搜索异或过的 `x'<key><salt>'`，结果是 (key_hex, salt_hex)。
-pub(crate) fn scan_key_patterns(buf: &[u8], results: &mut Vec<(String, String)>) {
+fn scan_key_patterns(buf: &[u8], results: &mut Vec<(String, String)>) {
     let total = MAX_PATTERN_BYTES;
-    if buf.len() < total {
-        return;
-    }
-
     let mut i = 0;
     while i + total <= buf.len() {
         let end = i + total;
@@ -145,8 +135,10 @@ pub(crate) fn scan_key_patterns(buf: &[u8], results: &mut Vec<(String, String)>)
             None
         };
 
-        if let Some(pair) = matched {
-            push_unique_key_pattern(results, pair);
+        if let Some((key_hex, salt_hex)) = matched {
+            if !results.iter().any(|(k, s)| k == &key_hex && s == &salt_hex) {
+                results.push((key_hex, salt_hex));
+            }
             i += total;
         } else {
             i += 1;
@@ -177,7 +169,7 @@ fn collect_recursive(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
 const CHUNK_SIZE: usize = 2 * 1024 * 1024;
 
 /// 所有 Weixin.exe 进程的 PID（主进程、子进程、多开的账号都叫这个名字）
-pub(crate) fn find_wechat_pids() -> Vec<u32> {
+fn find_wechat_pids() -> Vec<u32> {
     let mut pids = Vec::new();
     // SAFETY: 标准的进程快照遍历
     unsafe {
