@@ -72,7 +72,9 @@ fn text(data: &Value) -> String {
                 lines.push(parts.join("\n    "));
             }
             if rows.is_empty() {
-                lines.push("没有结果".into());
+                // 带 truncated 的 messages 只有 new-messages
+                let new = key == "messages" && data["truncated"].is_boolean();
+                lines.push(if new { "没有新消息" } else { "没有结果" }.into());
             }
         }
     }
@@ -212,6 +214,7 @@ mod tests {
              （还有没显示的，继续看加 --until 1577808059）\n"
         );
         assert_eq!(render(&json!({ "contacts": [] }), false).unwrap(), "没有结果\n");
+        assert_eq!(render(&json!({ "messages": [], "truncated": false }), false).unwrap(), "没有新消息\n");
     }
 
     #[test]

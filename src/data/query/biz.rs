@@ -118,7 +118,7 @@ pub fn q_biz_articles(
             .collect();
         if set.is_empty() {
             // 没有未读公众号 → 直接空返回，避免打 biz 表扫描
-            return Ok(json!({ "articles": [] }));
+            return Ok(json!({ "articles": [], "truncated": false }));
         }
         Some(set)
     } else {
