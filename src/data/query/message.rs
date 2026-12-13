@@ -114,24 +114,6 @@ pub(crate) fn load_id2u(conn: &Connection) -> HashMap<i64, String> {
     map
 }
 
-pub(crate) fn contact_display(
-    uid: &str,
-    nick: &str,
-    remark: &str,
-    names_map: &HashMap<String, String>,
-) -> String {
-    if !remark.is_empty() {
-        remark.to_string()
-    } else if !nick.is_empty() {
-        nick.to_string()
-    } else {
-        names_map
-            .get(uid)
-            .cloned()
-            .unwrap_or_else(|| uid.to_string())
-    }
-}
-
 pub(crate) fn sender_display(
     username: &str,
     fallback_sender_name: &str,

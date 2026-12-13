@@ -42,7 +42,7 @@ pub(crate) fn load_group_nickname_map_from_conn(
         group_members(conn, chat_username)
             .ok()
             .flatten()
-            .map(|(_, members)| members.into_iter().map(|(uid, _, _)| uid).collect())
+            .map(|(_, members)| members.into_iter().collect())
     } else {
         None
     };
@@ -61,7 +61,8 @@ pub(crate) fn load_group_ext_buffer(conn: &Connection, chat_username: &str) -> O
 
 /// 群主和成员（username、昵称、备注），来自 contact.db 的 chat_room + chatroom_member；
 /// 本地没有成员表或这个群时为 None
-fn group_members(conn: &Connection, chat_username: &str) -> Result<Option<(String, Vec<(String, String, String)>)>> {
+/// 群主和成员 wxid；没有成员表或查不到时为 None
+fn group_members(conn: &Connection, chat_username: &str) -> Result<Option<(String, Vec<String>)>> {
     let has_table = conn
         .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chatroom_member'", [], |_| Ok(()))
         .is_ok();
@@ -72,22 +73,16 @@ fn group_members(conn: &Connection, chat_username: &str) -> Result<Option<(Strin
         return Ok(None);
     };
     let mut stmt = conn.prepare(
-        "SELECT c.username, c.nick_name, c.remark
+        "SELECT c.username
          FROM chatroom_member cm
          LEFT JOIN contact c ON c.id = cm.member_id
          WHERE cm.room_id = ?",
     )?;
-    let members: Vec<(String, String, String)> = stmt
-        .query_map([room_id], |row| {
-            Ok((
-                row.get::<_, String>(0).unwrap_or_default(),
-                row.get::<_, String>(1).unwrap_or_default(),
-                row.get::<_, String>(2).unwrap_or_default(),
-            ))
-        })?
+    let members: Vec<String> = stmt
+        .query_map([room_id], |row| Ok(row.get::<_, String>(0).unwrap_or_default()))?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
-        .filter(|(uid, _, _)| !uid.is_empty())
+        .filter(|uid| !uid.is_empty())
         .collect();
     Ok((!members.is_empty()).then_some((owner, members)))
 }
@@ -331,12 +326,12 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
     if let Some(conn) = db.open(CONTACT_DB)? {
 
         if let Some((owner, raw)) = group_members(&conn, &username)? {
-            let target_usernames: HashSet<String> = raw.iter().map(|(uid, _, _)| uid.clone()).collect();
+            let target_usernames: HashSet<String> = raw.iter().cloned().collect();
             let group_nicknames = load_group_nickname_map_from_conn(&conn, &username, Some(&target_usernames));
             let mut members: Vec<Value> = raw
                 .iter()
-                .map(|(uid, nick, remark)| {
-                    let contact_display = contact_display(uid, nick, remark, &names.map);
+                .map(|uid| {
+                    let contact_display = names.display(uid);
                     let group_nickname = group_nicknames.get(uid).cloned().unwrap_or_default();
                     let disp = if group_nickname.is_empty() { contact_display.clone() } else { group_nickname.clone() };
                     json!({

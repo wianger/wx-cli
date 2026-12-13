@@ -464,15 +464,16 @@ fn members_from_member_table() {
     let f = Fixture::new("members");
     f.contact
         .execute_batch(
-            "CREATE TABLE contact(id INTEGER PRIMARY KEY, username, nick_name, remark);
-             INSERT INTO contact VALUES (1, 'wxid_1', '小明', '明哥'), (2, 'wxid_2', 'Bob', '');
+            "CREATE TABLE contact(id INTEGER PRIMARY KEY, username, nick_name, remark, verify_flag, flag);
+             INSERT INTO contact VALUES (1, 'wxid_1', '小明', '明哥', 0, 1), (2, 'wxid_2', 'Bob', '', 0, 1);
              CREATE TABLE chat_room(id INTEGER PRIMARY KEY, username, owner, ext_buffer BLOB);
              INSERT INTO chat_room VALUES (7, 'g@chatroom', 'wxid_2', NULL);
              CREATE TABLE chatroom_member(room_id, member_id);
              INSERT INTO chatroom_member VALUES (7, 1), (7, 2), (7, 99), (8, 1);",
         )
         .unwrap();
-    let v = q_members(&f.db, &f.names, "g@chatroom").unwrap();
+    let names = load_names(&f.db).unwrap();
+    let v = q_members(&f.db, &names, "g@chatroom").unwrap();
     assert_eq!((&v["username"], v.get("warning")), (&json!("g@chatroom"), None));
     assert_eq!(col(&v, "members", "username"), [json!("wxid_2"), json!("wxid_1")]);
     assert_eq!(col(&v, "members", "is_owner"), [json!(true), json!(false)]);
