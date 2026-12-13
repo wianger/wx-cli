@@ -173,6 +173,22 @@ fn unfetched_messages_after_late_ones_are_not_lost() {
     assert!(f.check(&mut progress, 10).is_empty());
 }
 
+/// 分片暂时打不开（密钥失效）时进度要保留，修好后不重复给。
+#[test]
+fn progress_kept_while_shard_cannot_open() {
+    let mut f = Fixture::new("stale");
+    f.add("a", jiff::Timestamp::now().as_second(), "a1");
+    let mut progress = None;
+    assert_eq!(f.check(&mut progress, 10), ["a1"]);
+    let keys = HashMap::from([MSG, SESSION_DB, CONTACT_DB].map(|k| (k.to_string(), KEY.to_string())));
+    let mut wrong = keys.clone();
+    wrong.insert(MSG.to_string(), KEY.replace('0', "f"));
+    f.db = Db::new(f.root.join("db"), wrong);
+    assert!(f.check(&mut progress, 10).is_empty());
+    f.db = Db::new(f.root.join("db"), keys);
+    assert!(f.check(&mut progress, 10).is_empty());
+}
+
 /// 按游标往前翻页要不重不漏，同一秒的消息保持原来的顺序。
 #[test]
 fn history_pages_cover_every_message_once() {

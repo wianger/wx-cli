@@ -62,6 +62,10 @@ pub fn new_messages(
     let mut changed = Vec::new();
     for shard in &names.msg_db_keys {
         let Some(conn) = db.open(shard)? else {
+            // 打不开（密钥失效）就沿用旧进度，修好后不会把已看过的再给一遍
+            if let Some(seen) = old.seen.get(shard) {
+                next.seen.insert(shard.clone(), seen.clone());
+            }
             continue;
         };
         let (conn, current) = {
