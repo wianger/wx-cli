@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn writable_readable_page_accepts_common_rw_bases() {
+    fn only_writable_pages_are_scanned() {
         assert!(is_writable_readable_page(PAGE_READWRITE));
         assert!(is_writable_readable_page(PAGE_WRITECOPY));
         assert!(is_writable_readable_page(PAGE_EXECUTE_READWRITE));
@@ -439,10 +439,6 @@ mod tests {
         assert!(is_writable_readable_page(
             PAGE_WRITECOPY | PAGE_NOCACHE | PAGE_WRITECOMBINE
         ));
-    }
-
-    #[test]
-    fn writable_readable_page_rejects_readonly_and_execute_only() {
         const PAGE_READONLY: u32 = 0x02;
         const PAGE_EXECUTE: u32 = 0x10;
         const PAGE_EXECUTE_READ: u32 = 0x20;

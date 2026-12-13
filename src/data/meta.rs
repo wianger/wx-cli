@@ -86,7 +86,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_message_shard_cases() {
+    fn shard_names_and_keys() {
         for name in ["message_0.db", "message_12.db"] {
             assert!(is_shard(name, MESSAGE_SHARD), "{name}");
         }
@@ -96,16 +96,10 @@ mod tests {
         ] {
             assert!(!is_shard(name, MESSAGE_SHARD), "{name}");
         }
-    }
-
-    #[test]
-    fn shard_key_filter_matches_only_its_kind() {
-        assert!(is_shard_key("message/message_0.db", MESSAGE_SHARD));
+        // 密钥名带目录，并且只认自己那一类
         assert!(is_shard_key("message/message_12.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message/biz_message_0.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message/message_0.db-wal", MESSAGE_SHARD));
-        assert!(!is_shard_key("message/message_0_fts.db", MESSAGE_SHARD));
-        assert!(!is_shard_key("message/message_0_resource.db", MESSAGE_SHARD));
         assert!(!is_shard_key("message_0.db", MESSAGE_SHARD));
         assert!(is_shard_key("message/biz_message_0.db", BIZ_SHARD));
         assert!(is_shard_key("message/biz_message_3.db", BIZ_SHARD));

@@ -281,6 +281,8 @@ fn feed_warning(newest: i64, capped: bool, now: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn feed_warning_cases() {
         let now = 1_800_000_000;
@@ -292,75 +294,36 @@ mod tests {
         assert!(capped.contains("更早的没有查") && !capped.contains("--user"));
     }
 
-    use super::*;
-
-    fn make_post_xml(
-        create_time: &str,
-        desc: &str,
-        username_tag: Option<&str>,
-        media: usize,
-        location: Option<&str>,
-    ) -> String {
-        let username = username_tag
-            .map(|u| format!("<username>{}</username>", u))
-            .unwrap_or_default();
-        let media_tags = "<media><type>2</type></media>".repeat(media);
-        let content_object = if media > 0 {
-            format!(
-                "<ContentObject><mediaList>{}</mediaList></ContentObject>",
-                media_tags
-            )
-        } else {
-            String::new()
+    /// 作者优先用 user_name 列，列为空时用 XML 里的 username，都没有就是空
+    #[test]
+    fn author_prefers_column_then_xml() {
+        let xml = |user: &str| {
+            format!("<TimelineObject><username>{user}</username><createTime>1700000000</createTime><contentDesc>hello</contentDesc></TimelineObject>")
         };
-        let loc = location
-            .map(|p| format!(r#"<location poiName="{}" longitude="0" latitude="0" />"#, p))
-            .unwrap_or_default();
-        format!(
-            "<TimelineObject>{}<createTime>{}</createTime><contentDesc>{}</contentDesc>{}{}</TimelineObject>",
-            username, create_time, desc, content_object, loc
-        )
+        let p = parse_post_xml(1, "wxid_column", &xml("wxid_xml")).unwrap();
+        assert_eq!((p.author_username.as_str(), p.create_time, p.content.as_str()), ("wxid_column", 1700000000, "hello"));
+        assert_eq!(parse_post_xml(2, "", &xml("wxid_xml")).unwrap().author_username, "wxid_xml");
+        let orphan = "<TimelineObject><contentDesc>x</contentDesc></TimelineObject>";
+        let p = parse_post_xml(3, "", orphan).unwrap();
+        assert_eq!((p.author_username.as_str(), p.create_time, p.content.as_str()), ("", 0, "x"));
     }
 
+    /// 图片数和位置；纯文字（没有或空的 mediaList）是 0 张
     #[test]
-    fn parse_uses_user_name_column_when_present() {
-        let xml = make_post_xml("1700000000", "hello", Some("wxid_xml"), 0, None);
-        let p = parse_post_xml(1, "wxid_column", &xml).unwrap();
-        assert_eq!(p.author_username, "wxid_column");
-        assert_eq!(p.create_time, 1700000000);
-        assert_eq!(p.content, "hello");
-        assert_eq!(p.media_count, 0);
-        assert_eq!(p.location, "");
-    }
-
-    #[test]
-    fn parse_falls_back_to_xml_username_when_column_empty() {
-        let xml = make_post_xml("1700000001", "world", Some("wxid_xml_only"), 0, None);
-        let p = parse_post_xml(2, "", &xml).unwrap();
-        assert_eq!(p.author_username, "wxid_xml_only");
-    }
-
-    #[test]
-    fn parse_handles_missing_create_time() {
-        let xml = "<TimelineObject><contentDesc>x</contentDesc></TimelineObject>";
-        let p = parse_post_xml(3, "wxid", xml).unwrap();
-        assert_eq!(p.create_time, 0);
-        assert_eq!(p.content, "x");
-    }
-
-    #[test]
-    fn parse_counts_media_and_extracts_location() {
-        let xml = make_post_xml("1700000002", "post", None, 3, Some("Wuxi"));
+    fn media_count_and_location() {
+        let media = "<media><type>2</type></media>".repeat(3);
+        let xml = format!(
+            r#"<TimelineObject><ContentObject><mediaList>{media}</mediaList></ContentObject><location poiName="Wuxi" longitude="0" latitude="0" /></TimelineObject>"#
+        );
         let p = parse_post_xml(4, "wxid", &xml).unwrap();
-        assert_eq!(p.media_count, 3);
-        assert_eq!(p.location, "Wuxi");
-    }
-
-    #[test]
-    fn parse_when_both_column_and_xml_username_empty_returns_empty_author() {
-        let xml = "<TimelineObject><createTime>1700000003</createTime><contentDesc>orphan</contentDesc></TimelineObject>";
-        let p = parse_post_xml(5, "", xml).unwrap();
-        assert_eq!(p.author_username, "");
+        assert_eq!((p.media_count, p.location.as_str()), (3, "Wuxi"));
+        for text_only in [
+            "<SnsDataItem><TimelineObject><ContentObject><type>1</type></ContentObject></TimelineObject></SnsDataItem>",
+            "<SnsDataItem><TimelineObject><ContentObject><mediaList /></ContentObject></TimelineObject></SnsDataItem>",
+        ] {
+            let p = parse_post_xml(5, "u", text_only).unwrap();
+            assert_eq!((p.media_count, p.location.as_str()), (0, ""));
+        }
     }
 
     #[test]
@@ -376,30 +339,4 @@ mod tests {
         assert!(parse_post_xml(7, "u", "<TimelineObject><createTime>1</createTime><not valid xml").is_none());
         assert!(parse_post_xml(9, "", "<SnsDataItem><createTime>1</createTime></SnsDataItem>").is_none());
     }
-
-    #[test]
-    fn text_only_post() {
-        let without_media_list = r#"
-<SnsDataItem>
-  <TimelineObject>
-    <ContentObject>
-      <type>1</type>
-    </ContentObject>
-  </TimelineObject>
-</SnsDataItem>
-        "#;
-        let empty_media_list = r#"
-<SnsDataItem>
-  <TimelineObject>
-    <ContentObject>
-      <mediaList />
-    </ContentObject>
-  </TimelineObject>
-</SnsDataItem>
-        "#;
-
-        assert_eq!(parse_post_xml(1, "u", without_media_list).unwrap().media_count, 0);
-        assert_eq!(parse_post_xml(1, "u", empty_media_list).unwrap().media_count, 0);
-    }
-
 }

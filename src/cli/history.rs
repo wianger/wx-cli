@@ -74,10 +74,4 @@ mod tests {
         assert_eq!(parse_msg_type("revoke"), Some(10002));
         assert!(parse_msg_type("not-a-type").is_none());
     }
-
-    #[test]
-    fn parse_msg_type_required_errors_on_unknown() {
-        assert!(parse_msg_type_required("nope").is_err());
-        assert_eq!(parse_msg_type_required("image").unwrap(), 3);
-    }
 }

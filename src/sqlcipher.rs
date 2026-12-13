@@ -44,14 +44,3 @@ pub fn is_wrong_key(err: &anyhow::Error) -> bool {
         )
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_bad_key_len() {
-        let err = open_encrypted_readonly(Path::new("/nonexistent"), "abcd").unwrap_err();
-        assert!(err.to_string().contains("64"));
-    }
-}

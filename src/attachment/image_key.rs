@@ -244,16 +244,11 @@ mod tests {
     use super::{ascii_alnum_candidates, normalize_wxid};
 
     #[test]
-    fn alnum_candidates_respect_boundaries() {
+    fn alnum_candidates_need_exact_length_runs() {
         let buf = b"xx 0123456789ABCDef yy";
-        let hits = ascii_alnum_candidates(buf, 16);
-        assert_eq!(hits, vec![&buf[3..19]]);
-    }
-
-    #[test]
-    fn alnum_candidates_ignore_embedded_runs() {
-        let buf = b"x0123456789ABCDefz";
-        assert!(ascii_alnum_candidates(buf, 16).is_empty());
+        assert_eq!(ascii_alnum_candidates(buf, 16), vec![&buf[3..19]]);
+        // 嵌在更长的串里不算
+        assert!(ascii_alnum_candidates(b"x0123456789ABCDefz", 16).is_empty());
     }
 
     #[test]
