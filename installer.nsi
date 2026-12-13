@@ -1,10 +1,6 @@
 ﻿; Windows 安装器。生成：makensis -DVERSION=<版本号> -DEXE=wx.exe -DOUT=wx-setup.exe installer.nsi
-!ifndef NAME
-  !define NAME "wx-cli"
-!endif
-!ifndef DATA_DIR
-  !define DATA_DIR "$PROFILE\.wx-cli"
-!endif
+!define NAME "wx-cli"
+!define DATA_DIR "$PROFILE\.wx-cli"
 !define REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
 
 Unicode true

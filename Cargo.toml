@@ -2,16 +2,13 @@
 name = "wx-cli"
 version = "0.8.4"
 edition = "2024"
-rust-version = "1.89"
 description = "WeChat 4.x for Windows local data CLI — read SQLCipher DBs, query chat history"
 license = "Apache-2.0"
 repository = "https://github.com/wianger/wx-cli"
-keywords = ["wechat", "sqlcipher", "decrypt", "cli"]
-categories = ["command-line-utilities"]
-readme = "README.md"
 
 [[bin]]
 name = "wx"
+# 程序名和包名不同，路径必须写
 path = "src/main.rs"
 
 [dependencies]
