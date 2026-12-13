@@ -78,6 +78,28 @@ impl Fixture {
         let msgs = v["messages"].as_array().unwrap();
         msgs.iter().map(|m| m["content"].as_str().unwrap().to_string()).collect()
     }
+
+    /// 再建一个加密库（同样只写 WAL）并加上密钥；返回的写连接要一直留着
+    fn extra_db(&mut self, rel: &str, sql: &str) -> Connection {
+        let path = self.root.join("db").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA key = \"x'{KEY}'\"; PRAGMA journal_mode = WAL;
+             PRAGMA wal_autocheckpoint = 0; {sql}"
+        ))
+        .unwrap();
+        let mut keys: HashMap<String, String> =
+            self.db.rel_keys().map(|k| (k.clone(), KEY.to_string())).collect();
+        keys.insert(rel.to_string(), KEY.to_string());
+        self.db = Db::new(self.root.join("db"), keys);
+        conn
+    }
+}
+
+/// 结果列表里每一项的某个字段
+fn col(v: &Value, list: &str, field: &str) -> Vec<Value> {
+    v[list].as_array().unwrap().iter().map(|x| x[field].clone()).collect()
 }
 
 /// 同一分片里先查过 A，B 之后的新消息仍必须能按 since 找到；新建的会话表也一样。
@@ -388,4 +410,164 @@ fn default_search_uses_fts() {
     let one = search(1);
     assert_eq!((one["results"].as_array().unwrap().len(), &one["truncated"]), (1, &json!(true)));
     assert_eq!(one["results"][0]["timestamp"], json!(200));
+}
+
+/// 会话按时间新的在前，能按未读和类型筛，-n 截断时说明。
+#[test]
+fn sessions_listed_and_truncated() {
+    let f = Fixture::new("sessions");
+    for c in ["unread_count INTEGER", "summary", "last_msg_type INTEGER", "last_msg_sender", "last_sender_display_name"] {
+        f.session.execute_batch(&format!("ALTER TABLE SessionTable ADD COLUMN {c}")).unwrap();
+    }
+    f.session
+        .execute_batch(
+            "INSERT INTO SessionTable(username, last_timestamp, unread_count, summary, last_msg_type) VALUES
+                ('a', 100, 0, 'hi a', 1), ('b', 200, 2, 'hi b', 1), ('g@chatroom', 300, 1, 'hi g', 1),
+                ('old', 0, 5, '', 1);",
+        )
+        .unwrap();
+    let run = |limit, unread, types: &[String]| q_sessions(&f.db, &f.names, limit, unread, types).unwrap();
+    let all = run(10, false, &[]);
+    assert_eq!((col(&all, "sessions", "username"), &all["truncated"]), (vec![json!("g@chatroom"), json!("b"), json!("a")], &json!(false)));
+    let g = &all["sessions"][0];
+    assert_eq!((&g["chat_type"], &g["unread"], &g["summary"], &g["last_msg_type"]), (&json!("group"), &json!(1), &json!("hi g"), &json!("text")));
+    let one = run(1, false, &[]);
+    assert_eq!((col(&one, "sessions", "username"), &one["truncated"]), (vec![json!("g@chatroom")], &json!(true)));
+    assert_eq!(col(&run(10, true, &[]), "sessions", "username"), [json!("g@chatroom"), json!("b")]);
+    assert_eq!(col(&run(10, false, &["private".to_string()]), "sessions", "username"), [json!("b"), json!("a")]);
+}
+
+/// 联系人只列好友里的真人，按名字和微信名都能找，-n 截断时说明。
+#[test]
+fn contacts_only_private_friends() {
+    let f = Fixture::new("contacts-list");
+    f.contact
+        .execute_batch(
+            "CREATE TABLE contact(username, nick_name, remark, verify_flag, flag);
+             INSERT INTO contact VALUES ('wxid_1', '小明', '明哥', 0, 1), ('wxid_2', '小红', '', 0, 1),
+                ('gh_x', '公众号', '', 8, 1), ('1@chatroom', '群', '', 0, 1), ('wxid_3', '陌生人', '', 0, 0);",
+        )
+        .unwrap();
+    let names = load_names(&f.db).unwrap();
+    let all = q_contacts(&names, None, 10).unwrap();
+    assert_eq!(col(&all, "contacts", "username"), [json!("wxid_2"), json!("wxid_1")]);
+    assert_eq!((&all["contacts"][1]["display"], &all["total"], &all["truncated"]), (&json!("明哥"), &json!(2), &json!(false)));
+    let found = q_contacts(&names, Some("小明"), 10).unwrap();
+    assert_eq!(col(&found, "contacts", "username"), [json!("wxid_1")]);
+    let one = q_contacts(&names, None, 1).unwrap();
+    assert_eq!((one["contacts"].as_array().unwrap().len(), &one["total"], &one["truncated"]), (1, &json!(2), &json!(true)));
+}
+
+/// 有成员表时列出全部成员：群主在前，备注优先，找不到联系人的不列。
+#[test]
+fn members_from_member_table() {
+    let f = Fixture::new("members");
+    f.contact
+        .execute_batch(
+            "CREATE TABLE contact(id INTEGER PRIMARY KEY, username, nick_name, remark);
+             INSERT INTO contact VALUES (1, 'wxid_1', '小明', '明哥'), (2, 'wxid_2', 'Bob', '');
+             CREATE TABLE chat_room(id INTEGER PRIMARY KEY, username, owner, ext_buffer BLOB);
+             INSERT INTO chat_room VALUES (7, 'g@chatroom', 'wxid_2', NULL);
+             CREATE TABLE chatroom_member(room_id, member_id);
+             INSERT INTO chatroom_member VALUES (7, 1), (7, 2), (7, 99), (8, 1);",
+        )
+        .unwrap();
+    let v = q_members(&f.db, &f.names, "g@chatroom").unwrap();
+    assert_eq!((&v["username"], v.get("warning")), (&json!("g@chatroom"), None));
+    assert_eq!(col(&v, "members", "username"), [json!("wxid_2"), json!("wxid_1")]);
+    assert_eq!(col(&v, "members", "is_owner"), [json!(true), json!(false)]);
+    assert_eq!(col(&v, "members", "display"), [json!("Bob"), json!("明哥")]);
+}
+
+/// 收藏新的在前，能按类型和关键词筛，文章带链接，-n 截断时说明。
+#[test]
+fn favorites_listed_and_truncated() {
+    let mut f = Fixture::new("favorites");
+    let _fav = f.extra_db(
+        "favorite/favorite.db",
+        "CREATE TABLE fav_db_item(local_id, type, update_time, content, fromusr, realchatname);
+         INSERT INTO fav_db_item VALUES
+            (1, 1, 100, '<favitem><desc>note one</desc></favitem>', 'a', ''),
+            (2, 5, 300, '<favitem><pagetitle>Article</pagetitle><link>https://example.com/x</link></favitem>', 'a', ''),
+            (3, 1, 200, '<favitem><desc>keyword here</desc></favitem>', 'a', '');",
+    );
+    let run = |limit, t, q: Option<&str>| q_favorites(&f.db, &f.names, limit, t, q.map(String::from)).unwrap();
+    let all = run(10, None, None);
+    assert_eq!((col(&all, "items", "id"), &all["truncated"]), (vec![json!(2), json!(3), json!(1)], &json!(false)));
+    let art = &all["items"][0];
+    assert_eq!((&art["type"], &art["preview"], &art["url"], &art["from"]), (&json!("article"), &json!("Article"), &json!("https://example.com/x"), &json!("a")));
+    let two = run(2, None, None);
+    assert_eq!((col(&two, "items", "id"), &two["truncated"]), (vec![json!(2), json!(3)], &json!(true)));
+    assert_eq!(col(&run(10, Some(1), None), "items", "id"), [json!(3), json!(1)]);
+    assert_eq!(col(&run(10, None, Some("keyword")), "items", "id"), [json!(3)]);
+}
+
+/// 公众号文章：只看关注的号，一条推送里的多篇都展开，按发布时间新的在前，-n 截断时说明。
+#[test]
+fn biz_articles_listed_and_truncated() {
+    let mut f = Fixture::new("biz");
+    let biz = "message/biz_message_0.db";
+    let (followed, other) = (format!("Msg_{:x}", md5::compute("gh_x")), format!("Msg_{:x}", md5::compute("gh_y")));
+    let conn = f.extra_db(biz, &format!(
+        "CREATE TABLE [{followed}](local_type INTEGER, create_time INTEGER, WCDB_CT_message_content INTEGER, message_content TEXT);
+         CREATE TABLE [{other}](local_type INTEGER, create_time INTEGER, WCDB_CT_message_content INTEGER, message_content TEXT);"
+    ));
+    f.names.biz_msg_db_keys.push(biz.to_string());
+    f.names.friends.insert("gh_x".to_string());
+    let push = |table: &str, ts: i64, local_type: i64, titles: &[(&str, i64)]| {
+        let items: String = titles
+            .iter()
+            .map(|(t, pt)| format!("<item><title><![CDATA[{t}]]></title><url><![CDATA[http://x/{t}]]></url><pub_time>{pt}</pub_time></item>"))
+            .collect();
+        let xml = format!("<msg><appmsg><mmreader><category>{items}</category></mmreader></appmsg></msg>");
+        conn.execute(&format!("INSERT INTO [{table}] VALUES (?1, ?2, 0, ?3)"), rusqlite::params![local_type, ts, xml]).unwrap();
+    };
+    push(&followed, 1000, 49, &[("A1", 1000)]);
+    push(&followed, 2000, 49, &[("B1", 2000), ("B2", 1999)]);
+    push(&followed, 3000, 1, &[("text", 3000)]);
+    push(&other, 4000, 49, &[("unfollowed", 4000)]);
+
+    let run = |limit| q_biz_articles(&f.db, &f.names, limit, None, None, None, false).unwrap();
+    let all = run(10);
+    assert_eq!((col(&all, "articles", "title"), &all["truncated"]), (vec![json!("B1"), json!("B2"), json!("A1")], &json!(false)));
+    let b1 = &all["articles"][0];
+    assert_eq!((&b1["account_username"], &b1["url"], &b1["timestamp"], &b1["recv_time"]), (&json!("gh_x"), &json!("http://x/B1"), &json!(2000), &json!(2000)));
+    let two = run(2);
+    assert_eq!((col(&two, "articles", "title"), &two["truncated"]), (vec![json!("B1"), json!("B2")], &json!(true)));
+}
+
+/// 朋友圈通知：空内容是点赞，带上原帖作者和摘要，-n 截断时说明。
+#[test]
+fn sns_notifications_listed_and_truncated() {
+    let mut f = Fixture::new("sns");
+    let _sns = f.extra_db(
+        "sns/sns.db",
+        "CREATE TABLE SnsMessage_tmp3(create_time, feed_id, from_username, from_nickname, content);
+         INSERT INTO SnsMessage_tmp3 VALUES (100, 7, 'a', '', ''), (200, 7, 'wxid_2', 'Bob', 'nice'),
+            (300, 8, 'a', '', 'hi');
+         CREATE TABLE SnsTimeLine(tid, user_name, content);
+         INSERT INTO SnsTimeLine VALUES (7, 'a', '<TimelineObject><contentDesc>my post</contentDesc></TimelineObject>');",
+    );
+    let run = |limit, since| q_sns_notifications(&f.db, &f.names, limit, since, None).unwrap();
+    let all = run(10, None);
+    assert_eq!((col(&all, "notifications", "type"), &all["truncated"]), (vec![json!("comment"), json!("comment"), json!("like")], &json!(false)));
+    assert_eq!(col(&all, "notifications", "from_nickname"), [json!("a"), json!("Bob"), json!("a")]);
+    let like = &all["notifications"][2];
+    assert_eq!((&like["feed_author"], &like["feed_preview"]), (&json!("a"), &json!("my post")));
+    assert_eq!(all["notifications"][0]["feed_preview"], json!(""));
+    let two = run(2, None);
+    assert_eq!((col(&two, "notifications", "timestamp"), &two["truncated"]), (vec![json!(300), json!(200)], &json!(true)));
+    assert_eq!(col(&run(10, Some(150)), "notifications", "timestamp"), [json!(300), json!(200)]);
+}
+
+/// 磁盘上有分片没密钥、又有分片密钥失效时，两件事都要提醒；别的分片类型不受影响。
+#[test]
+fn missing_and_stale_shards_both_warned() {
+    use super::super::meta::{missing_keys_warning, BIZ_SHARD, MESSAGE_SHARD};
+    let f = Fixture::new("missing-keys");
+    std::fs::write(f.db.source_path("message/message_1.db"), b"").unwrap();
+    let stale = ["message/message_2.db".to_string()];
+    let w = missing_keys_warning(f.db.db_dir(), &f.names.msg_db_keys, &stale, MESSAGE_SHARD).unwrap();
+    assert!(w.starts_with("message/message_1.db 没有密钥；message/message_2.db 的密钥已失效，已跳过，结果可能不完整"), "{w}");
+    assert!(missing_keys_warning(f.db.db_dir(), &[], &stale, BIZ_SHARD).is_none());
 }
