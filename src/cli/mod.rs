@@ -7,7 +7,7 @@ use crate::data::{self, meta::{BIZ_SHARD, MESSAGE_SHARD}, query as q};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-const MSG_TYPE_HELP: &str = "消息类型过滤 [text|image|voice|video|card|sticker|location|link|file|appmsg|call|system|revoke|数字code]";
+const MSG_TYPE_HELP: &str = "消息类型：text、image、voice、video、card、sticker、location、link、file、appmsg、call、system、revoke，或数字编号";
 
 /// wx — 微信本地数据 CLI
 #[derive(Parser)]
