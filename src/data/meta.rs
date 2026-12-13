@@ -33,8 +33,8 @@ pub fn missing_keys_warning(
     })
 }
 
-/// 扫描 `<db_dir>/message/` 下真实存在的 `message_*.db`，diff 出没有 key
-/// 的未知分片。
+/// 扫描 `<db_dir>/message/` 下真实存在的 `<prefix>_*.db`（消息或公众号分片），
+/// 找出没有密钥的。
 ///
 /// 契约：
 /// - 返回值一律是 `/` 分隔的 rel_key（如 `message/message_3.db`），与 `all_keys.json` 对齐

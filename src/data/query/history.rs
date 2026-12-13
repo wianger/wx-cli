@@ -141,7 +141,7 @@ fn timestamp(msg: &Value) -> i64 {
 
 /// 所有聊天的消息按时间合在一起。
 ///
-/// 每个消息库只打开一次，各个聊天都用这几个连接查；联系人表也只复制一次。
+/// 每个消息库只打开一次，各个聊天都用这几个连接查；每个库的 Name2Id 也只读一次。
 pub(crate) fn history_of_all(
     db: &Db,
     names: &Names,

@@ -358,7 +358,7 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         }
     }
 
-    // 降级路径：从消息记录中聚合发言过的成员（必须 open，path 是加密源）
+    // 没有成员表时：从消息记录里汇总发过言的成员
     let shards = find_msg_shards(db, names, &username, None, None)?;
     if shards.is_empty() {
         return Ok(json!({

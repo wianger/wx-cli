@@ -65,7 +65,7 @@ pub fn lookup_md5(
 
 /// 从 `MessageResourceInfo.packed_info` (protobuf) 提取 32 字节 ASCII hex md5。
 ///
-/// 主路径：搜 4 字节 marker `12 22 0a 20`（field=2 LEN, length=34, sub field=1 LEN, length=32），
+/// 搜 4 字节 marker `12 22 0a 20`（field=2 LEN, length=34, sub field=1 LEN, length=32），
 /// 紧跟 32 字节 ASCII hex。
 pub fn extract_md5_from_packed_info(blob: &[u8]) -> Option<String> {
     const MARKER: &[u8; 4] = &[0x12, 0x22, 0x0A, 0x20];

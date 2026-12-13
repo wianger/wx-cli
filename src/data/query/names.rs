@@ -67,14 +67,14 @@ impl Names {
     }
 }
 
-/// 加载联系人缓存（从 contact/contact.db）
 pub(crate) const SESSION_DB: &str = "session/session.db";
 
 pub(crate) const CONTACT_DB: &str = "contact/contact.db";
 
-/// 自己的显示名
+/// 通讯录里没有自己时，自己的显示名
 pub(crate) const ME: &str = "我";
 
+/// 读联系人（contact/contact.db）：显示名、消息分片、自己的 wxid 等
 pub fn load_names(db: &Db) -> Result<Names> {
     let mut map = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();

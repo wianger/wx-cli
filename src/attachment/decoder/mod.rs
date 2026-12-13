@@ -6,8 +6,8 @@ pub mod wxgf;
 /// 解码后的图片
 pub struct DecodedImage {
     pub data: Vec<u8>,
-    /// 推断出的图片扩展名（不带点），由 magic 决定。例如 "jpg" / "png" / "gif" / "webp" /
-    /// "tif" / "bmp" / "hevc"（wxgf 容器）/ "bin"（未识别）
+    /// 由文件头推断的扩展名（不带点）："jpg" / "png" / "gif" / "webp" / "tif" / "bmp" /
+    /// "hevc"（wxgf 容器）。认不出来时 decode 直接报错
     pub format: &'static str,
 }
 

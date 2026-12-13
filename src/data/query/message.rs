@@ -32,7 +32,7 @@ pub(crate) struct ChatContext<'a> {
 }
 
 impl ChatContext<'_> {
-    /// 自己发的显示「我」；私聊里对方发的显示对方的名字。
+    /// 自己发的显示自己的微信名；私聊里对方发的显示对方的名字。
     fn sender(&self, raw: &RawMessage, username: &str) -> String {
         if matches!(type_code(raw.local_type), 10000 | 10002) {
             return String::new(); // 系统提示没有发送者
