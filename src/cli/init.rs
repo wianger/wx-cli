@@ -5,28 +5,29 @@ use std::path::{Path, PathBuf};
 use crate::config;
 use crate::scanner::{self, KeyEntry};
 
-/// 磁盘上还有哪些加密库没有密钥
+/// 磁盘上还有哪些加密库没有密钥；消息分片缺了才影响聊天记录，单独列出
 fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
-    let missing = scanner::list_missing_encrypted_dbs(db_dir, entries);
+    use crate::data::meta::{is_shard_key, BIZ_SHARD, MESSAGE_SHARD};
+    let known: std::collections::HashSet<&str> = entries.iter().map(|e| e.db_name.as_str()).collect();
+    let missing: Vec<String> = scanner::collect_db_salts(db_dir)
+        .into_iter()
+        .map(|(_, name)| name)
+        .filter(|name| !known.contains(name.as_str()))
+        .collect();
     if missing.is_empty() {
         return;
     }
-    let critical = missing.iter().filter(|m| scanner::is_critical_missing_db(&m.rel)).count();
-    eprintln!(
-        "[wx] 警告：仍有 {} 个加密 DB 没有密钥（其中 {} 个影响聊天完整性）：",
-        missing.len(),
-        critical
-    );
-    for m in missing.iter().take(12) {
-        let tag = if scanner::is_critical_missing_db(&m.rel) { " [关键]" } else { "" };
-        eprintln!("  - {} ({}){}", m.rel, crate::data::query::format_byte_size(m.size), tag);
-    }
-    if missing.len() > 12 {
-        eprintln!("  … 另有 {} 个", missing.len() - 12);
-    }
-    if critical > 0 {
+    eprintln!("[wx] 仍有 {} 个加密库没有密钥", missing.len());
+    let mut shards: Vec<&str> = missing
+        .iter()
+        .map(String::as_str)
+        .filter(|name| is_shard_key(name, MESSAGE_SHARD) || is_shard_key(name, BIZ_SHARD))
+        .collect();
+    if !shards.is_empty() {
+        shards.sort();
         eprintln!(
-            "补齐关键分片：先在微信里打开相关聊天、往上翻一翻历史，再运行 wx init"
+            "[wx] 其中消息分片 {} 缺了会少聊天记录：先在微信里打开相关聊天、往上翻一翻，再运行 wx init",
+            shards.join("、")
         );
     }
 }

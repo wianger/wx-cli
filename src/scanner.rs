@@ -84,69 +84,6 @@ pub fn merge_key_entries(primary: &[KeyEntry], fallback: &[KeyEntry]) -> Vec<Key
     map.into_values().collect()
 }
 
-/// 磁盘上存在但尚未拿到密钥的加密 DB（含文件大小，按严重度排序）。
-pub struct MissingDb {
-    /// 相对 `db_dir` 的路径（正斜杠）
-    pub rel: String,
-    /// 文件字节数；无法 stat 时为 0
-    pub size: u64,
-}
-
-/// 列出缺失密钥的加密 DB，附大小；**聊天分片优先**，其次按 size 降序。
-pub fn list_missing_encrypted_dbs(db_dir: &Path, known: &[KeyEntry]) -> Vec<MissingDb> {
-    let known_names: std::collections::HashSet<&str> =
-        known.iter().map(|e| e.db_name.as_str()).collect();
-    let mut out: Vec<MissingDb> = collect_db_salts(db_dir)
-        .into_iter()
-        .map(|(_, name)| name)
-        .filter(|name| !known_names.contains(name.as_str()))
-        .map(|rel| {
-            let size = std::fs::metadata(db_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)))
-                .map(|m| m.len())
-                .unwrap_or(0);
-            MissingDb { rel, size }
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        missing_db_rank(&a.rel)
-            .cmp(&missing_db_rank(&b.rel))
-            .then_with(|| b.size.cmp(&a.size))
-            .then_with(|| a.rel.cmp(&b.rel))
-    });
-    out
-}
-
-/// `message/message_<N>.db` 聊天历史分片（影响 history/sessions 完整性）。
-fn is_chat_message_shard(rel: &str) -> bool {
-    crate::data::meta::is_shard_key(rel, crate::data::meta::MESSAGE_SHARD)
-}
-
-/// 缺了会影响日常查询的库（聊天分片和核心库）；`migrate/*` 这类缺了不要紧。
-pub fn is_critical_missing_db(rel: &str) -> bool {
-    if is_chat_message_shard(rel) {
-        return true;
-    }
-    matches!(
-        rel,
-        "session/session.db"
-            | "contact/contact.db"
-            | "message/media_0.db"
-    ) || rel.starts_with("message/biz_message_")
-}
-
-/// 排序键：数字越小越优先展示 / 处理。
-pub fn missing_db_rank(rel: &str) -> u8 {
-    if is_chat_message_shard(rel) {
-        0
-    } else if rel.starts_with("message/") || rel.starts_with("session/") || rel.starts_with("contact/") {
-        1
-    } else if rel.starts_with("migrate/") {
-        9
-    } else {
-        5
-    }
-}
-
 /// 页面可读可写（去掉 GUARD/NOCACHE/WRITECOMBINE 修饰后看基本属性）。
 /// 只看 PAGE_READWRITE 会漏掉 WRITECOPY、EXECUTE_READWRITE 这些同样放着密钥的堆页。
 fn is_writable_readable_page(protect: u32) -> bool {
@@ -446,62 +383,6 @@ mod tests {
         assert!(!is_writable_readable_page(PAGE_EXECUTE));
         assert!(!is_writable_readable_page(PAGE_EXECUTE_READ));
         assert!(!is_writable_readable_page(0));
-    }
-
-    #[test]
-    fn critical_missing_vs_optional() {
-        assert!(is_critical_missing_db("message/message_1.db"));
-        assert!(is_critical_missing_db("session/session.db"));
-        // 没有全文索引也能搜，只是慢
-        assert!(!is_critical_missing_db("message/message_fts.db"));
-        assert!(!is_critical_missing_db("migrate/unspportmsg.db"));
-        assert!(!is_critical_missing_db("solitaire/solitaire.db"));
-    }
-
-    #[test]
-    fn missing_db_rank_orders_chat_first() {
-        assert!(missing_db_rank("message/message_2.db") < missing_db_rank("message/media_0.db"));
-        assert!(missing_db_rank("message/media_0.db") < missing_db_rank("migrate/x.db"));
-    }
-
-    #[test]
-    fn list_missing_sorted_by_rank_and_size() {
-        let dir = crate::test_dir::TempDir::new("missing-sort");
-        let msg = dir.join("message");
-        fs::create_dir_all(&msg).unwrap();
-        let mig = dir.join("migrate");
-        fs::create_dir_all(&mig).unwrap();
-        // encrypted headers (non-SQLite magic)
-        let big = [0xAAu8; 16];
-        let small = [0xBBu8; 16];
-        let mid = [0xCCu8; 16];
-        fs::write(msg.join("message_1.db"), {
-            let mut v = big.to_vec();
-            v.extend(vec![1u8; 1000]);
-            v
-        })
-        .unwrap();
-        fs::write(msg.join("message_2.db"), {
-            let mut v = mid.to_vec();
-            v.extend(vec![1u8; 100]);
-            v
-        })
-        .unwrap();
-        fs::write(mig.join("unspportmsg.db"), {
-            let mut v = small.to_vec();
-            v.extend(vec![1u8; 50]);
-            v
-        })
-        .unwrap();
-
-        let known = vec![KeyEntry {
-            db_name: "message/message_2.db".into(),
-            enc_key: "00".repeat(32),
-        }];
-        let miss = list_missing_encrypted_dbs(&dir, &known);
-        assert_eq!(miss.len(), 2);
-        assert_eq!(miss[0].rel, "message/message_1.db");
-        assert_eq!(miss[1].rel, "migrate/unspportmsg.db");
     }
 
     fn xor_encode_pattern(pattern: &[u8]) -> Vec<u8> {
