@@ -94,6 +94,8 @@ pub fn new_messages(
     let nicknames = load_group_nickname_maps(db, groups).unwrap_or_default();
 
     let mut found: Vec<Found> = Vec::new();
+    // 有聊天一次没取完
+    let mut cut = false;
     for (shard, conn, tables) in changed {
         let rows = {
             let id2u = load_id2u(&conn);
@@ -117,8 +119,11 @@ pub fn new_messages(
                 );
                 let mut stmt = conn.prepare(&sql)?;
                 let rows = stmt.query_map((last, since, limit as i64 + 1), read_message)?;
+                let (mut count, mut fetched) = (0, last);
                 for row in rows {
                     let row = row?;
+                    count += 1;
+                    fetched = row.local_id;
                     let mut message = chat.message(&row);
                     message["chat"] = json!(names.display(&uname));
                     message["username"] = json!(uname);
@@ -129,6 +134,13 @@ pub fn new_messages(
                         local_id: row.local_id,
                         message,
                     });
+                }
+                // 取满了说明后面还有：进度只记到取到的这条，剩下的下次再取
+                if count > limit {
+                    cut = true;
+                    if let Some(seen) = next.seen.get_mut(&shard).and_then(|s| s.get_mut(&table)) {
+                        *seen = (*seen).min(fetched);
+                    }
                 }
             }
             found
@@ -154,7 +166,7 @@ pub fn new_messages(
         .partition(|r| shown.get(&(r.shard.as_str(), r.table.as_str())).is_some_and(|&max| r.local_id < max));
     found.extend(more);
     found.sort_by(by_time);
-    let truncated = !rest.is_empty();
+    let truncated = cut || !rest.is_empty();
     // 这次放不下的：把那张表的进度退回去，下次再返回
     for rest in rest {
         if let Some(seen) = next.seen.get_mut(&rest.shard).and_then(|s| s.get_mut(&rest.table)) {

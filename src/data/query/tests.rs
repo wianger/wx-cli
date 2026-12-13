@@ -157,6 +157,22 @@ fn truncation_with_late_message_does_not_repeat() {
     assert!(f.check(&mut progress, 10).is_empty());
 }
 
+/// 一个聊天一次没取完、取到的又被迟到消息全部带出来时，没取到的下次还要给。
+#[test]
+fn unfetched_messages_after_late_ones_are_not_lost() {
+    let f = Fixture::new("late-cut");
+    let t = jiff::Timestamp::now().as_second() - 1000;
+    f.add("a", t, "a1");
+    let mut progress = None;
+    assert_eq!(f.check(&mut progress, 10), ["a1"]);
+    f.add("a", t + 100, "newer");
+    f.add("a", t + 50, "late");
+    f.add("a", t + 200, "newest");
+    assert_eq!(f.check(&mut progress, 1), ["late", "newer"]);
+    assert_eq!(f.check(&mut progress, 1), ["newest"]);
+    assert!(f.check(&mut progress, 10).is_empty());
+}
+
 /// 按游标往前翻页要不重不漏，同一秒的消息保持原来的顺序。
 #[test]
 fn history_pages_cover_every_message_once() {
