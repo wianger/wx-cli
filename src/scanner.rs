@@ -45,31 +45,24 @@ pub fn collect_db_salts(db_dir: &Path) -> Vec<(String, String)> {
     result
 }
 
-/// 给每个数据库找出能打开它的候选密钥。内存里的密钥串带着 salt，
-/// salt 和数据库相同的先试，其余的也都试一遍。
+/// 给每个数据库找出能打开它的候选密钥。内存里的密钥串带着这个库的 salt，
+/// 只试 salt 相同的候选（真实数据里匹配上的都是这样，salt 不同的从没打开过）。
 fn match_raw_keys(
     db_dir: &Path,
     raw_keys: &[(String, String)],
     db_salts: &[(String, String)],
 ) -> Vec<KeyEntry> {
-    let mut entries = Vec::new();
-    for (db_salt, db_name) in db_salts {
-        let db_path = db_dir.join(db_name);
-        let mut seen_keys = std::collections::HashSet::new();
-        // salt 相同的候选先试，再试其余的
-        let salt_matched = raw_keys.iter().filter(|(_, salt)| salt == db_salt);
-        for (key_hex, _) in salt_matched.chain(raw_keys) {
-            if !seen_keys.insert(key_hex.as_str()) {
-                continue;
-            }
+    db_salts
+        .iter()
+        .filter_map(|(db_salt, db_name)| {
+            let db_path = db_dir.join(db_name);
             // 能用这个密钥打开、读得出表结构，就是对的
-            if crate::sqlcipher::open_encrypted_readonly(&db_path, key_hex).is_ok() {
-                entries.push(KeyEntry { db_name: db_name.clone(), enc_key: key_hex.clone() });
-                break;
-            }
-        }
-    }
-    entries
+            let (key_hex, _) = raw_keys.iter().find(|(key_hex, salt)| {
+                salt == db_salt && crate::sqlcipher::open_encrypted_readonly(&db_path, key_hex).is_ok()
+            })?;
+            Some(KeyEntry { db_name: db_name.clone(), enc_key: key_hex.clone() })
+        })
+        .collect()
 }
 
 /// 合并两批 KeyEntry：同名 DB 以 `primary` 优先，缺失的用 `fallback` 补齐。
