@@ -34,15 +34,8 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
 
 pub fn cmd_init() -> Result<()> {
     let config_path = config::config_path();
-    // 已有的 config.json；保存时保留其中别的设置
-    let mut cfg: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&config_path)
-        .ok()
-        .and_then(|content| serde_json::from_str(&content).ok())
-        .unwrap_or_default();
-    let configured = cfg.get("db_dir").and_then(|v| v.as_str()).filter(|dir| !dir.is_empty());
-
     // Step 1: 解析 db_dir —— 已有有效配置时优先沿用，避免多账号下 auto-detect 切错库。
-    let db_dir = resolve_db_dir(configured.map(PathBuf::from))?;
+    let db_dir = resolve_db_dir(config::load_db_dir().ok())?;
     eprintln!("数据目录: {}", db_dir.display());
 
     // 读取已有密钥（仍有效的保留，这次没扫到也不会丢）
@@ -98,9 +91,8 @@ pub fn cmd_init() -> Result<()> {
 
     report_missing(&db_dir, &entries);
 
-    // Step 4: 保存 config.json
-    cfg.insert("db_dir".into(), json!(db_dir.to_string_lossy()));
-
+    // Step 4: 保存 config.json（只有 db_dir 一项）
+    let cfg = json!({ "db_dir": db_dir.to_string_lossy() });
     std::fs::write(&config_path, serde_json::to_string_pretty(&cfg)?)
         .context("写入 config.json 失败")?;
     println!("配置已保存: {}", config_path.display());
