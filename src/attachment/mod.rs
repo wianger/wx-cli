@@ -40,11 +40,18 @@ pub fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value
             image(&conn, &base, &id)?
         }
         AttachmentKind::Voice => {
-            let mut conns = Vec::new();
+            // 某个语音库打不开（密钥失效）时先查其他库，都没有再报它的错
+            let (mut conns, mut failed) = (Vec::new(), None);
             for rel_key in db.rel_keys().filter(|key| key.starts_with("message/media_")) {
-                conns.extend(db.open(rel_key)?);
+                match db.open(rel_key) {
+                    Ok(conn) => conns.extend(conn),
+                    Err(e) => failed = failed.or(Some(e)),
+                }
             }
-            voice(&conns, &id)?
+            match (voice(&conns, &id), failed) {
+                (Err(_), Some(e)) => return Err(e),
+                (result, _) => result?,
+            }
         }
     };
     if let Some(parent) = output.parent() {
