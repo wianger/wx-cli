@@ -40,7 +40,7 @@ enum Commands {
     },
     /// 查看聊天记录
     History {
-        /// 好友或群的名字；不写就是所有聊天
+        /// 好友或群的名字；不写就是会话列表里的所有聊天（从会话列表删掉的聊天要写名字查）
         chat: Option<String>,
         /// 消息数量
         #[arg(short = 'n', long, default_value = "50", value_parser = at_least_one)]

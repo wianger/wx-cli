@@ -19,7 +19,7 @@ description: 用 wx 命令查询本机微信数据：聊天记录、未读和新
 wx sessions --unread --filter private,group   # 谁有未读（不含公众号）
 wx new-messages                               # 上次运行之后的新消息，看过的不再显示
 wx history "张三" -n 100                       # 和某人或某群的聊天记录
-wx history --since 2026-04-15                 # 不写名字：所有聊天
+wx history --since 2026-04-15                 # 不写名字：会话列表里的所有聊天（删掉的聊天要写名字）
 wx search "关键词" --in "工作群"                # 不写 --in：搜全部聊天
 wx contacts -q "李"                           # 找人
 wx members "AI交流群"                          # 群成员

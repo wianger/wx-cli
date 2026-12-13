@@ -101,7 +101,7 @@ wx sessions --unread                             # 有未读消息的会话
 wx sessions --unread --filter private,group      # 只看真人未读（过滤公众号/折叠入口）
 wx new-messages                                  # 上次检查后的新消息（增量）
 wx history "张三"                                # 最近 50 条记录
-wx history --since 2026-04-15                     # 不写名字：所有聊天的消息按时间排在一起
+wx history --since 2026-04-15                     # 不写名字：会话列表里所有聊天的消息按时间排在一起
 wx history "张三" -n 2000                        # 拉更多历史消息
 wx history "张三" -n 2000 -o chat.txt            # 存成文件
 wx history "AI群" --since 2026-04-01 --until 2026-04-15
@@ -109,6 +109,8 @@ wx search "关键词"                               # 全库搜索
 wx search "关键词" -n 500                        # 放宽搜索结果条数
 wx search "会议" --in "工作群" --since 2026-01-01
 ```
+
+`history` 不写名字时只查会话列表里的聊天；在微信里从会话列表删掉的聊天，消息还在本地，要写名字查。
 
 `history` / `search` 都支持 `-n` / `--limit` 指定条数。默认值只是为了避免一次性输出过多消息，不是硬上限。
 
