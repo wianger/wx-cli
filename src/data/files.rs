@@ -45,7 +45,7 @@ pub fn locate_videos(
         let time = msg["timestamp"].as_i64().unwrap_or(0);
         let path = conn
             .as_ref()
-            .and_then(|conn| crate::attachment::lookup_md5(conn, chat, local_id, time, 43).ok()?)
+            .and_then(|conn| crate::attachment::lookup_md5(conn, chat, local_id, time, 43))
             .map(|md5| video_dir.join(crate::data::query::fmt_time(time, "%Y-%m")).join(format!("{md5}.mp4")))
             .filter(|path| path.is_file());
         msg["file"] = json!(path.map(|path| path.display().to_string()));

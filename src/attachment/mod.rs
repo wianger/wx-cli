@@ -10,7 +10,6 @@ mod resolver;
 mod silk;
 
 pub use attachment_id::{AttachmentId, AttachmentKind};
-pub use image_key::normalize_wxid;
 pub(crate) use resolver::lookup_md5;
 
 use crate::data::db::Db;

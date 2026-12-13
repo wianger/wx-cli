@@ -42,7 +42,7 @@ use roxmltree::{Document, Node};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use crate::attachment::{normalize_wxid, AttachmentId};
+use crate::attachment::AttachmentId;
 use super::db::Db;
 
 /// 拼查询条件：几个可选条件用 AND 连起来，参数按顺序跟着

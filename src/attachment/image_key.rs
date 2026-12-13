@@ -109,24 +109,6 @@ fn scan_candidate_buffer(
     None
 }
 
-/// 账号目录名（`wxid_abc_1a2b`）去掉后缀
-pub fn normalize_wxid(raw: &str) -> String {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return String::new();
-    }
-    if let Some(stripped) = raw.strip_prefix("wxid_") {
-        let head = stripped.split('_').next().unwrap_or(stripped);
-        return format!("wxid_{}", head);
-    }
-    if let Some((base, suffix)) = raw.rsplit_once('_') {
-        if suffix.len() == 4 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return base.to_string();
-        }
-    }
-    raw.to_string()
-}
-
 /// 附件目录里 V2 图片的第一个 AES 块（不同的最多 `max_templates` 个），用来验证候选密钥
 fn find_v2_template_ciphertexts(attach_dir: &Path, max_templates: usize, max_files: usize) -> Vec<[u8; 16]> {
     let mut out = collect_templates_with_suffix(attach_dir, "_t.dat", max_templates, max_files);
@@ -241,7 +223,7 @@ fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> Option<&
 
 #[cfg(test)]
 mod tests {
-    use super::{ascii_alnum_candidates, normalize_wxid};
+    use super::ascii_alnum_candidates;
 
     #[test]
     fn alnum_candidates_need_exact_length_runs() {
@@ -249,11 +231,5 @@ mod tests {
         assert_eq!(ascii_alnum_candidates(buf, 16), vec![&buf[3..19]]);
         // 嵌在更长的串里不算
         assert!(ascii_alnum_candidates(b"x0123456789ABCDefz", 16).is_empty());
-    }
-
-    #[test]
-    fn wxid_normalization_matches_expected_forms() {
-        assert_eq!(normalize_wxid("wxid_abc_def"), "wxid_abc");
-        assert_eq!(normalize_wxid("your_wxid_a1b2"), "your_wxid");
     }
 }

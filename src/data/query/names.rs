@@ -243,9 +243,33 @@ pub(crate) fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String
     }
 }
 
+/// 账号目录名（`wxid_abc_1a2b`）去掉后缀
+fn normalize_wxid(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if let Some(stripped) = raw.strip_prefix("wxid_") {
+        let head = stripped.split('_').next().unwrap_or(stripped);
+        return format!("wxid_{}", head);
+    }
+    if let Some((base, suffix)) = raw.rsplit_once('_') {
+        if suffix.len() == 4 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return base.to_string();
+        }
+    }
+    raw.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wxid_normalization_matches_expected_forms() {
+        assert_eq!(normalize_wxid("wxid_abc_def"), "wxid_abc");
+        assert_eq!(normalize_wxid("your_wxid_a1b2"), "your_wxid");
+    }
 
     #[test]
     fn prefers_friends_and_chats_and_refuses_to_guess() {

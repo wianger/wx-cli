@@ -27,23 +27,16 @@ pub fn lookup_md5(
     local_id: i64,
     create_time: i64,
     msg_local_type_lo32: i64,
-) -> Result<Option<String>> {
+) -> Option<String> {
     // 1) ChatName2Id: user_name -> rowid
-    let chat_id: Option<i64> = conn
-        .query_row(
-            "SELECT rowid FROM ChatName2Id WHERE user_name = ?1",
-            [chat],
-            |row| row.get(0),
-        )
-        .ok();
-    let Some(chat_id) = chat_id else {
-        return Ok(None);
-    };
+    let chat_id: i64 = conn
+        .query_row("SELECT rowid FROM ChatName2Id WHERE user_name = ?1", [chat], |row| row.get(0))
+        .ok()?;
 
     // 2) MessageResourceInfo:
     //    同 chat 内 local_id 会复用，必须连 create_time 一起匹配，否则会拿到别的消息的图
     //    message_local_type 高 32 bit 是版本/会话 flag，低 32 bit 才是真实类型
-    let packed: Option<Vec<u8>> = conn
+    let blob: Vec<u8> = conn
         .query_row(
             "SELECT packed_info FROM MessageResourceInfo
              WHERE chat_id = ?1
@@ -55,12 +48,8 @@ pub fn lookup_md5(
             rusqlite::params![chat_id, local_id, msg_local_type_lo32, create_time],
             |row| row.get(0),
         )
-        .ok();
-
-    let Some(blob) = packed else {
-        return Ok(None);
-    };
-    Ok(extract_md5_from_packed_info(&blob))
+        .ok()?;
+    extract_md5_from_packed_info(&blob)
 }
 
 /// 从 `MessageResourceInfo.packed_info` (protobuf) 提取 32 字节 ASCII hex md5。
@@ -139,7 +128,7 @@ fn three_month_candidates(unix_ts: i64) -> Vec<String> {
 
 /// 找到图片消息对应的本地 .dat 文件。`base` 是账号目录 `xwechat_files/<wxid>`。
 pub fn find_image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<PathBuf> {
-    let md5 = lookup_md5(conn, &id.chat, id.local_id, id.create_time, 3)?
+    let md5 = lookup_md5(conn, &id.chat, id.local_id, id.create_time, 3)
         .context("微信的资源库里没有这张图")?;
     let attach_root = base.join("msg").join("attach");
     find_dat_file(&attach_root, &id.chat, &md5, id.create_time)
@@ -221,16 +210,10 @@ mod tests {
         )
         .unwrap();
 
-        let old = lookup_md5(&conn, "room@chatroom", 7, 1000, 3)
-            .unwrap()
-            .unwrap();
-        let new = lookup_md5(&conn, "room@chatroom", 7, 2000, 3)
-            .unwrap()
-            .unwrap();
-        let other = lookup_md5(&conn, "room@chatroom", 7, 1500, 3).unwrap();
-        assert!(other.is_none());
-        assert_eq!(old, "11111111111111111111111111111111");
-        assert_eq!(new, "22222222222222222222222222222222");
+        let md5 = |time| lookup_md5(&conn, "room@chatroom", 7, time, 3);
+        assert_eq!(md5(1000).as_deref(), Some("11111111111111111111111111111111"));
+        assert_eq!(md5(2000).as_deref(), Some("22222222222222222222222222222222"));
+        assert_eq!(md5(1500), None);
     }
 
     #[test]
