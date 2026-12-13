@@ -171,6 +171,10 @@ pub fn new_messages(
     found.extend(more);
     found.sort_by(by_time);
     let truncated = cut || !rest.is_empty();
+    // 没给完就不推进检查时间，否则积压里一天以前的消息下次会被当成旧消息丢掉
+    if truncated {
+        next.checked_at = since + DAY;
+    }
     // 这次放不下的：把那张表的进度退回去，下次再返回
     for rest in rest {
         if let Some(seen) = next.seen.get_mut(&rest.shard).and_then(|s| s.get_mut(&rest.table)) {

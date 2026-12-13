@@ -173,6 +173,28 @@ fn unfetched_messages_after_late_ones_are_not_lost() {
     assert!(f.check(&mut progress, 10).is_empty());
 }
 
+/// 隔了好几天才看、一次给不完时，后面几次也要把积压给完。
+#[test]
+fn backlog_older_than_a_day_is_paged_through() {
+    let f = Fixture::new("backlog");
+    let now = jiff::Timestamp::now().as_second();
+    f.add("a", now, "a1");
+    let mut progress = None;
+    assert_eq!(f.check(&mut progress, 10), ["a1"]);
+    let mut p = serde_json::to_value(progress.take()).unwrap();
+    p["checked_at"] = json!(now - 5 * 24 * 3600);
+    progress = serde_json::from_value(p).unwrap();
+    for i in 0..3 {
+        f.add("a", now - 3 * 24 * 3600 + i, &format!("m{i}"));
+    }
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        got.extend(f.check(&mut progress, 1));
+    }
+    assert_eq!(got, ["m0", "m1", "m2"]);
+    assert!(f.check(&mut progress, 1).is_empty());
+}
+
 /// 分片暂时打不开（密钥失效）时进度要保留，修好后不重复给。
 #[test]
 fn progress_kept_while_shard_cannot_open() {
