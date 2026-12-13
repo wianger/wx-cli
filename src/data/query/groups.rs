@@ -109,63 +109,34 @@ pub(crate) fn decode_proto_varint(raw: &[u8], offset: usize) -> Option<(u64, usi
 pub(crate) fn proto_len_fields<'a>(raw: &'a [u8]) -> Vec<(u64, &'a [u8])> {
     let mut fields = Vec::new();
     let mut idx = 0usize;
-    while idx < raw.len() {
-        let Some((tag, next)) = decode_proto_varint(raw, idx) else {
-            break;
-        };
-        if next <= idx {
-            break;
-        }
+    // 读到坏数据就停；varint 至少占 1 字节，idx 一定往前走
+    while let Some((tag, next)) = decode_proto_varint(raw, idx) {
         idx = next;
-        let field_no = tag >> 3;
-        let wire_type = tag & 0x07;
-        match wire_type {
-            0 => {
-                let Some((_, next)) = decode_proto_varint(raw, idx) else {
-                    break;
-                };
-                if next <= idx {
-                    break;
-                }
-                idx = next;
-            }
-            1 => {
-                let Some(next) = idx.checked_add(8) else {
-                    break;
-                };
-                if next > raw.len() {
+        match tag & 0x07 {
+            0 => match decode_proto_varint(raw, idx) {
+                Some((_, next)) => idx = next,
+                None => break,
+            },
+            // 定长 8 字节、4 字节
+            1 | 5 => {
+                idx += if tag & 0x07 == 1 { 8 } else { 4 };
+                if idx > raw.len() {
                     break;
                 }
-                idx = next;
             }
             2 => {
                 let Some((size, next)) = decode_proto_varint(raw, idx) else {
                     break;
                 };
-                if next <= idx {
-                    break;
-                }
-                idx = next;
-                let Ok(size) = usize::try_from(size) else {
-                    break;
-                };
-                let Some(end) = idx.checked_add(size) else {
+                // 长度是数据里写的，坏数据可能大得离谱
+                let Some(end) = usize::try_from(size).ok().and_then(|size| next.checked_add(size)) else {
                     break;
                 };
                 if end > raw.len() {
                     break;
                 }
-                fields.push((field_no, &raw[idx..end]));
+                fields.push((tag >> 3, &raw[next..end]));
                 idx = end;
-            }
-            5 => {
-                let Some(next) = idx.checked_add(4) else {
-                    break;
-                };
-                if next > raw.len() {
-                    break;
-                }
-                idx = next;
             }
             _ => break,
         }
