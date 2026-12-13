@@ -14,10 +14,6 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     if key_hex.len() != 64 || !key_hex.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("SQLCipher key 必须是 64 位 hex，实际 len={}", key_hex.len());
     }
-    if !path.exists() {
-        bail!("数据库不存在: {}", path.display());
-    }
-
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -31,7 +27,6 @@ pub fn open_encrypted_readonly(path: &Path, key_hex: &str) -> Result<Connection>
     // 密钥不对时第一次读才会报错
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .with_context(|| format!("SQLCipher 密钥不匹配: {}", path.display()))?;
-    let _ = conn.execute_batch("PRAGMA query_only = ON");
     Ok(conn)
 }
 

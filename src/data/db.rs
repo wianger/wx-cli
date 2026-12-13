@@ -37,22 +37,18 @@ impl Db {
         self.all_keys.keys()
     }
 
-    pub fn key_hex(&self, rel_key: &str) -> Option<String> {
-        self.all_keys.get(rel_key).cloned()
-    }
-
     /// 打开查询用连接；没有密钥或文件不存在时返回 None。
     /// 消息分片的密钥失效时也返回 None（记下来，结果里提醒），别的分片照常查；
     /// 其他库的密钥失效直接报错。
     pub fn open(&self, rel_key: &str) -> Result<Option<Connection>> {
-        let Some(key_hex) = self.key_hex(rel_key) else {
+        let Some(key_hex) = self.all_keys.get(rel_key) else {
             return Ok(None);
         };
         let src = self.source_path(rel_key);
         if !src.exists() {
             return Ok(None);
         }
-        match sqlcipher::open_encrypted_readonly(&src, &key_hex) {
+        match sqlcipher::open_encrypted_readonly(&src, key_hex) {
             Ok(conn) => Ok(Some(conn)),
             Err(e) if sqlcipher::is_wrong_key(&e) => {
                 use super::meta::{is_shard_key, BIZ_SHARD, MESSAGE_SHARD};
