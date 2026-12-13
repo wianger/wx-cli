@@ -207,12 +207,33 @@ fn decrypt_template_block(aes_key: &[u8; 16], ciphertext: &[u8; 16]) -> bool {
     let mut block = aes::Block::from(*ciphertext);
     cipher.decrypt_block(&mut block);
     let block: [u8; 16] = block.into();
-    detect_image_format(&block) != "bin"
+    // bmp、tif 的文件头只有 2 到 4 字节且很常见，错密钥也容易蒙对，不拿来验证
+    matches!(detect_image_format(&block), "jpg" | "png" | "gif" | "webp" | "hevc")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ascii_alnum_candidates;
+    use super::{ascii_alnum_candidates, verify_aes_key};
+
+    fn encrypt(key: &[u8; 16], plain: &[u8]) -> [u8; 16] {
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
+        let mut block = [0u8; 16];
+        block[..plain.len()].copy_from_slice(plain);
+        let mut block = aes::Block::from(block);
+        aes::Aes128::new(key.into()).encrypt_block(&mut block);
+        block.into()
+    }
+
+    #[test]
+    fn key_must_decrypt_templates_to_a_distinctive_header() {
+        let key = *b"0123456789abcdef";
+        assert!(verify_aes_key(&key, &[encrypt(&key, &[0xFF, 0xD8, 0xFF, 0xE0])]));
+        assert!(!verify_aes_key(&key, &[encrypt(&key, b"BM")]));
+        assert!(!verify_aes_key(&key, &[encrypt(&key, &[0x49, 0x49, 0x2A, 0x00])]));
+        // 有一个样本解不开就不算
+        let jpg = encrypt(&key, &[0xFF, 0xD8, 0xFF]);
+        assert!(!verify_aes_key(&key, &[jpg, encrypt(b"fedcba9876543210", &[0xFF, 0xD8, 0xFF])]));
+    }
 
     #[test]
     fn alnum_candidates_need_exact_length_runs() {
