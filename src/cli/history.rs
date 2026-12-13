@@ -36,28 +36,25 @@ fn local_timestamp(time: DateTime) -> Result<i64> {
 const APPMSG_LINK: i64 = (5 << 32) | 49;
 const APPMSG_FILE: i64 = (6 << 32) | 49;
 
-/// 将消息类型字符串转为 local_type 整数，未知类型返回 None
-pub fn parse_msg_type(s: &str) -> Option<i64> {
+/// `--type` 能写的名字：消息类型表，加上 appmsg 的两个子类型
+pub fn msg_type_names() -> String {
     use crate::data::query::MSG_TYPES;
-    match s {
+    let names: Vec<&str> = MSG_TYPES.iter().map(|(_, id)| *id).chain(["link", "file"]).collect();
+    names.join("、")
+}
+
+/// 消息类型转成 local_type；未知类型报错，不能悄悄不过滤
+pub fn parse_msg_type(s: &str) -> Result<i64> {
+    use crate::data::query::MSG_TYPES;
+    let code = match s {
         // 微信 4.x 的 local_type 高 32 位是 appmsg 子类型：5 链接，6 文件
         "link" => Some(APPMSG_LINK),
         "file" => Some(APPMSG_FILE),
-        // 允许 agent 直接传数字 type_code
+        // 也可以直接写数字
         other if !other.is_empty() && other.chars().all(|c| c.is_ascii_digit()) => other.parse().ok(),
         other => MSG_TYPES.iter().find(|(_, id)| *id == other).map(|(code, _)| *code),
-    }
-}
-
-/// Agent-first：未知 `--type` 必须失败，禁止静默忽略过滤器。
-pub fn parse_msg_type_required(s: &str) -> Result<i64> {
-    parse_msg_type(s).ok_or_else(|| {
-        anyhow::anyhow!(
-            "未知消息类型 '{}'。支持: text, image, voice, video, card, sticker, location, \
-             link, file, appmsg, call, system, revoke，或数字编号",
-            s
-        )
-    })
+    };
+    code.ok_or_else(|| anyhow::anyhow!("未知消息类型 '{s}'，可选 {}，或数字编号", msg_type_names()))
 }
 
 #[cfg(test)]
@@ -66,12 +63,13 @@ mod tests {
 
     #[test]
     fn parse_msg_type_accepts_slugs_and_codes() {
-        assert_eq!(parse_msg_type("text"), Some(1));
-        assert_eq!(parse_msg_type("appmsg"), Some(49));
-        assert_eq!(parse_msg_type("file"), Some((6 << 32) | 49));
-        assert_eq!(parse_msg_type("link"), Some((5 << 32) | 49));
-        assert_eq!(parse_msg_type("49"), Some(49));
-        assert_eq!(parse_msg_type("revoke"), Some(10002));
-        assert!(parse_msg_type("not-a-type").is_none());
+        let parse = |s| parse_msg_type(s).ok();
+        assert_eq!(parse("text"), Some(1));
+        assert_eq!(parse("appmsg"), Some(49));
+        assert_eq!(parse("file"), Some((6 << 32) | 49));
+        assert_eq!(parse("link"), Some((5 << 32) | 49));
+        assert_eq!(parse("49"), Some(49));
+        assert_eq!(parse("revoke"), Some(10002));
+        assert!(parse_msg_type("not-a-type").unwrap_err().to_string().contains("text、image"));
     }
 }

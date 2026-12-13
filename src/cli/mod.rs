@@ -7,8 +7,6 @@ use crate::data::{self, meta::{BIZ_SHARD, MESSAGE_SHARD}, query as q};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-const MSG_TYPE_HELP: &str = "消息类型：text、image、voice、video、card、sticker、location、link、file、appmsg、call、system、revoke，或数字编号";
-
 /// wx — 微信本地数据 CLI
 #[derive(Parser)]
 // 同一个参数写两次时以后一个为准：翻页时直接在原命令后面加提示里的 --until
@@ -51,7 +49,7 @@ enum Commands {
         /// 结束时间（含）：写法同 --since，只写日期算到当天结束；翻页时按提示加
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
+        #[arg(long = "type", value_name = "TYPE", help = format!("消息类型：{}，或数字编号", history::msg_type_names()), value_parser = history::parse_msg_type)]
         msg_type: Option<i64>,
         /// 存成文件，不显示在屏幕上
         #[arg(short = 'o', long)]
@@ -76,7 +74,7 @@ enum Commands {
         /// 结束时间（含）：写法同 --since，只写日期算到当天结束
         #[arg(long, value_parser = history::parse_time_end)]
         until: Option<i64>,
-        #[arg(long = "type", value_name = "TYPE", help = MSG_TYPE_HELP, value_parser = history::parse_msg_type_required)]
+        #[arg(long = "type", value_name = "TYPE", help = format!("消息类型：{}，或数字编号", history::msg_type_names()), value_parser = history::parse_msg_type)]
         msg_type: Option<i64>,
         /// 输出完整数据（JSON）
         #[arg(long)]
