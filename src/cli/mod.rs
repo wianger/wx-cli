@@ -101,7 +101,7 @@ enum Commands {
     },
     /// 获取自上次检查以来的新消息
     NewMessages {
-        /// 显示数量上限（没显示的下次接着显示）
+        /// 大约显示多少条（同一个聊天的迟到消息会一起显示，可能略多；没显示的下次接着显示）
         #[arg(short = 'n', long, default_value = "200", value_parser = at_least_one)]
         limit: usize,
         /// 输出完整数据（JSON）

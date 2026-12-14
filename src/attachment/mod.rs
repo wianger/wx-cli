@@ -48,14 +48,26 @@ pub fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value
                     Err(e) => failed = failed.or(Some(e)),
                 }
             }
-            match voice(&conns, &id)? {
-                Some(exported) => exported,
-                None => return Err(failed.unwrap_or_else(|| anyhow::anyhow!("本地没有这条语音"))),
+            match (voice(&conns, &id)?, failed) {
+                (Some(exported), _) => exported,
+                (None, Some(e)) => return Err(e),
+                (None, None) => {
+                    // init 之后微信新建的语音库还没有密钥，语音可能在里面
+                    let unkeyed = unkeyed_media_dbs(db);
+                    if unkeyed.is_empty() {
+                        bail!("本地没有这条语音");
+                    }
+                    bail!(
+                        "本地没有这条语音，也可能在还没有密钥的 {} 里：请运行 {}",
+                        unkeyed.join("、"),
+                        crate::config::RECOMMENDED_KEY_EXTRACT_HINT
+                    );
+                }
             }
         }
     };
     if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).with_context(|| format!("创建目录失败：{}", parent.display()))?;
     }
     std::fs::write(&output, &exported.data)
         .with_context(|| format!("写入失败：{}", output.display()))?;
@@ -102,6 +114,22 @@ fn image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<Exported> 
             )),
         },
     })
+}
+
+/// 磁盘上有、但 all_keys.json 里没有密钥的语音库
+fn unkeyed_media_dbs(db: &Db) -> Vec<String> {
+    let keyed: std::collections::HashSet<&String> = db.rel_keys().collect();
+    let mut names: Vec<String> = std::fs::read_dir(db.db_dir().join("message"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("media_") && name.ends_with(".db"))
+        .map(|name| format!("message/{name}"))
+        .filter(|key| !keyed.contains(key))
+        .collect();
+    names.sort();
+    names
 }
 
 /// 在各个语音库里找这条语音并转成 wav；哪个库都没有时为 None

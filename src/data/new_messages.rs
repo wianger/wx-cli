@@ -29,7 +29,7 @@ struct Found {
     message: Value,
 }
 
-/// 返回 `{ messages, progress }`，最多 `limit` 条，多出来的下次返回。
+/// 返回 `{ messages, progress }`，约 `limit` 条，多出来的下次返回；同一个聊天里时间早但编号大的迟到消息会一起带出，可能超过 `limit`。
 ///
 /// 第一次（`progress` 为 None）从 24 小时前开始。
 pub fn new_messages(

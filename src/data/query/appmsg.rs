@@ -13,11 +13,8 @@ pub fn appmsg_type_code(content: &str) -> Option<i64> {
         .filter(|&n| n > 0)
 }
 
-pub(crate) fn parse_appmsg(text: &str) -> Option<String> {
-    if let Some(parsed) = parse_appmsg_dom(text) {
-        return Some(parsed);
-    }
-    parse_appmsg_text(text)
+pub(crate) fn parse_appmsg(text: &str) -> String {
+    parse_appmsg_dom(text).unwrap_or_else(|| parse_appmsg_text(text))
 }
 
 fn parse_appmsg_dom(text: &str) -> Option<String> {
@@ -33,44 +30,29 @@ fn parse_appmsg_dom(text: &str) -> Option<String> {
 }
 
 /// 链接、引用、小程序等：直接按标签取标题和摘要。文件（6）和聊天记录（19）走上面的 DOM 解析
-fn parse_appmsg_text(text: &str) -> Option<String> {
+fn parse_appmsg_text(text: &str) -> String {
     let get = |tag| extract_xml_text(text, tag).map(display_text).unwrap_or_default();
     let title = get("title");
+    // 有标题时写成“[标签] 标题”，没有就只写标签
+    let titled = |label: &str| if title.is_empty() { label.to_string() } else { format!("{label} {title}") };
     let atype = extract_xml_text(text, "type").unwrap_or_default();
     match atype.as_str() {
-        "8" => Some("[表情]".into()),
+        "8" => "[表情]".into(),
         // 这几种没有标题
-        "24" if title.is_empty() => Some(format!("[笔记] {}", get("des"))),
-        "51" => Some(format!("[视频号] {}: {}", get("nickname"), get("desc"))),
-        "87" => Some(format!("[群公告] {}", get("textannouncement"))),
-        "6" => Some(if !title.is_empty() {
-            format!("[文件] {}", title)
-        } else {
-            "[文件]".into()
-        }),
+        "24" if title.is_empty() => format!("[笔记] {}", get("des")),
+        "51" => format!("[视频号] {}: {}", get("nickname"), get("desc")),
+        "87" => format!("[群公告] {}", get("textannouncement")),
+        "6" => titled("[文件]"),
         "57" => {
-            let ref_content = quote_refermsg_content(text).unwrap_or_default();
-            let quote = if !title.is_empty() {
-                format!("[引用] {}", title)
-            } else {
-                "[引用]".into()
-            };
-            if !ref_content.is_empty() {
-                Some(format!("{}\n  \u{21b3} {}", quote, ref_content))
-            } else {
-                Some(quote)
+            let quote = titled("[引用]");
+            match quote_refermsg_content(text) {
+                Some(ref_content) if !ref_content.is_empty() => format!("{}\n  \u{21b3} {}", quote, ref_content),
+                _ => quote,
             }
         }
-        "33" | "36" | "44" => Some(if !title.is_empty() {
-            format!("[小程序] {}", title)
-        } else {
-            "[小程序]".into()
-        }),
-        _ => Some(if !title.is_empty() {
-            format!("[链接] {}", title)
-        } else {
-            "[链接/文件]".into()
-        }),
+        "33" | "36" | "44" => titled("[小程序]"),
+        _ if title.is_empty() => "[链接/文件]".into(),
+        _ => titled("[链接]"),
     }
 }
 
@@ -195,10 +177,8 @@ fn quote_refermsg_content(text: &str) -> Option<String> {
 
 fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> {
     let unescaped = display_text(raw.to_string());
-    if unescaped.contains("<appmsg")
-        && let Some(parsed) = parse_appmsg(&unescaped)
-    {
-        return Some(parsed);
+    if unescaped.contains("<appmsg") {
+        return Some(parse_appmsg(&unescaped));
     }
     let collapsed = collapse_text(&unescaped, max_chars);
     if collapsed.is_empty() {
@@ -302,10 +282,8 @@ mod tests {
         "#;
 
         assert_eq!(
-            parse_appmsg(xml).as_deref(),
-            Some(
+            parse_appmsg(xml),
                 "[合并聊天记录] 群聊的聊天记录 (2条)\n  - 张三: 早上好 & coffee\n  - 李四: [图片]"
-            )
         );
     }
 
@@ -326,8 +304,8 @@ mod tests {
         "#;
 
         assert_eq!(
-            parse_appmsg(xml).as_deref(),
-            Some("[文件] report.pdf (1.5 KB, pdf)")
+            parse_appmsg(xml),
+            "[文件] report.pdf (1.5 KB, pdf)"
         );
     }
 
@@ -349,8 +327,8 @@ mod tests {
         "#;
 
         assert_eq!(
-            parse_appmsg(xml).as_deref(),
-            Some("[引用] 我也没有用ai啊\n  \u{21b3} 不再熬夜: 昨天用 claude 爬小红书数据来着")
+            parse_appmsg(xml),
+            "[引用] 我也没有用ai啊\n  \u{21b3} 不再熬夜: 昨天用 claude 爬小红书数据来着"
         );
     }
 

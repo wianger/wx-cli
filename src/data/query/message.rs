@@ -296,11 +296,8 @@ pub(crate) fn fmt_content(
         content
     };
 
-    if base == 49
-        && text.contains("<appmsg")
-        && let Some(parsed) = parse_appmsg(text)
-    {
-        return parsed;
+    if base == 49 && text.contains("<appmsg") {
+        return parse_appmsg(text);
     }
     text.to_string()
 }
