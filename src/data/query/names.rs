@@ -178,10 +178,10 @@ pub fn q_contacts(names: &Names, query: Option<&str>, limit: usize) -> Result<Va
     }
 
     // 重名的再按 username 排，保证每次顺序一样
-    contacts.sort_by(|a, b| {
-        let key = |c: &'_ Value| (c["display"].to_string(), c["username"].to_string());
-        key(a).cmp(&key(b))
-    });
+    fn key(c: &Value) -> (&str, &str) {
+        (c["display"].as_str().unwrap_or_default(), c["username"].as_str().unwrap_or_default())
+    }
+    contacts.sort_by(|a, b| key(a).cmp(&key(b)));
 
     let total = contacts.len();
     contacts.truncate(limit);

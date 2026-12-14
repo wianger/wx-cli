@@ -458,6 +458,20 @@ fn contacts_only_private_friends() {
     assert_eq!((one["contacts"].as_array().unwrap().len(), &one["total"], &one["truncated"]), (1, &json!(2), &json!(true)));
 }
 
+/// 按名字本身排序，名字里有引号也一样。
+#[test]
+fn contacts_sorted_by_plain_name() {
+    let f = Fixture::new("contacts-sort");
+    f.contact
+        .execute_batch(
+            r#"CREATE TABLE contact(username, nick_name, remark, verify_flag, flag);
+             INSERT INTO contact VALUES ('wxid_1', 'a#b', '', 0, 1), ('wxid_2', 'a"b', '', 0, 1);"#,
+        )
+        .unwrap();
+    let all = q_contacts(&load_names(&f.db).unwrap(), None, 10).unwrap();
+    assert_eq!(col(&all, "contacts", "username"), [json!("wxid_2"), json!("wxid_1")]);
+}
+
 /// 有成员表时列出全部成员：群主在前，备注优先，找不到联系人的不列。
 #[test]
 fn members_from_member_table() {
