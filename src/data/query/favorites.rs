@@ -102,33 +102,3 @@ pub fn q_favorites(
         "truncated": truncated,
     }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extract_favorite_url_reads_link_tag() {
-        let xml = concat!(
-            "<favitem>",
-            "<type>5</type>",
-            "<link><![CDATA[https://mp.weixin.qq.com/s?__biz=foo&mid=1]]></link>",
-            "</favitem>"
-        );
-        assert_eq!(
-            extract_favorite_url(xml).as_deref(),
-            Some("https://mp.weixin.qq.com/s?__biz=foo&mid=1")
-        );
-    }
-
-    #[test]
-    fn extract_favorite_url_ignores_non_http_values() {
-        let xml = concat!(
-            "<favitem>",
-            "<type>5</type>",
-            "<link>weixin://favorites/item/1</link>",
-            "</favitem>"
-        );
-        assert_eq!(extract_favorite_url(xml), None);
-    }
-}

@@ -420,34 +420,17 @@ mod tests {
         assert_eq!(text(42, card), "[名片] 小王");
     }
 
+    /// 类型名和 `--type` 的写法一致：只看低 32 位，认不出的是 type_N；链接/文件类再带 appmsg_type
     #[test]
-    fn type_code_masks_high_bits() {
-        // high flags set (common WCDB pattern)
+    fn type_fields() {
         let raw = 1i64 | (1i64 << 32);
-        assert_eq!(type_code(raw), 1);
-        assert_eq!(type_id(raw), "text");
-    }
-
-    #[test]
-    fn type_id_matches_cli_slugs() {
-        assert_eq!(type_id(49), "appmsg");
-        assert_eq!(type_id(999), "type_999");
-    }
-
-    #[test]
-    fn appmsg_type_from_xml() {
+        assert_eq!((type_code(raw), type_id(raw)), (1, "text".to_string()));
+        assert_eq!((type_id(49), type_id(999)), ("appmsg".to_string(), "type_999".to_string()));
         let xml = r#"<msg><appmsg><type>57</type><title>hi</title></appmsg></msg>"#;
-        assert_eq!(appmsg_type_code(xml), Some(57));
-        assert_eq!(appmsg_type_code("plain text"), None);
-    }
-
-    #[test]
-    fn attach_type_fields_sets_agent_keys() {
+        assert_eq!((appmsg_type_code(xml), appmsg_type_code("plain text")), (Some(57), None));
         let mut msg = json!({});
-        let xml = r#"wxid_x:\n<msg><appmsg><type>6</type></appmsg></msg>"#;
-        attach_type_fields(&mut msg, 49, xml);
-        assert_eq!(msg["type"], "appmsg");
-        assert_eq!(msg["appmsg_type"], 6);
+        attach_type_fields(&mut msg, 49, r#"wxid_x:\n<msg><appmsg><type>6</type></appmsg></msg>"#);
+        assert_eq!((&msg["type"], &msg["appmsg_type"]), (&json!("appmsg"), &json!(6)));
     }
 
     #[test]

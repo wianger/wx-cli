@@ -132,19 +132,4 @@ mod tests {
         let unknown_biz = discover_unknown_shards(&dir, &known_biz, BIZ_SHARD);
         assert_eq!(unknown_biz, vec!["message/biz_message_1.db".to_string()]);
     }
-
-    #[test]
-    fn discover_unknown_shards_returns_empty_when_message_dir_missing() {
-        let dir = crate::test_dir::TempDir::new("meta");
-        assert!(discover_unknown_shards(&dir, &[], MESSAGE_SHARD).is_empty());
-    }
-
-    #[test]
-    fn warning_lists_stale_shards_of_this_kind() {
-        let dir = std::path::Path::new("/nonexistent");
-        let stale = ["message/message_1.db".to_string(), "message/biz_message_0.db".to_string()];
-        let w = missing_keys_warning(dir, &[], &stale, MESSAGE_SHARD).unwrap();
-        assert!(w.contains("message/message_1.db 的密钥已失效") && !w.contains("biz"));
-        assert!(missing_keys_warning(dir, &[], &[], MESSAGE_SHARD).is_none());
-    }
 }

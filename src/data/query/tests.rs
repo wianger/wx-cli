@@ -494,6 +494,47 @@ fn members_from_member_table() {
     assert_eq!(col(&v, "members", "display"), [json!("Bob"), json!("明哥")]);
 }
 
+/// 没有成员表时只列消息里说过话的人：按名字排，不含群自己，没有群主；消息分片缺密钥时提醒放在前面。
+#[test]
+fn members_fall_back_to_message_senders() {
+    let mut f = Fixture::new("members-fallback");
+    // chat_room 里没有这个群，也没有 chatroom_member 表
+    f.contact
+        .execute_batch(
+            "CREATE TABLE chat_room(id INTEGER PRIMARY KEY, username, owner, ext_buffer BLOB);
+             INSERT INTO chat_room VALUES (7, 'other@chatroom', 'wxid_a', NULL);",
+        )
+        .unwrap();
+    let group = "g@chatroom";
+    f.add(group, 100, "x"); // real_sender_id 为 0，不算
+    f.msg
+        .execute_batch(&format!(
+            "CREATE TABLE Name2Id(user_name TEXT);
+             INSERT INTO Name2Id(rowid, user_name) VALUES (1, 'wxid_b'), (2, 'wxid_a'), (3, '{group}');
+             INSERT INTO [Msg_{:x}](local_type, sort_seq, create_time, real_sender_id, message_content, WCDB_CT_message_content)
+             VALUES (1, 101000, 101, 1, 'x', 0), (1, 102000, 102, 2, 'x', 0), (1, 103000, 103, 1, 'x', 0),
+                (1, 104000, 104, 3, 'x', 0), (1, 105000, 105, 99, 'x', 0);",
+            md5::compute(group)
+        ))
+        .unwrap();
+    f.names.map.extend([("wxid_a".to_string(), "Alice".to_string()), ("wxid_b".to_string(), "Bob".to_string())]);
+    let senders_only = "本地没有这个群的成员表，只列出了在本地消息里说过话的人";
+    let v = q_members(&f.db, &f.names, group).unwrap();
+    assert_eq!(col(&v, "members", "username"), [json!("wxid_a"), json!("wxid_b")]);
+    assert_eq!(col(&v, "members", "display"), [json!("Alice"), json!("Bob")]);
+    assert_eq!(col(&v, "members", "is_owner"), [json!(false), json!(false)]);
+    assert_eq!(v["warning"], json!(senders_only));
+
+    let none = q_members(&f.db, &f.names, "h@chatroom").unwrap();
+    assert_eq!(none["members"], json!([]));
+    assert_eq!(none["warning"], json!("本地没有这个群的成员表，也没有这个群的消息"));
+
+    std::fs::write(f.db.source_path("message/message_1.db"), b"").unwrap();
+    let v = q_members(&f.db, &f.names, group).unwrap();
+    let w = v["warning"].as_str().unwrap();
+    assert!(w.starts_with("message/message_1.db 没有密钥，结果可能不完整") && w.ends_with(&format!("；{senders_only}")), "{w}");
+}
+
 /// 收藏新的在前，能按类型和关键词筛，文章带链接，-n 截断时说明。
 #[test]
 fn favorites_listed_and_truncated() {
@@ -503,14 +544,17 @@ fn favorites_listed_and_truncated() {
         "CREATE TABLE fav_db_item(local_id, type, update_time, content, fromusr, realchatname);
          INSERT INTO fav_db_item VALUES
             (1, 1, 100, '<favitem><desc>note one</desc></favitem>', 'a', ''),
-            (2, 5, 300, '<favitem><pagetitle>Article</pagetitle><link>https://example.com/x</link></favitem>', 'a', ''),
-            (3, 1, 200, '<favitem><desc>keyword here</desc></favitem>', 'a', '');",
+            (2, 5, 300, '<favitem><pagetitle>Article</pagetitle><link><![CDATA[https://example.com/x?a=1&b=2]]></link></favitem>', 'a', ''),
+            (3, 1, 200, '<favitem><desc>keyword here</desc></favitem>', 'a', ''),
+            (4, 5, 50, '<favitem><pagetitle>App</pagetitle><link>weixin://favorites/item/1</link></favitem>', 'a', '');",
     );
     let run = |limit, t, q: Option<&str>| q_favorites(&f.db, &f.names, limit, t, q.map(String::from)).unwrap();
     let all = run(10, None, None);
-    assert_eq!((col(&all, "items", "id"), &all["truncated"]), (vec![json!(2), json!(3), json!(1)], &json!(false)));
+    assert_eq!((col(&all, "items", "id"), &all["truncated"]), (vec![json!(2), json!(3), json!(1), json!(4)], &json!(false)));
     let art = &all["items"][0];
-    assert_eq!((&art["type"], &art["preview"], &art["url"], &art["from"]), (&json!("article"), &json!("Article"), &json!("https://example.com/x"), &json!("a")));
+    assert_eq!((&art["type"], &art["preview"], &art["url"], &art["from"]), (&json!("article"), &json!("Article"), &json!("https://example.com/x?a=1&b=2"), &json!("a")));
+    // 不是 http(s) 的链接不给 url
+    assert!(all["items"][3].get("url").is_none());
     let two = run(2, None, None);
     assert_eq!((col(&two, "items", "id"), &two["truncated"]), (vec![json!(2), json!(3)], &json!(true)));
     assert_eq!(col(&run(10, Some(1), None), "items", "id"), [json!(3), json!(1)]);
@@ -577,14 +621,47 @@ fn sns_notifications_listed_and_truncated() {
     assert_eq!(col(&run(10, Some(150)), "notifications", "timestamp"), [json!(300), json!(200)]);
 }
 
+/// 朋友圈按 --user 筛（名字也认，转发帖看 XML 里的作者），按发帖时间新的在前，-n 截断时说明。
+#[test]
+fn sns_feed_filtered_by_user_and_sorted_by_time() {
+    let mut f = Fixture::new("sns-feed");
+    let sns = f.extra_db("sns/sns.db", "CREATE TABLE SnsTimeLine(tid INTEGER, user_name TEXT, content TEXT);");
+    // tid 的顺序和发帖时间不一致；tid 2 的 user_name 列为空，作者只在 XML 里
+    for (tid, column, author, ts, text) in [
+        (1, "wxid_b", "wxid_b", 300, "b latest"),
+        (2, "", "wxid_b", 200, "b forwarded"),
+        (3, "wxid_b", "wxid_b", 100, "b first"),
+        (4, "wxid_c", "wxid_c", 400, "c post"),
+    ] {
+        let xml = format!(
+            "<SnsDataItem><TimelineObject><username>{author}</username><createTime>{ts}</createTime>\
+             <contentDesc>{text}</contentDesc></TimelineObject></SnsDataItem>"
+        );
+        sns.execute("INSERT INTO SnsTimeLine VALUES (?1, ?2, ?3)", rusqlite::params![tid, column, xml]).unwrap();
+    }
+    f.names.map.insert("wxid_b".into(), "鲍勃".into());
+    f.names.friends.insert("wxid_b".into());
+    let run = |limit, user: Option<&str>| q_sns_feed(&f.db, &f.names, None, limit, None, None, user);
+    let bob = run(10, Some("鲍勃")).unwrap();
+    assert_eq!((col(&bob, "posts", "content"), &bob["truncated"]), (vec![json!("b latest"), json!("b forwarded"), json!("b first")], &json!(false)));
+    assert_eq!(col(&bob, "posts", "author"), vec![json!("鲍勃"); 3]);
+    let two = run(2, Some("鲍勃")).unwrap();
+    assert_eq!((col(&two, "posts", "tid"), &two["truncated"]), (vec![json!(1), json!(2)], &json!(true)));
+    assert_eq!(col(&run(10, None).unwrap(), "posts", "tid"), [json!(4), json!(1), json!(2), json!(3)]);
+    assert!(run(10, Some("nobody")).is_err());
+}
+
 /// 磁盘上有分片没密钥、又有分片密钥失效时，两件事都要提醒；别的分片类型不受影响。
 #[test]
 fn missing_and_stale_shards_both_warned() {
     use super::super::meta::{missing_keys_warning, BIZ_SHARD, MESSAGE_SHARD};
     let f = Fixture::new("missing-keys");
     std::fs::write(f.db.source_path("message/message_1.db"), b"").unwrap();
-    let stale = ["message/message_2.db".to_string()];
+    let stale = ["message/message_2.db".to_string(), "message/biz_message_0.db".to_string()];
     let w = missing_keys_warning(f.db.db_dir(), &f.names.msg_db_keys, &stale, MESSAGE_SHARD).unwrap();
     assert!(w.starts_with("message/message_1.db 没有密钥；message/message_2.db 的密钥已失效，已跳过，结果可能不完整"), "{w}");
-    assert!(missing_keys_warning(f.db.db_dir(), &[], &stale, BIZ_SHARD).is_none());
+    assert!(!w.contains("biz"), "{w}");
+    assert!(missing_keys_warning(f.db.db_dir(), &[], &stale[..1], BIZ_SHARD).is_none());
+    // 没有 message 目录、也没有失效的分片：不提醒
+    assert!(missing_keys_warning(&f.root.join("none"), &[], &[], MESSAGE_SHARD).is_none());
 }

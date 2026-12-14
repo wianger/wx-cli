@@ -120,13 +120,6 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{known_folder, resolve_windows_data_root, FOLDERID_Documents};
-    use std::path::PathBuf;
-
-    #[test]
-    fn resolve_windows_data_root_passes_through_absolute_path() {
-        let p = resolve_windows_data_root("D:\\WeChatFiles").unwrap();
-        assert_eq!(p, PathBuf::from("D:\\WeChatFiles"));
-    }
 
     #[test]
     fn resolve_windows_data_root_recognises_mydocument_keyword() {

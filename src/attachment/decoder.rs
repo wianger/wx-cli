@@ -192,26 +192,59 @@ mod tests {
         assert_eq!(detect_image_format(&[0, 0, 0, 0]), "bin");
     }
 
-    #[test]
-    fn decodes_aes_raw_and_xor_parts() {
+    /// 拼一个 V2 .dat：头部写明文长度，aes 段按 PKCS7 补齐后加密，xor 段逐字节异或
+    fn v2_file(aes_plain: &[u8], raw: &[u8], xor_plain: &[u8]) -> Vec<u8> {
         use aes::cipher::{BlockCipherEncrypt, KeyInit};
-        let head = b"\xFF\xD8\xFFhead";
-        let mut block = [9u8; 16]; // PKCS7：补 9 个字节
-        block[..7].copy_from_slice(head);
-        let mut block = aes::Block::from(block);
-        aes::Aes128::new(&KEY.aes_key.into()).encrypt_block(&mut block);
+        let aes = aes::Aes128::new(&KEY.aes_key.into());
+        let pad = 16 - aes_plain.len() % 16;
+        let mut padded = aes_plain.to_vec();
+        padded.extend(std::iter::repeat(pad as u8).take(pad));
 
         let mut file = V2_MAGIC.to_vec();
-        file.extend(7u32.to_le_bytes());
-        file.extend(4u32.to_le_bytes());
+        file.extend((aes_plain.len() as u32).to_le_bytes());
+        file.extend((xor_plain.len() as u32).to_le_bytes());
         file.push(0);
-        file.extend(block);
-        file.extend(b"raw");
-        file.extend(b"tail".map(|b| b ^ KEY.xor_key));
+        for chunk in padded.chunks(16) {
+            let mut block = aes::Block::from(<[u8; 16]>::try_from(chunk).unwrap());
+            aes.encrypt_block(&mut block);
+            file.extend(block);
+        }
+        file.extend(raw);
+        file.extend(xor_plain.iter().map(|b| b ^ KEY.xor_key));
+        file
+    }
 
-        let (data, format) = decode_v2(&file, &KEY).unwrap();
+    #[test]
+    fn decodes_aes_raw_and_xor_parts() {
+        let (data, format) = decode_v2(&v2_file(b"\xFF\xD8\xFFhead", b"raw", b"tail"), &KEY).unwrap();
         assert_eq!(data, b"\xFF\xD8\xFFheadrawtail");
         assert_eq!(format, "jpg");
+    }
+
+    /// aes_size 正好是 16 的倍数时 PKCS7 多补一整块，要跳过这块再接 raw 段
+    #[test]
+    fn aes_size_multiple_of_16_has_extra_padding_block() {
+        let head = b"\xFF\xD8\xFF0123456789abc";
+        assert_eq!(head.len(), 16);
+        let file = v2_file(head, b"raw", b"");
+        assert_eq!(file.len(), HEADER_SIZE + 32 + 3);
+        let (data, format) = decode_v2(&file, &KEY).unwrap();
+        assert_eq!((data, format), ([&head[..], b"raw"].concat(), "jpg"));
+    }
+
+    /// 头部写的长度和文件对不上时报错，不越界读
+    #[test]
+    fn rejects_sizes_beyond_file() {
+        let file = v2_file(b"\xFF\xD8\xFFhead", b"raw", b"tail"); // 15 + 16 + 3 + 4 = 38 字节
+        let error = |aes_size: u32, xor_size: u32| {
+            let mut file = file.clone();
+            file[6..10].copy_from_slice(&aes_size.to_le_bytes());
+            file[10..14].copy_from_slice(&xor_size.to_le_bytes());
+            decode_v2(&file, &KEY).unwrap_err().to_string()
+        };
+        assert!(error(32, 4).contains("aes_size=32"));
+        assert!(error(7, 100).contains("xor_size=100"));
+        assert!(error(7, 10).contains("重叠"));
     }
 
     #[test]

@@ -318,6 +318,12 @@ mod tests {
             panic!("unknown favorite type should fail");
         };
         assert!(err.to_string().contains("可选 text"), "{err}");
+        // 未知消息类型在 clap 解析时就报错，不会悄悄不过滤
+        let Err(err) = Cli::try_parse_from(["wx", "history", "x", "--type", "nope"]) else {
+            panic!("unknown message type should fail");
+        };
+        assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{err}");
+        assert!(err.to_string().contains("未知消息类型 'nope'"), "{err}");
     }
 
     #[test]
@@ -334,15 +340,5 @@ mod tests {
             }
             assert!(Cli::try_parse_from(args).is_err(), "{cmd} -n 0 应该报错");
         }
-    }
-
-    #[test]
-    fn clap_rejects_unknown_type_before_dispatch() {
-        let err = match Cli::try_parse_from(["wx", "history", "x", "--type", "nope"]) {
-            Ok(_) => panic!("unknown --type must fail at clap parse"),
-            Err(e) => e,
-        };
-        assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{err}");
-        assert!(err.to_string().contains("nope"), "{err}");
     }
 }
