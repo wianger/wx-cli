@@ -56,6 +56,12 @@ Section
   WriteRegStr HKCU "${REG}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${REG}" "NoModify" 1
   WriteRegDWORD HKCU "${REG}" "NoRepair" 1
+  ; $0 是 SetPath 里 PowerShell 的退出码，0 才是加进 PATH 了
+  StrCmp $0 0 path_ok
+  MessageBox MB_OK|MB_ICONEXCLAMATION "wx 已安装，但没能把安装目录加进 PATH。请手动把下面的目录加进用户环境变量 Path：$\r$\n$INSTDIR" /SD IDOK
+  DetailPrint "没能把 $INSTDIR 加进 PATH，请手动添加。"
+  Return
+  path_ok:
   DetailPrint "安装完成。重新打开终端，就可以使用 wx。"
 SectionEnd
 

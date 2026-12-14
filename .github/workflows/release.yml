@@ -72,6 +72,7 @@ jobs:
           $dir = "$env:LOCALAPPDATA\Programs\wx-cli"
           & "$dir\wx.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains $dir) { throw 'Install did not add wx to PATH.' }
           Start-Process "$dir\uninstall.exe" /S -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) { throw 'Uninstall left files behind.' }
