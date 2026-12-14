@@ -32,5 +32,5 @@ test job（Windows；每次推送到 main 由 release.yml 调用 ci.yml，只跑
         ↓ 通过后
 build job（Windows，编译并测试安装器；版本号变了、打 tag 或手动运行时才编译）
         ↓ 通过后
-release job（版本号变了或打 tag 时发布 wx-setup.exe）
+release job（版本号变了或打 tag 时发布 wx-setup.exe 和 wx-setup.exe.sha256；打 tag 时 tag 必须和 Cargo.toml 版本一致）
 ```

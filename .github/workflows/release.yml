@@ -11,9 +11,15 @@ on:
 permissions:
   contents: read
 
+# 两次推送挨得很近时排队跑，免得都以为标签还没有、同时发版
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.check.outputs.tag }}
       build: ${{ steps.check.outputs.build }}
@@ -24,6 +30,10 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag=$GITHUB_REF_NAME; build=true; publish=true
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            if [ "$tag" != "v$version" ]; then
+              echo "标签 $tag 和 Cargo.toml 的版本 $version 不一致"; exit 1
+            fi
           else
             tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
@@ -50,9 +60,12 @@ jobs:
     needs: [version, test]
     if: needs.version.outputs.build == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -76,11 +89,14 @@ jobs:
           Start-Process "$dir\uninstall.exe" /S -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) { throw 'Uninstall left files behind.' }
+          "$((Get-FileHash wx-setup.exe -Algorithm SHA256).Hash.ToLower())  wx-setup.exe" | Out-File -Encoding ascii wx-setup.exe.sha256
 
       - uses: actions/upload-artifact@v7
         with:
           name: wx-setup.exe
-          path: wx-setup.exe
+          path: |
+            wx-setup.exe
+            wx-setup.exe.sha256
 
   publish-release:
     needs: [version, build]
@@ -88,9 +104,12 @@ jobs:
     permissions:
       contents: write
     if: needs.version.outputs.publish == 'true'
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
