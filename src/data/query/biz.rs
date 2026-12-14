@@ -24,10 +24,7 @@ struct BizArticle {
 fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &str) -> Vec<BizArticle> {
     let mut items = Vec::new();
     let mut search_from = 0;
-    loop {
-        let Some(item_start) = xml[search_from..].find("<item>") else {
-            break;
-        };
+    while let Some(item_start) = xml[search_from..].find("<item>") {
         let abs_start = search_from + item_start;
         let Some(item_end) = xml[abs_start..].find("</item>") else {
             break;

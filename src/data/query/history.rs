@@ -153,7 +153,7 @@ fn history_of_all(
 ) -> Result<Value> {
     // 时间范围内可能有消息的会话全部查，最近活跃的在前，便于早停
     let mut sessions = session_timestamps(db)?;
-    sessions.retain(|(_, last)| since.map_or(true, |s| *last >= s));
+    sessions.retain(|(_, last)| since.is_none_or(|s| *last >= s));
     sessions.sort_by_key(|(_, last)| std::cmp::Reverse(*last));
 
     let mut conns = Vec::new();
@@ -183,7 +183,7 @@ fn history_of_all(
 
     for (idx, (uname, _)) in sessions.iter().enumerate() {
         let table = msg_table(uname);
-        let chat_type = chat_type_of(uname, &names);
+        let chat_type = chat_type_of(uname, names);
         let is_group = chat_type == "group";
         let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
         // 最坏情况下这一页全来自同一个会话，所以每个会话都要取够 limit 条
@@ -196,7 +196,7 @@ fn history_of_all(
                     &table,
                     uname,
                     is_group,
-                    &names,
+                    names,
                     nicknames,
                     since,
                     until,
@@ -286,15 +286,15 @@ pub(crate) fn find_msg_shards(
         };
         let (min_ts, max_ts) = (edge("ASC"), edge("DESC"));
 
-        if let (Some(s), Some(hi)) = (since, max_ts) {
-            if hi < s {
-                continue;
-            }
+        if let (Some(s), Some(hi)) = (since, max_ts)
+            && hi < s
+        {
+            continue;
         }
-        if let (Some(u), Some(lo)) = (until, min_ts) {
-            if lo > u {
-                continue;
-            }
+        if let (Some(u), Some(lo)) = (until, min_ts)
+            && lo > u
+        {
+            continue;
         }
 
         if let Some(ts) = max_ts {
@@ -310,6 +310,7 @@ pub(crate) fn find_msg_shards(
     Ok(results)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn query_messages_conn(
     conn: &Connection,
     id2u: &HashMap<i64, String>,

@@ -107,6 +107,7 @@ fn search_via_fts(
 }
 
 /// 搜索消息
+#[allow(clippy::too_many_arguments)]
 pub fn q_search(
     db: &Db,
     names: &Names,
@@ -301,6 +302,7 @@ fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn search_in_table(
     conn: &Connection,
     id2u: &HashMap<i64, String>,

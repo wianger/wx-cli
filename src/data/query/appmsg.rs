@@ -8,7 +8,7 @@ pub fn appmsg_type_code(content: &str) -> Option<i64> {
     if !xml.contains("<appmsg") {
         return None;
     }
-    extract_xml_text(&xml, "type")
+    extract_xml_text(xml, "type")
         .and_then(|s| s.trim().parse::<i64>().ok())
         .filter(|&n| n > 0)
 }
@@ -195,10 +195,10 @@ fn quote_refermsg_content(text: &str) -> Option<String> {
 
 fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> {
     let unescaped = display_text(raw.to_string());
-    if unescaped.contains("<appmsg") {
-        if let Some(parsed) = parse_appmsg(&unescaped) {
-            return Some(parsed);
-        }
+    if unescaped.contains("<appmsg")
+        && let Some(parsed) = parse_appmsg(&unescaped)
+    {
+        return Some(parsed);
     }
     let collapsed = collapse_text(&unescaped, max_chars);
     if collapsed.is_empty() {
@@ -259,10 +259,10 @@ pub(crate) fn extract_appmsg_url(text: &str) -> Option<String> {
     if !xml.contains("<appmsg") {
         return None;
     }
-    if extract_xml_text(&xml, "type").as_deref() == Some("57") {
+    if extract_xml_text(xml, "type").as_deref() == Some("57") {
         return None;
     }
-    let url = extract_xml_text(&xml, "url").map(display_text)?;
+    let url = extract_xml_text(xml, "url").map(display_text)?;
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
     }

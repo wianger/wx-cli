@@ -12,6 +12,10 @@ pub(crate) fn session_last_timestamp(db: &Db, username: &str) -> Option<i64> {
     .ok()
 }
 
+/// SessionTable 的一行：username, unread_count, summary, last_timestamp,
+/// last_msg_type, last_msg_sender, last_sender_display_name
+type SessionRow = (String, i64, Vec<u8>, i64, i64, String, String);
+
 /// 查询最近会话列表
 pub fn q_sessions(
     db: &Db,
@@ -29,7 +33,7 @@ pub fn q_sessions(
              WHERE last_timestamp > 0 AND unread_count >= ?
              ORDER BY last_timestamp DESC",
     )?;
-    let rows: Vec<(String, i64, Vec<u8>, i64, i64, String, String)> = stmt
+    let rows: Vec<SessionRow> = stmt
         .query_map([unread_only as i64], |row| {
             Ok((
                 row.get::<_, String>(0)?,

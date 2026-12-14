@@ -118,10 +118,9 @@ fn derive_xor_key_from_v2_dat(attach_dir: &Path, sample: usize, min_samples: usi
     visit_files(attach_dir, &mut |path| {
         if path.extension().is_some_and(|ext| ext == "dat")
             && read_head(path, 0x20).is_some_and(|head| head.starts_with(&V2_MAGIC))
+            && let Some(last) = read_last(path)
         {
-            if let Some(last) = read_last(path) {
-                votes.push(last ^ 0xD9);
-            }
+            votes.push(last ^ 0xD9);
         }
         votes.len() >= sample
     });
@@ -158,7 +157,7 @@ fn verify_aes_key(aes_key: &[u8; 16], templates: &[[u8; 16]]) -> bool {
 }
 
 /// 前后都不是字母数字、正好 `len` 个字母数字的串（16 或 32）
-fn ascii_alnum_candidates<'a>(buf: &'a [u8], len: usize) -> Vec<&'a [u8]> {
+fn ascii_alnum_candidates(buf: &[u8], len: usize) -> Vec<&[u8]> {
     buf.split(|b| !b.is_ascii_alphanumeric())
         .filter(|run| run.len() == len)
         .collect()

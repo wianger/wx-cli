@@ -76,10 +76,10 @@ impl ChatContext<'_> {
         if self.is_group && !sender_username.is_empty() {
             msg["sender_username"] = json!(sender_username);
         }
-        if type_code(raw.local_type) == 49 {
-            if let Some(url) = extract_appmsg_url(content) {
-                msg["url"] = json!(url);
-            }
+        if type_code(raw.local_type) == 49
+            && let Some(url) = extract_appmsg_url(content)
+        {
+            msg["url"] = json!(url);
         }
         if type_code(raw.local_type) == 49 && appmsg_type_code(content) == Some(6) {
             // 之后由 files::locate 换成本地路径
@@ -193,10 +193,10 @@ pub(crate) fn decompress_or_str(data: &[u8]) -> String {
         return String::new();
     }
     // 尝试 zstd 解压
-    if let Ok(dec) = zstd::decode_all(data) {
-        if let Ok(s) = String::from_utf8(dec) {
-            return s;
-        }
+    if let Ok(dec) = zstd::decode_all(data)
+        && let Ok(s) = String::from_utf8(dec)
+    {
+        return s;
     }
     String::from_utf8_lossy(data).into_owned()
 }
@@ -248,10 +248,10 @@ pub fn type_id(t: i64) -> String {
 pub fn attach_type_fields(msg: &mut Value, local_type: i64, content: &str) {
     if let Some(obj) = msg.as_object_mut() {
         obj.insert("type".into(), json!(type_id(local_type)));
-        if type_code(local_type) == 49 {
-            if let Some(at) = appmsg_type_code(content) {
-                obj.insert("appmsg_type".into(), json!(at));
-            }
+        if type_code(local_type) == 49
+            && let Some(at) = appmsg_type_code(content)
+        {
+            obj.insert("appmsg_type".into(), json!(at));
         }
     }
 }
@@ -296,10 +296,11 @@ pub(crate) fn fmt_content(
         content
     };
 
-    if base == 49 && text.contains("<appmsg") {
-        if let Some(parsed) = parse_appmsg(text) {
-            return parsed;
-        }
+    if base == 49
+        && text.contains("<appmsg")
+        && let Some(parsed) = parse_appmsg(text)
+    {
+        return parsed;
     }
     text.to_string()
 }

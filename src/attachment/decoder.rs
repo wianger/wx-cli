@@ -99,7 +99,7 @@ pub fn decode_v2(file_bytes: &[u8], key: &ImageKeyMaterial) -> Result<(Vec<u8>, 
 /// PKCS7 padding 由本函数最后一段做 strict 校验：长度 1..=16，且尾部全是同值字节。
 fn aes_ecb_decrypt_pkcs7(key: &[u8; 16], cipher: &[u8]) -> Result<Vec<u8>> {
     use aes::cipher::{BlockCipherDecrypt, KeyInit};
-    if cipher.is_empty() || cipher.len() % 16 != 0 {
+    if cipher.is_empty() || !cipher.len().is_multiple_of(16) {
         bail!("AES 输入长度 {} 不是 16 的倍数", cipher.len());
     }
     let aes = aes::Aes128::new(key.into());
@@ -157,7 +157,7 @@ fn largest_stream(data: &[u8]) -> Option<&[u8]> {
             let len = u32::from_be_bytes(data[pos - 4..pos].try_into().ok()?) as usize;
             if len > 0 && len <= data.len() - pos {
                 let stream = &data[pos..pos + len];
-                if best.map_or(true, |b| b.len() < len) {
+                if best.is_none_or(|b| b.len() < len) {
                     best = Some(stream);
                 }
                 pos += len;
@@ -198,7 +198,7 @@ mod tests {
         let aes = aes::Aes128::new(&KEY.aes_key.into());
         let pad = 16 - aes_plain.len() % 16;
         let mut padded = aes_plain.to_vec();
-        padded.extend(std::iter::repeat(pad as u8).take(pad));
+        padded.extend(std::iter::repeat_n(pad as u8, pad));
 
         let mut file = V2_MAGIC.to_vec();
         file.extend((aes_plain.len() as u32).to_le_bytes());

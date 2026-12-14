@@ -47,8 +47,11 @@ fn render(data: &Value, json: bool) -> Result<String> {
     Ok(text(data))
 }
 
+/// 把列表里的一项写成一行
+type RowFormatter = fn(&Value) -> String;
+
 /// 返回数据里的列表 -> 每一行怎么写
-const LISTS: [(&str, fn(&Value) -> String); 9] = [
+const LISTS: [(&str, RowFormatter); 9] = [
     ("messages", message),
     ("results", message),
     ("sessions", session),

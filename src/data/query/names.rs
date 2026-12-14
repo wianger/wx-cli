@@ -210,7 +210,7 @@ fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> 
             .flatten()
             .map(|name| name.to_lowercase())
             .collect();
-        if candidates.iter().any(|name| *name == low) {
+        if candidates.contains(&low) {
             exact.push(uname);
         } else if candidates.iter().any(|name| name.contains(&low)) {
             partial.push(uname);
@@ -249,12 +249,28 @@ fn normalize_wxid(raw: &str) -> String {
         let head = stripped.split('_').next().unwrap_or(stripped);
         return format!("wxid_{}", head);
     }
-    if let Some((base, suffix)) = raw.rsplit_once('_') {
-        if suffix.len() == 4 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return base.to_string();
-        }
+    if let Some((base, suffix)) = raw.rsplit_once('_')
+        && suffix.len() == 4
+        && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return base.to_string();
     }
     raw.to_string()
+}
+
+/// 会话列表里每个会话的 (username, last_timestamp)。
+pub(crate) fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
+    let conn = db.open_required(SESSION_DB)?;
+
+    let mut stmt = conn.prepare(
+        "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1).unwrap_or(0)))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -306,19 +322,4 @@ mod tests {
         assert_eq!(pick("王老师").unwrap(), "w1");
         assert!(pick("王").unwrap_err().contains("2 个"));
     }
-}
-
-/// 会话列表里每个会话的 (username, last_timestamp)。
-pub(crate) fn session_timestamps(db: &Db) -> Result<Vec<(String, i64)>> {
-    let conn = db.open_required(SESSION_DB)?;
-
-    let mut stmt = conn.prepare(
-        "SELECT username, last_timestamp FROM SessionTable WHERE last_timestamp > 0",
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1).unwrap_or(0)))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
 }

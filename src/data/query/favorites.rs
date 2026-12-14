@@ -70,10 +70,10 @@ pub fn q_favorites(
                 .filter(|text| !text.is_empty())
                 .collect();
             // 只比对显示出来的文字，XML 的标签和参数不算
-            if let (Some(q), Some(q_lower)) = (query.as_deref(), query_lower.as_deref()) {
-                if !texts.iter().any(|text| search::contains_search_text(text, q, q_lower)) {
-                    return None;
-                }
+            if let (Some(q), Some(q_lower)) = (query.as_deref(), query_lower.as_deref())
+                && !texts.iter().any(|text| search::contains_search_text(text, q, q_lower))
+            {
+                return None;
             }
             let preview = texts.first().map(|text| collapse_text(text, 100)).unwrap_or_default();
             let mut item = json!({
@@ -85,10 +85,10 @@ pub fn q_favorites(
                 "from": names.display(&fromusr),
                 "chat": names.display(&chatname),
             });
-            if ftype == 5 {
-                if let Some(url) = extract_favorite_url(&content) {
-                    item["url"] = Value::String(url);
-                }
+            if ftype == 5
+                && let Some(url) = extract_favorite_url(&content)
+            {
+                item["url"] = Value::String(url);
             }
             Some(item)
         })

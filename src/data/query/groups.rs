@@ -82,7 +82,7 @@ fn decode_proto_varint(raw: &[u8], offset: usize) -> Option<(u64, usize)> {
     None
 }
 
-fn proto_len_fields<'a>(raw: &'a [u8]) -> Vec<(u64, &'a [u8])> {
+fn proto_len_fields(raw: &[u8]) -> Vec<(u64, &[u8])> {
     let mut fields = Vec::new();
     let mut idx = 0usize;
     // 读到坏数据就停；varint 至少占 1 字节，idx 一定往前走
@@ -194,14 +194,14 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         .unwrap_or_default();
 
     // 优先路径：contact.db → chatroom_member + chat_room（完整成员列表）
-    if let Some(conn) = &contact {
-        if let Some((owner, raw)) = group_members(conn, &username)? {
-            return Ok(json!({
-                "chat": display,
-                "username": username,
-                "members": member_list(&raw, &owner, names, &group_nicknames),
-            }));
-        }
+    if let Some(conn) = &contact
+        && let Some((owner, raw)) = group_members(conn, &username)?
+    {
+        return Ok(json!({
+            "chat": display,
+            "username": username,
+            "members": member_list(&raw, &owner, names, &group_nicknames),
+        }));
     }
 
     // 没有成员表时：从消息记录里汇总发过言的成员；消息分片缺密钥时一并提醒

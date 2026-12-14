@@ -45,8 +45,7 @@ pub fn q_sns_notifications(
     };
     let mut feeds: HashMap<i64, (String, String)> = HashMap::new();
     if !feed_ids.is_empty() {
-        let placeholders = std::iter::repeat("?")
-            .take(feed_ids.len())
+        let placeholders = std::iter::repeat_n("?", feed_ids.len())
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
@@ -233,10 +232,10 @@ pub fn q_sns_feed(
             let (tid, uname, content) = row?;
             let Some(p) = parse_post_xml(tid, &uname, &content) else { continue };
             newest = newest.max(p.create_time);
-            if let Some(u) = user_uname.as_ref() { if &p.author_username != u { continue; } }
+            if let Some(u) = user_uname.as_ref() && &p.author_username != u { continue; }
             if !p.content.to_lowercase().contains(&keyword) { continue; }
-            if let Some(s) = since { if p.create_time < s { continue; } }
-            if let Some(u) = until { if p.create_time > u { continue; } }
+            if let Some(s) = since && p.create_time < s { continue; }
+            if let Some(u) = until && p.create_time > u { continue; }
             out.push(p);
         }
         // tid DESC 不严格等于 createTime DESC（不同账号 tid 生成算法不同），

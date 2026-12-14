@@ -118,23 +118,23 @@ pub fn cmd_init() -> Result<()> {
 /// 多账号场景下，`auto_detect` 按 mtime 选最新目录可能切到闲置号，
 /// 导致已有密钥全部校验失败、用户误以为密钥丢了。
 fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(p) = configured {
-        if p.is_dir() {
-            // 若磁盘上另有更新的账号目录，仅提示，不擅自切换
-            if let Some(detected) = config::auto_detect_db_dir() {
-                if detected != p {
-                    eprintln!(
-                        "[wx] 提示：检测到更新的微信数据目录 {}，\n\
-                         当前仍使用已配置的 {}。\n\
-                         若要切换账号，请把 {} 里的 db_dir 改成新目录后重新 init。",
-                        detected.display(),
-                        p.display(),
-                        config::config_path().display()
-                    );
-                }
-            }
-            return Ok(p);
+    if let Some(p) = configured
+        && p.is_dir()
+    {
+        // 若磁盘上另有更新的账号目录，仅提示，不擅自切换
+        if let Some(detected) = config::auto_detect_db_dir()
+            && detected != p
+        {
+            eprintln!(
+                "[wx] 提示：检测到更新的微信数据目录 {}，\n\
+                 当前仍使用已配置的 {}。\n\
+                 若要切换账号，请把 {} 里的 db_dir 改成新目录后重新 init。",
+                detected.display(),
+                p.display(),
+                config::config_path().display()
+            );
         }
+        return Ok(p);
     }
     eprintln!("检测微信数据目录...");
     config::auto_detect_db_dir().with_context(|| {
