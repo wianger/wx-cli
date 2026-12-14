@@ -5,6 +5,8 @@ use jiff::tz::TimeZone;
 /// 日期、日期加时间，或 Unix 秒
 pub fn parse_time(s: &str) -> Result<i64> {
     if let Ok(n) = s.parse::<i64>() {
+        // 20260415 这种 8 位日期别当成 1970 年的 Unix 秒
+        anyhow::ensure!(s.len() >= 9, "无法解析时间 '{s}'，日期请写成 YYYY-MM-DD，比如 2026-04-15");
         return Ok(n);
     }
     if let Ok(date) = Date::strptime("%Y-%m-%d", s) {

@@ -294,6 +294,10 @@ mod tests {
         let cli = Cli::try_parse_from(["wx", "history", "--since", "1700000000"]).unwrap();
         let super::Commands::History { since, .. } = cli.command else { panic!("expected History") };
         assert_eq!(since, Some(1_700_000_000));
+        let Err(err) = Cli::try_parse_from(["wx", "history", "--since", "20260415"]) else {
+            panic!("8-digit date should fail");
+        };
+        assert!(err.to_string().contains("2026-04-15"), "{err}");
         let Err(err) = Cli::try_parse_from(["wx", "favorites", "--type", "music"]) else {
             panic!("unknown favorite type should fail");
         };
