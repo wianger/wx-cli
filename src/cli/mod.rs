@@ -287,6 +287,11 @@ mod tests {
             panic!("expected Search with dates");
         };
         assert_eq!(until - since, 86_399);
+        let cli = Cli::try_parse_from(["wx", "search", "k", "--since", "2026-01-02 10:30", "--until", "2026-01-02 10:30"]).unwrap();
+        let super::Commands::Search { since: Some(since), until: Some(until), .. } = cli.command else {
+            panic!("expected Search with times");
+        };
+        assert_eq!(until - since, 59);
         // 翻页时把提示里的 --until 加在原命令后面，后一个为准
         let cli = Cli::try_parse_from(["wx", "history", "--until", "2026-01-02", "--until", "1700000000"]).unwrap();
         let super::Commands::History { until, .. } = cli.command else { panic!("expected History") };

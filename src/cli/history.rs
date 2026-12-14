@@ -23,12 +23,15 @@ pub fn parse_time(s: &str) -> Result<i64> {
     )
 }
 
-/// 同 parse_time，只写日期时算到当天最后一秒
+/// 同 parse_time，只写日期时算到当天最后一秒，只写到分钟时算到这一分钟最后一秒
 pub fn parse_time_end(s: &str) -> Result<i64> {
-    match Date::strptime("%Y-%m-%d", s) {
-        Ok(date) => local_timestamp(date.at(23, 59, 59, 0)),
-        Err(_) => parse_time(s),
+    if let Ok(date) = Date::strptime("%Y-%m-%d", s) {
+        return local_timestamp(date.at(23, 59, 59, 0));
     }
+    if DateTime::strptime("%Y-%m-%d %H:%M", s).is_ok() {
+        return Ok(parse_time(s)? + 59);
+    }
+    parse_time(s)
 }
 
 fn local_timestamp(time: DateTime) -> Result<i64> {
