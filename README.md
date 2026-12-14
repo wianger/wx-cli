@@ -171,9 +171,9 @@ wx extract <attachment_id> -o photo.jpg
 wx extract <attachment_id> -o voice.wav
 ```
 
-图片需要在微信里看过（本地有文件）。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。
+图片需要在微信里看过（本地有文件），只支持微信 4.x 的 V2 格式 `.dat`。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。
 
-第一次导出图片前，先在电脑微信里点开任意一张图片看大图（图片密钥只在微信最近显示过图片时才在内存里）。找到后存进 `~/.wx-cli/image_keys.json`，以后不用再点。
+第一次导出图片要微信在运行：先在电脑微信里点开一张没看过大图的图片，马上运行 `wx extract`（图片密钥只在微信刚加载图片时短暂留在内存里，点开看过的图片用的是缓存，不一定有）。找到后存进 `~/.wx-cli/image_keys.json`，以后不用再点。
 
 ### 收到的文件和视频
 

@@ -42,8 +42,8 @@ pub fn get_key(account_dir: &Path) -> Result<ImageKeyMaterial> {
 
     let aes_key = scan_wechat_processes(|process| scan_memory_for_key(process, &templates))?
         .context(
-            "微信内存里现在没有图片密钥。请确认电脑微信已登录，在微信里点开一张图片看大图，\
-             再运行 wx extract（找到一次后会保存，以后不用）",
+            "微信内存里现在没有图片密钥。请确认电脑微信已登录，在微信里点开一张没看过大图的图片，\
+             马上再运行 wx extract（找到一次后会保存，以后不用）",
         )?;
 
     let key = ImageKeyMaterial { aes_key, xor_key };
