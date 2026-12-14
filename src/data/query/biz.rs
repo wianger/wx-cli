@@ -62,14 +62,9 @@ pub(crate) fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &
     items
 }
 
-/// 标签里的文字（去掉 CDATA、解开 HTML 转义）；空的算没有
+/// 标签里的文字（去掉 CDATA、解开 HTML 转义，和聊天记录里一样）；空的算没有
 pub(crate) fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
-    let raw = extract_xml_text(xml, tag)?;
-    // CDATA 里是原样文字，不再去转义
-    let text = match raw.strip_prefix("<![CDATA[").and_then(|s| s.strip_suffix("]]>")) {
-        Some(inner) => inner.to_string(),
-        None => unescape_html(&raw),
-    };
+    let text = display_text(extract_xml_text(xml, tag)?);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
 }
@@ -242,8 +237,8 @@ mod tests {
                 "url",
                 Some("http://mp.weixin.qq.com/s?__biz=abc&mid=123"),
             ),
-            // CDATA 里的原样保留，CDATA 外的反转义
-            ("<title><![CDATA[a &lt; b]]></title>", "title", Some("a &lt; b")),
+            // CDATA 里外都反转义
+            ("<title><![CDATA[a &lt; b]]></title>", "title", Some("a < b")),
             ("<title>a &lt; b</title>", "title", Some("a < b")),
             ("<pub_time>1700000000</pub_time>", "pub_time", Some("1700000000")),
         ];
