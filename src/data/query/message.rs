@@ -34,7 +34,7 @@ pub(crate) struct ChatContext<'a> {
 impl ChatContext<'_> {
     /// 自己发的显示自己的微信名；私聊里对方发的显示对方的名字。
     fn sender(&self, raw: &RawMessage, username: &str) -> String {
-        if matches!(type_code(raw.local_type), 10000 | 10002) {
+        if type_code(raw.local_type) == 10000 {
             return String::new(); // 系统提示没有发送者
         }
         let username = match username {
@@ -46,7 +46,7 @@ impl ChatContext<'_> {
 
     /// 是不是自己发的。系统提示、读不到发送者或自己的账号时为 None。
     fn is_self(&self, raw: &RawMessage, sender_username: &str) -> Option<bool> {
-        if matches!(type_code(raw.local_type), 10000 | 10002) || self.names.me.is_empty() {
+        if type_code(raw.local_type) == 10000 || self.names.me.is_empty() {
             return None;
         }
         let sender = match self.id2u.get(&raw.sender_id) {
@@ -221,7 +221,7 @@ pub fn type_code(t: i64) -> i64 {
 }
 
 /// 消息类型：local_type 低 32 位、英文名（和命令行 `--type` 一致）、中文名
-pub const MSG_TYPES: [(i64, &str); 11] = [
+pub const MSG_TYPES: &[(i64, &str)] = &[
     (1, "text"),
     (3, "image"),
     (34, "voice"),
@@ -232,7 +232,6 @@ pub const MSG_TYPES: [(i64, &str); 11] = [
     (49, "appmsg"), // 链接/文件/引用/合并… 见 appmsg_type
     (50, "call"),
     (10000, "system"),
-    (10002, "revoke"),
 ];
 
 /// 英文名；未知类型为 `type_<code>`
@@ -284,8 +283,6 @@ pub(crate) fn fmt_content(
         42 | 66 => return with_attrs("[名片]", content, "msg", &["nickname"]),
         48 => return with_attrs("[位置]", content, "location", &["poiname", "label"]),
         10000 => return parse_sysmsg(content),
-        // 微信 4.x 的撤回提示是系统消息（10000），这个类型实际没遇到过
-        10002 => return "[撤回了一条消息]".into(),
         _ => {}
     }
 
@@ -430,7 +427,6 @@ mod tests {
     #[test]
     fn type_id_matches_cli_slugs() {
         assert_eq!(type_id(49), "appmsg");
-        assert_eq!(type_id(10002), "revoke");
         assert_eq!(type_id(999), "type_999");
     }
 

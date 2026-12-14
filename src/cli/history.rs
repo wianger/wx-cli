@@ -74,7 +74,7 @@ mod tests {
         assert_eq!(parse("file"), Some((6 << 32) | 49));
         assert_eq!(parse("link"), Some((5 << 32) | 49));
         assert_eq!(parse("49"), Some(49));
-        assert_eq!(parse("revoke"), Some(10002));
+        assert!(parse("revoke").is_none());
         assert!(parse_msg_type("not-a-type").unwrap_err().to_string().contains("text、image"));
     }
 }
