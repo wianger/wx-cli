@@ -169,6 +169,7 @@ wx biz-articles --json | jq '.articles[].url'     # 下游消费 URL
 wx history "张三" --type image -n 20          # 只看图片（语音用 --type voice）
 wx extract <attachment_id> -o photo.jpg
 wx extract <attachment_id> -o voice.wav
+wx extract <attachment_id> -o photo.jpg --overwrite   # 目标文件已存在时覆盖（默认不覆盖、报错）
 ```
 
 图片需要在微信里看过（本地有文件），只支持微信 4.x 的 V2 格式 `.dat`。微信自己的 wxgf 格式会用 ffmpeg 转成 jpg；没装 ffmpeg 时导出原文件并说明。语音存成 wav。

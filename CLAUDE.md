@@ -6,9 +6,10 @@
 
 ```bash
 cargo check
+cargo test
 ```
 
-不允许在 `cargo check` 通过之前提交或推送。
+不允许在 `cargo check` 和 `cargo test` 通过之前提交或推送。改了命令、参数、输出或提示，要同步更新 README.md 和 SKILL.md。
 
 wx 只支持 Windows（`src/main.rs` 里非 Windows 编译直接报错），`cargo check` / `cargo test` 都要在 Windows 上运行。
 

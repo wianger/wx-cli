@@ -198,14 +198,21 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         }
     }
 
-    // 没有成员表时：从消息记录里汇总发过言的成员
+    // 没有成员表时：从消息记录里汇总发过言的成员；消息分片缺密钥时一并提醒
+    let warning = |text: &str| {
+        use crate::data::meta::{missing_keys_warning, MESSAGE_SHARD};
+        match missing_keys_warning(db.db_dir(), &names.msg_db_keys, &db.stale_keys(), MESSAGE_SHARD) {
+            Some(missing) => format!("{missing}；{text}"),
+            None => text.to_string(),
+        }
+    };
     let shards = find_msg_shards(db, names, &username, None, None)?;
     if shards.is_empty() {
         return Ok(json!({
             "chat": display,
             "username": username,
             "members": [],
-            "warning": "本地没有这个群的成员表，也没有这个群的消息",
+            "warning": warning("本地没有这个群的成员表，也没有这个群的消息"),
         }));
     }
 
@@ -264,7 +271,7 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         "chat": display,
         "username": username,
         "members": members,
-        "warning": "本地没有这个群的成员表，只列出了在本地消息里说过话的人",
+        "warning": warning("本地没有这个群的成员表，只列出了在本地消息里说过话的人"),
     }))
 }
 
