@@ -11,7 +11,7 @@ pub(crate) fn extract_xml_text(xml: &str, tag: &str) -> Option<String> {
     Some(xml[content_start..content_start + end].trim().to_string())
 }
 
-pub(crate) fn strip_xml_cdata(s: &str) -> &str {
+fn strip_xml_cdata(s: &str) -> &str {
     s.strip_prefix("<![CDATA[")
         .and_then(|inner| inner.strip_suffix("]]>"))
         .unwrap_or(s)
@@ -32,7 +32,7 @@ pub(crate) fn extract_xml_attr(xml: &str, tag: &str, attr: &str) -> Option<Strin
     }
 }
 
-pub(crate) fn unescape_html(s: &str) -> String {
+fn unescape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(pos) = rest.find('&') {

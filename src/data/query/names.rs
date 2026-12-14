@@ -18,7 +18,7 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
     if matches!(username, "brandsessionholder" | "brandservicesessionholder" | "@placeholder_foldgroup") {
         return "folded";
     }
-    if names.is_verified(username) {
+    if names.verified.contains(username) {
         return "official_account";
     }
     if username.starts_with("gh_") || username.starts_with("biz_") {
@@ -59,11 +59,6 @@ impl Names {
             .get(username)
             .cloned()
             .unwrap_or_else(|| username.to_string())
-    }
-
-    /// 是否被微信官方标了认证/服务号 flag。未在 contact 表中的 username 返回 false。
-    pub fn is_verified(&self, username: &str) -> bool {
-        self.verified.contains(username)
     }
 }
 
@@ -200,7 +195,7 @@ pub(crate) fn resolve_username(db: &Db, names: &Names, chat: &str) -> Result<Str
 /// 只在好友、群聊和聊天列表 `sessions` 里找：完全同名的优先，没有再找名字里包含它的。
 /// 名字指备注，设了备注的人也认微信名。
 /// （联系人表里还有上万个同群的陌生人，要查他们得用 username。）
-pub(crate) fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> Result<String> {
+fn pick_username(chat: &str, names: &Names, sessions: &HashMap<String, i64>) -> Result<String> {
     let low = chat.to_lowercase();
     let (mut exact, mut partial) = (Vec::new(), Vec::new());
     for (uname, display) in &names.map {

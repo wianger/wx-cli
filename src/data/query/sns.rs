@@ -115,10 +115,10 @@ pub fn q_sns_notifications(
 }
 
 /// 一次最多读的 SnsTimeLine 行数，防止数据异常时卡住
-pub(crate) const SNS_MAX_SCAN: usize = 50_000;
+const SNS_MAX_SCAN: usize = 50_000;
 
 /// 帖子里的图片和视频数（`<mediaList>/<media>`）
-pub(crate) fn media_count(timeline: Node) -> usize {
+fn media_count(timeline: Node) -> usize {
     xml_child(timeline, "ContentObject")
         .and_then(|node| xml_child(node, "mediaList"))
         .map_or(0, |list| {
@@ -129,19 +129,19 @@ pub(crate) fn media_count(timeline: Node) -> usize {
 }
 
 /// SnsTimeLine 行解析产物。不含 display name（之后用 Names 补）。
-pub(crate) struct ParsedPost {
-    pub tid: i64,
-    pub create_time: i64,
-    pub author_username: String,
-    pub content: String,
-    pub media_count: usize,
-    pub location: String,
+struct ParsedPost {
+    tid: i64,
+    create_time: i64,
+    author_username: String,
+    content: String,
+    media_count: usize,
+    location: String,
 }
 
 /// 解析一条朋友圈的 XML，取出时间、正文、作者、图片视频数和位置（`&lt;` 这类实体会解码）。
 /// user_name_column 为空时（转发帖）作者取 TimelineObject/<username>。
 /// XML 解析不了或没有 `TimelineObject` 时返回 None（真实数据里没遇到过）。
-pub(crate) fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) -> Option<ParsedPost> {
+fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) -> Option<ParsedPost> {
     let doc = Document::parse(content).ok()?;
     let timeline = doc.descendants().find(|n| n.has_tag_name("TimelineObject"))?;
 
@@ -170,7 +170,7 @@ pub(crate) fn parse_post_xml(tid: i64, user_name_column: &str, content: &str) ->
     })
 }
 
-pub(crate) fn post_to_value(p: ParsedPost, names: &Names) -> Value {
+fn post_to_value(p: ParsedPost, names: &Names) -> Value {
     let author = if p.author_username.is_empty() {
         String::new()
     } else {

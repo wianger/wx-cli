@@ -3,25 +3,25 @@
 use super::*;
 
 /// 一条公众号文章的解析产物
-pub(crate) struct BizArticle {
+struct BizArticle {
     /// 接收该推送的时间戳（即消息的 create_time）
-    pub recv_time: i64,
+    recv_time: i64,
     /// 公众号 username
-    pub account_username: String,
+    account_username: String,
     /// 文章标题
-    pub title: String,
+    title: String,
     /// 文章链接
-    pub url: String,
+    url: String,
     /// 摘要
-    pub digest: String,
+    digest: String,
     /// 封面图
-    pub cover: String,
+    cover: String,
     /// 文章发布时间（pub_time，单位秒）
-    pub pub_time: i64,
+    pub_time: i64,
 }
 
 /// 从 biz_message 表的单条 XML 解析出全部 article items
-pub(crate) fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &str) -> Vec<BizArticle> {
+fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &str) -> Vec<BizArticle> {
     let mut items = Vec::new();
     let mut search_from = 0;
     loop {
@@ -63,7 +63,7 @@ pub(crate) fn parse_biz_xml_items(recv_time: i64, account_username: &str, xml: &
 }
 
 /// 标签里的文字（去掉 CDATA、解开 HTML 转义，和聊天记录里一样）；空的算没有
-pub(crate) fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
+fn extract_cdata(xml: &str, tag: &str) -> Option<String> {
     let text = display_text(extract_xml_text(xml, tag)?);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
@@ -131,12 +131,7 @@ pub fn q_biz_articles(
     // 查询每个号的推送
     let mut rows: Vec<(String, i64, i64, Vec<u8>)> = Vec::new();
     for conn in biz_conns {
-        let mut stmt = conn.prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'",
-        )?;
-        let table_names = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let table_names = msg_tables(&conn)?;
 
         for tname in &table_names {
             if !is_msg_table(tname) {
@@ -176,7 +171,7 @@ pub fn q_biz_articles(
         }
     }
 
-    // 4. 解压并解析 XML
+    // 解压并解析 XML
     let mut articles: Vec<BizArticle> = Vec::new();
     for (username, recv_time, ct, content_bytes) in rows {
         let content = decompress_message(&content_bytes, ct);
@@ -187,7 +182,7 @@ pub fn q_biz_articles(
         articles.extend(items);
     }
 
-    // 5. 时间范围按发布时间算，再按 pub_time DESC 排序
+    // 时间范围按发布时间算，再按 pub_time DESC 排序
     articles.retain(|a| {
         since.is_none_or(|since| a.pub_time >= since) && until.is_none_or(|until| a.pub_time <= until)
     });

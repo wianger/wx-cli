@@ -11,7 +11,11 @@ pub(crate) struct RawMessage {
     pub content: String,
 }
 
-/// 列的顺序：local_id, local_type, create_time, real_sender_id, message_content, WCDB_CT_message_content
+/// 取消息的六列，顺序和 `read_message` 对应
+pub(crate) const SELECT_MESSAGE: &str =
+    "SELECT local_id, local_type, create_time, real_sender_id, message_content, WCDB_CT_message_content";
+
+/// 列的顺序见 `SELECT_MESSAGE`
 pub(crate) fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMessage> {
     Ok(RawMessage {
         local_id: row.get(0)?,
@@ -144,7 +148,7 @@ pub(crate) fn sender_display(
         .unwrap_or_else(|| username.to_string())
 }
 
-pub(crate) fn sender_username(
+fn sender_username(
     real_sender_id: i64,
     content: &str,
     is_group: bool,
@@ -201,7 +205,7 @@ pub(crate) fn decompress_or_str(data: &[u8]) -> String {
 ///
 /// 自己发的消息没有这个前缀，正文第一行却可能以冒号结尾（「TODO:\n买票」），
 /// 所以第一行必须是发送者（`sender`，未知时传空串）或像微信号才算前缀。
-pub(crate) fn split_group_prefix<'a>(content: &'a str, sender: &str) -> Option<(&'a str, &'a str)> {
+fn split_group_prefix<'a>(content: &'a str, sender: &str) -> Option<(&'a str, &'a str)> {
     let (head, body) = content.split_once(":\n")?;
     let id_chars = head
         .bytes()
@@ -304,7 +308,7 @@ pub(crate) fn fmt_content(
 /// 系统消息（入群、撤回、红包、拍一拍等），不截断。
 /// 群里的系统消息前面带 `群号:\n`；大部分是 `sysmsgtemplate`：模板里的 `$名字$`
 /// 换成 link_list 里同名 link 的成员昵称，多人用 separator（默认“、”）连起来。
-pub(crate) fn parse_sysmsg(raw: &str) -> String {
+fn parse_sysmsg(raw: &str) -> String {
     let body = strip_group_prefix(raw, "").trim();
     if !body.starts_with('<') {
         return format!("[系统] {body}");

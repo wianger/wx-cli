@@ -20,7 +20,7 @@ pub(crate) fn parse_appmsg(text: &str) -> Option<String> {
     parse_appmsg_text(text)
 }
 
-pub(crate) fn parse_appmsg_dom(text: &str) -> Option<String> {
+fn parse_appmsg_dom(text: &str) -> Option<String> {
     let doc = Document::parse(text).ok()?;
     let appmsg = doc.descendants().find(|node| node.has_tag_name("appmsg"))?;
     let title = xml_text(xml_child(appmsg, "title")).unwrap_or_default();
@@ -33,7 +33,7 @@ pub(crate) fn parse_appmsg_dom(text: &str) -> Option<String> {
 }
 
 /// 链接、引用、小程序等：直接按标签取标题和摘要。文件（6）和聊天记录（19）走上面的 DOM 解析
-pub(crate) fn parse_appmsg_text(text: &str) -> Option<String> {
+fn parse_appmsg_text(text: &str) -> Option<String> {
     let get = |tag| extract_xml_text(text, tag).map(display_text).unwrap_or_default();
     let title = get("title");
     let atype = extract_xml_text(text, "type").unwrap_or_default();
@@ -74,7 +74,7 @@ pub(crate) fn parse_appmsg_text(text: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn format_file_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: &str) -> String {
+fn format_file_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: &str) -> String {
     let mut meta = Vec::new();
     if let Some(size) = xml_child(appmsg, "appattach")
         .and_then(|attach| xml_text(xml_child(attach, "totallen")))
@@ -102,7 +102,7 @@ pub(crate) fn format_file_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: &s
     }
 }
 
-pub(crate) fn format_record_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: &str) -> String {
+fn format_record_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: &str) -> String {
     let items = record_item_lines(appmsg);
     let mut header = if !title.is_empty() {
         format!("[合并聊天记录] {}", title)
@@ -130,7 +130,7 @@ pub(crate) fn format_record_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: 
 }
 
 /// 聊天记录的每一条。recorditem 里是转义过的 XML，xml_text 已经反转义一次
-pub(crate) fn record_item_lines<'a, 'input>(appmsg: Node<'a, 'input>) -> Vec<String> {
+fn record_item_lines<'a, 'input>(appmsg: Node<'a, 'input>) -> Vec<String> {
     xml_text(xml_child(appmsg, "recorditem"))
         .and_then(|xml| {
             let doc = Document::parse(&xml).ok()?;
@@ -139,14 +139,14 @@ pub(crate) fn record_item_lines<'a, 'input>(appmsg: Node<'a, 'input>) -> Vec<Str
         .unwrap_or_default()
 }
 
-pub(crate) fn record_item_lines_from_node<'a, 'input>(node: Node<'a, 'input>) -> Vec<String> {
+fn record_item_lines_from_node<'a, 'input>(node: Node<'a, 'input>) -> Vec<String> {
     node.descendants()
         .filter(|child| child.has_tag_name("dataitem"))
         .filter_map(format_record_item)
         .collect()
 }
 
-pub(crate) fn format_record_item<'a, 'input>(item: Node<'a, 'input>) -> Option<String> {
+fn format_record_item<'a, 'input>(item: Node<'a, 'input>) -> Option<String> {
     let name = first_child_text(item, &["sourcename", "datasrcname", "sourceusername"]);
     let desc = first_child_text(item, &["datadesc", "datatitle", "datafmt"]).or_else(|| {
         item.attribute("datatype")
@@ -161,13 +161,13 @@ pub(crate) fn format_record_item<'a, 'input>(item: Node<'a, 'input>) -> Option<S
     }
 }
 
-pub(crate) fn first_child_text<'a, 'input>(node: Node<'a, 'input>, tags: &[&str]) -> Option<String> {
+fn first_child_text<'a, 'input>(node: Node<'a, 'input>, tags: &[&str]) -> Option<String> {
     tags.iter()
         .find_map(|tag| xml_text(xml_child(node, tag)))
         .filter(|value| !value.is_empty())
 }
 
-pub(crate) fn record_datatype_label(datatype: &str) -> Option<&'static str> {
+fn record_datatype_label(datatype: &str) -> Option<&'static str> {
     match datatype {
         "1" => Some("[文本]"),
         "2" => Some("[图片]"),
@@ -179,7 +179,7 @@ pub(crate) fn record_datatype_label(datatype: &str) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn quote_refermsg_content(text: &str) -> Option<String> {
+fn quote_refermsg_content(text: &str) -> Option<String> {
     let refer = extract_xml_text(text, "refermsg")?;
     let content = extract_xml_text(&refer, "content")
         .and_then(|s| quote_content_text(&s, 80))
@@ -193,7 +193,7 @@ pub(crate) fn quote_refermsg_content(text: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> {
+fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> {
     let unescaped = display_text(raw.to_string());
     if unescaped.contains("<appmsg") {
         if let Some(parsed) = parse_appmsg(&unescaped) {
@@ -208,7 +208,7 @@ pub(crate) fn quote_content_text(raw: &str, max_chars: usize) -> Option<String> 
     }
 }
 
-pub(crate) fn quote_refermsg_type_label(t: &str) -> Option<&'static str> {
+fn quote_refermsg_type_label(t: &str) -> Option<&'static str> {
     match t {
         "3" => Some("[图片]"),
         "34" => Some("[语音]"),
@@ -229,7 +229,7 @@ pub(crate) fn collapse_text(text: &str, max_chars: usize) -> String {
 }
 
 /// 人能读的大小：500 B、1.5 KB、2 MB、1.2 GB
-pub(crate) fn format_byte_size(bytes: u64) -> String {
+fn format_byte_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
     const GB: f64 = MB * 1024.0;

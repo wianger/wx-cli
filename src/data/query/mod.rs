@@ -26,11 +26,10 @@ pub use sns::{q_sns_feed, q_sns_notifications};
 pub(crate) use appmsg::collapse_text;
 pub(crate) use message::{fmt_time, MSG_TYPES};
 pub(super) use groups::load_group_nickname_maps;
-pub(super) use message::{load_id2u, read_message, ChatContext};
+pub(super) use message::{load_id2u, read_message, ChatContext, SELECT_MESSAGE};
 pub(super) use names::{chat_type_of, session_timestamps};
 
 use appmsg::*;
-use groups::*;
 use history::*;
 use message::*;
 use names::*;

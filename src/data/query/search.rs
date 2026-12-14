@@ -6,7 +6,7 @@ use super::*;
 ///
 /// 列布局：c0=acontent, c1=message_local_id, c2=sort_seq, c3=local_type,
 /// c4=session_id, c5=sender_id, c6=create_time
-pub(crate) fn search_via_fts(
+fn search_via_fts(
     db: &Db,
     names: &Names,
     keyword: &str,
@@ -153,7 +153,7 @@ pub fn q_search(
         for uname in unames {
             for shard in find_msg_shards(db, names, &uname, None, None)? {
                 let tables = targets.entry(shard.rel_key).or_default();
-                tables.push((shard.table, uname.clone()));
+                tables.push((msg_table(&uname), uname.clone()));
             }
         }
     } else {
@@ -161,13 +161,8 @@ pub fn q_search(
             let Some(conn) = db.open(rel_key)? else {
                 continue;
             };
-            let (tables, id2u) = {
-                let tables: Vec<String> = conn
-                    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
-                    .query_map([], |row| row.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                (tables, load_id2u(&conn))
-            };
+            let tables = msg_tables(&conn)?;
+            let id2u = load_id2u(&conn);
             // 没保存到通讯录的群不在联系人表里，用这个库自己的 Name2Id 认出是哪个聊天
             let unknown: HashMap<String, String> = id2u
                 .into_values()
@@ -280,13 +275,9 @@ fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
         ) else {
             continue;
         };
-        let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
+        let table = msg_table(&uname);
         for (index, conn) in conns.iter().enumerate() {
-            let sql = format!(
-                "SELECT local_id, local_type, create_time, real_sender_id,
-                        message_content, WCDB_CT_message_content
-                 FROM [{table}] WHERE local_id = ? AND create_time = ?"
-            );
+            let sql = format!("{SELECT_MESSAGE} FROM [{table}] WHERE local_id = ? AND create_time = ?");
             // 这个库里没有这个聊天的表时 prepare 会失败，换下一个库
             let Ok(mut stmt) = conn.prepare(&sql) else { continue };
             let Ok(raw) = stmt.query_row([local_id, ts], read_message) else { continue };
@@ -310,7 +301,7 @@ fn original_messages(db: &Db, names: &Names, hits: &mut [Value]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn search_in_table(
+fn search_in_table(
     conn: &Connection,
     id2u: &HashMap<i64, String>,
     table: &str,
@@ -341,13 +332,7 @@ pub(crate) fn search_in_table(
         // 文字、名片、位置、链接和文件；图片等没有可搜的文字
         None => filter.and_sql("(local_type & 4294967295) IN (1, 42, 48, 49)"),
     }
-    let sql = format!(
-        "SELECT local_id, local_type, create_time, real_sender_id,
-                message_content, WCDB_CT_message_content
-         FROM [{}] {} ORDER BY create_time DESC",
-        table,
-        filter.sql()
-    );
+    let sql = format!("{SELECT_MESSAGE} FROM [{}] {} ORDER BY create_time DESC", table, filter.sql());
     let mut stmt = conn.prepare(&sql)?;
     // 逐行读取，够数就停，不把整张表读进内存
     let rows = stmt

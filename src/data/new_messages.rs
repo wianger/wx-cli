@@ -6,7 +6,7 @@
 
 use super::db::Db;
 use super::query::{load_group_nickname_maps, load_id2u, read_message, session_timestamps};
-use super::query::{chat_type_of, ChatContext, Names};
+use super::query::{chat_type_of, ChatContext, Names, SELECT_MESSAGE};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -111,10 +111,7 @@ pub fn new_messages(
             };
             // 多取一条，才知道有没有取完
             let sql = format!(
-                "SELECT local_id, local_type, create_time, real_sender_id,
-                            message_content, WCDB_CT_message_content
-                     FROM [{table}] WHERE local_id > ? AND create_time > ?
-                     ORDER BY local_id LIMIT ?"
+                "{SELECT_MESSAGE} FROM [{table}] WHERE local_id > ? AND create_time > ? ORDER BY local_id LIMIT ?"
             );
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map((last, since, limit as i64 + 1), read_message)?;

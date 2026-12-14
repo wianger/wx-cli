@@ -9,9 +9,21 @@ pub(crate) fn is_msg_table(name: &str) -> bool {
     })
 }
 
+/// 聊天的消息表名
+pub(crate) fn msg_table(username: &str) -> String {
+    format!("Msg_{:x}", md5::compute(username.as_bytes()))
+}
+
+/// 库里名字像 `Msg_%` 的表（LIKE 不区分大小写，需要时再用 `is_msg_table` 筛）
+pub(crate) fn msg_tables(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?;
+    let tables = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(tables)
+}
+
+/// 有这个聊天消息表的分片；表名是 `msg_table(username)`
 pub(crate) struct MessageShard {
     pub rel_key: String,
-    pub table: String,
     pub max_ts: i64,
 }
 
@@ -30,30 +42,20 @@ pub fn q_history(
         return history_of_all(db, names, limit, since, until, msg_type);
     };
     let username = resolve_username(db, names, chat)?;
-    history_of(db, names, &username, limit, since, until, msg_type)
-}
-
-/// 按用户名取一页聊天记录。
-pub(crate) fn history_of(
-    db: &Db,
-    names: &Names,
-    username: &str,
-    limit: usize,
-    since: Option<i64>,
-    until: Option<i64>,
-    msg_type: Option<i64>,
-) -> Result<Value> {
+    let username = username.as_str();
     let display = names.display(username);
     let chat_type = chat_type_of(username, names);
     let is_group = chat_type == "group";
 
     // 按时间路由分片：避免为「最近 N 条」解密全部 message_*.db
     let shards = find_msg_shards(db, names, username, since, until)?;
+    let table = msg_table(username);
 
     let mut all_msgs: Vec<Value> = Vec::new();
     let mut has_more = false;
     let group_nicknames = if is_group {
-        load_group_nicknames(db, username).unwrap_or_default()
+        let mut maps = load_group_nickname_maps(db, HashSet::from([username.to_string()])).unwrap_or_default();
+        maps.remove(username).unwrap_or_default()
     } else {
         HashMap::new()
     };
@@ -66,7 +68,7 @@ pub(crate) fn history_of(
         all_msgs.extend(query_messages_conn(
             &conn,
             &load_id2u(&conn),
-            &shard.table,
+            &table,
             username,
             is_group,
             names,
@@ -121,12 +123,12 @@ pub(crate) fn history_of(
 pub(crate) const STALE_SECS: i64 = 24 * 3600;
 
 /// 同一秒里最多可能有多少条消息（一次最多逐条转发 100 条），取数据时多取这么多。
-pub(crate) const SAME_SECOND_MAX: usize = 100;
+const SAME_SECOND_MAX: usize = 100;
 
 /// 前 `n` 条消息的结尾位置，延伸到同一秒的消息取完为止。
 ///
 /// 翻页游标只精确到秒，同一秒的消息拆到两页会漏掉后一半。`n` 至少是 1（-n 由 clap 检查）。
-pub(crate) fn whole_seconds_end(msgs: &[Value], n: usize) -> usize {
+fn whole_seconds_end(msgs: &[Value], n: usize) -> usize {
     if n >= msgs.len() {
         return msgs.len();
     }
@@ -141,7 +143,7 @@ fn timestamp(msg: &Value) -> i64 {
 /// 所有聊天的消息按时间合在一起。
 ///
 /// 每个消息库只打开一次，各个聊天都用这几个连接查；每个库的 Name2Id 也只读一次。
-pub(crate) fn history_of_all(
+fn history_of_all(
     db: &Db,
     names: &Names,
     limit: usize,
@@ -168,10 +170,7 @@ pub(crate) fn history_of_all(
     // 每个库里有哪些聊天的消息表；Name2Id 每个库只读一次
     let mut shards = Vec::new();
     for conn in &conns {
-        let tables: HashSet<String> = conn
-            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Msg_%'")?
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let tables: HashSet<String> = msg_tables(conn)?.into_iter().collect();
         shards.push((conn, tables, load_id2u(conn)));
     }
     let empty = HashMap::new();
@@ -183,7 +182,7 @@ pub(crate) fn history_of_all(
     let mut cut = false;
 
     for (idx, (uname, _)) in sessions.iter().enumerate() {
-        let table = format!("Msg_{:x}", md5::compute(uname.as_bytes()));
+        let table = msg_table(uname);
         let chat_type = chat_type_of(uname, &names);
         let is_group = chat_type == "group";
         let nicknames = group_nicknames.get(uname).unwrap_or(&empty);
@@ -242,7 +241,7 @@ pub(crate) fn history_of_all(
 }
 
 /// 继续翻页要加的参数
-pub(crate) fn next_page(messages: &Value) -> Value {
+fn next_page(messages: &Value) -> Value {
     match messages.as_array().and_then(|messages| messages.first()) {
         Some(oldest) => json!(format!("--until {}", oldest["timestamp"].as_i64().unwrap_or(0) - 1)),
         None => Value::Null,
@@ -261,7 +260,7 @@ pub(crate) fn find_msg_shards(
     since: Option<i64>,
     until: Option<i64>,
 ) -> Result<Vec<MessageShard>> {
-    let table_name = format!("Msg_{:x}", md5::compute(username.as_bytes()));
+    let table_name = msg_table(username);
 
     let mut results: Vec<MessageShard> = Vec::new();
 
@@ -301,7 +300,6 @@ pub(crate) fn find_msg_shards(
         if let Some(ts) = max_ts {
             results.push(MessageShard {
                 rel_key: rel_key.clone(),
-                table: table_name.clone(),
                 max_ts: ts,
             });
         }
@@ -312,7 +310,7 @@ pub(crate) fn find_msg_shards(
     Ok(results)
 }
 
-pub(crate) fn query_messages_conn(
+fn query_messages_conn(
     conn: &Connection,
     id2u: &HashMap<i64, String>,
     table: &str,
@@ -333,9 +331,7 @@ pub(crate) fn query_messages_conn(
     }
 
     let sql = format!(
-        "SELECT local_id, local_type, create_time, real_sender_id,
-                message_content, WCDB_CT_message_content
-         FROM [{}] {} ORDER BY create_time DESC, local_id DESC LIMIT ?",
+        "{SELECT_MESSAGE} FROM [{}] {} ORDER BY create_time DESC, local_id DESC LIMIT ?",
         table,
         filter.sql()
     );

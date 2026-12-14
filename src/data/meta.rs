@@ -40,7 +40,7 @@ pub fn missing_keys_warning(
 /// - 返回值一律是 `/` 分隔的 rel_key（如 `message/message_3.db`），与 `all_keys.json` 对齐
 /// - 结果按字典序排序，方便测试和 CLI 稳定显示
 /// - 排除 `_fts*` / `_resource*`，因为它们是索引/附件库，不属于消息分片真相
-pub fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) -> Vec<String> {
+fn discover_unknown_shards(db_dir: &Path, known: &[String], prefix: &str) -> Vec<String> {
     let known_set: std::collections::HashSet<&str> = known.iter().map(String::as_str).collect();
 
     let msg_dir = db_dir.join("message");

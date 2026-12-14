@@ -2,12 +2,7 @@
 
 use super::*;
 
-/// 一个群的群昵称（username -> 群昵称）
-pub(crate) fn load_group_nicknames(db: &Db, chat_username: &str) -> Result<HashMap<String, String>> {
-    let mut maps = load_group_nickname_maps(db, HashSet::from([chat_username.to_string()]))?;
-    Ok(maps.remove(chat_username).unwrap_or_default())
-}
-
+/// 几个群各自的群昵称（群 username -> 成员 username -> 群昵称）；没有群昵称的群不在结果里
 pub(crate) fn load_group_nickname_maps(
     db: &Db,
     chat_usernames: HashSet<String>,
@@ -28,7 +23,8 @@ pub(crate) fn load_group_nickname_maps(
     Ok(out)
 }
 
-pub(crate) fn load_group_nickname_map_from_conn(conn: &Connection, chat_username: &str) -> HashMap<String, String> {
+/// 一个群的群昵称（username -> 群昵称）
+fn load_group_nickname_map_from_conn(conn: &Connection, chat_username: &str) -> HashMap<String, String> {
     if !chat_username.contains("@chatroom") {
         return HashMap::new();
     }
@@ -41,9 +37,7 @@ pub(crate) fn load_group_nickname_map_from_conn(conn: &Connection, chat_username
     .unwrap_or_default()
 }
 
-/// 群主和成员（username、昵称、备注），来自 contact.db 的 chat_room + chatroom_member；
-/// 本地没有成员表或这个群时为 None
-/// 群主和成员 wxid；没有成员表或查不到时为 None
+/// 群主和成员 wxid，来自 contact.db 的 chat_room + chatroom_member；没有成员表或查不到时为 None
 fn group_members(conn: &Connection, chat_username: &str) -> Result<Option<(String, Vec<String>)>> {
     let has_table = conn
         .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chatroom_member'", [], |_| Ok(()))
@@ -69,7 +63,7 @@ fn group_members(conn: &Connection, chat_username: &str) -> Result<Option<(Strin
     Ok((!members.is_empty()).then_some((owner, members)))
 }
 
-pub(crate) fn decode_proto_varint(raw: &[u8], offset: usize) -> Option<(u64, usize)> {
+fn decode_proto_varint(raw: &[u8], offset: usize) -> Option<(u64, usize)> {
     let mut value = 0u64;
     let mut shift = 0u32;
     let mut pos = offset;
@@ -88,7 +82,7 @@ pub(crate) fn decode_proto_varint(raw: &[u8], offset: usize) -> Option<(u64, usi
     None
 }
 
-pub(crate) fn proto_len_fields<'a>(raw: &'a [u8]) -> Vec<(u64, &'a [u8])> {
+fn proto_len_fields<'a>(raw: &'a [u8]) -> Vec<(u64, &'a [u8])> {
     let mut fields = Vec::new();
     let mut idx = 0usize;
     // 读到坏数据就停；varint 至少占 1 字节，idx 一定往前走
@@ -126,7 +120,7 @@ pub(crate) fn proto_len_fields<'a>(raw: &'a [u8]) -> Vec<(u64, &'a [u8])> {
     fields
 }
 
-pub(crate) fn proto_string_fields(raw: &[u8]) -> Vec<(u64, String)> {
+fn proto_string_fields(raw: &[u8]) -> Vec<(u64, String)> {
     proto_len_fields(raw)
         .into_iter()
         .filter_map(|(field_no, value)| {
@@ -143,7 +137,7 @@ pub(crate) fn proto_string_fields(raw: &[u8]) -> Vec<(u64, String)> {
 }
 
 /// chat_room.ext_buffer 里每个成员一块：字段 1 是 username，字段 2 是群昵称（没设就没有）
-pub(crate) fn parse_group_nickname_map(ext_buffer: &[u8]) -> HashMap<String, String> {
+fn parse_group_nickname_map(ext_buffer: &[u8]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for (_, chunk) in proto_len_fields(ext_buffer) {
         let strings = proto_string_fields(chunk);
@@ -157,6 +151,32 @@ pub(crate) fn parse_group_nickname_map(ext_buffer: &[u8]) -> HashMap<String, Str
     out
 }
 
+/// 成员列表：显示群昵称，没设就显示联系人名；群主排首位，其余按显示名字典序
+fn member_list<'a>(
+    uids: impl IntoIterator<Item = &'a String>,
+    owner: &str,
+    names: &Names,
+    group_nicknames: &HashMap<String, String>,
+) -> Vec<Value> {
+    let mut members: Vec<Value> = uids
+        .into_iter()
+        .map(|uid| {
+            let contact_display = names.display(uid);
+            let group_nickname = group_nicknames.get(uid).cloned().unwrap_or_default();
+            let disp = if group_nickname.is_empty() { contact_display.clone() } else { group_nickname.clone() };
+            json!({
+                "username": uid,
+                "display": disp,
+                "contact_display": contact_display,
+                "group_nickname": group_nickname,
+                "is_owner": uid.as_str() == owner && !owner.is_empty(),
+            })
+        })
+        .collect();
+    members.sort_by_key(|m| (!m["is_owner"].as_bool().unwrap_or(false), m["display"].as_str().unwrap_or("").to_string()));
+    members
+}
+
 /// 查询群成员：优先从 contact.db 的 chatroom_member/chat_room 表获取完整列表，
 /// 若表不存在则退化为从消息记录聚合有发言记录的成员
 pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
@@ -167,33 +187,19 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
     }
 
     let display = names.display(&username);
+    let contact = db.open(CONTACT_DB)?;
+    let group_nicknames = contact
+        .as_ref()
+        .map(|conn| load_group_nickname_map_from_conn(conn, &username))
+        .unwrap_or_default();
 
     // 优先路径：contact.db → chatroom_member + chat_room（完整成员列表）
-    if let Some(conn) = db.open(CONTACT_DB)? {
-
-        if let Some((owner, raw)) = group_members(&conn, &username)? {
-            let group_nicknames = load_group_nickname_map_from_conn(&conn, &username);
-            let mut members: Vec<Value> = raw
-                .iter()
-                .map(|uid| {
-                    let contact_display = names.display(uid);
-                    let group_nickname = group_nicknames.get(uid).cloned().unwrap_or_default();
-                    let disp = if group_nickname.is_empty() { contact_display.clone() } else { group_nickname.clone() };
-                    json!({
-                        "username": uid,
-                        "display": disp,
-                        "contact_display": contact_display,
-                        "group_nickname": group_nickname,
-                        "is_owner": uid == &owner && !owner.is_empty(),
-                    })
-                })
-                .collect();
-            // 群主排首位，其余按 display 字典序
-            members.sort_by_key(|m| (!m["is_owner"].as_bool().unwrap_or(false), m["display"].as_str().unwrap_or("").to_string()));
+    if let Some(conn) = &contact {
+        if let Some((owner, raw)) = group_members(conn, &username)? {
             return Ok(json!({
                 "chat": display,
                 "username": username,
-                "members": members,
+                "members": member_list(&raw, &owner, names, &group_nicknames),
             }));
         }
     }
@@ -216,16 +222,16 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         }));
     }
 
-    let mut sender_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let table = msg_table(&username);
+    let mut sender_set: HashSet<String> = HashSet::new();
     for shard in &shards {
         let Some(conn) = db.open(&shard.rel_key)? else {
             continue;
         };
-        let (tname, uname) = (&shard.table, &username);
         let id2u = load_id2u(&conn);
         let mut stmt = conn.prepare(&format!(
             "SELECT DISTINCT real_sender_id FROM [{}] WHERE real_sender_id > 0",
-            tname
+            table
         ))?;
         let ids = stmt
             .query_map([], |row| row.get::<_, i64>(0))?
@@ -233,44 +239,17 @@ pub fn q_members(db: &Db, names: &Names, chat: &str) -> Result<Value> {
         let senders: Vec<String> = ids
             .iter()
             .filter_map(|id| id2u.get(id))
-            .filter(|u| *u != uname)
+            .filter(|u| **u != username)
             .cloned()
             .collect();
 
         sender_set.extend(senders);
     }
 
-    let group_nicknames = load_group_nicknames(db, &username).unwrap_or_default();
-    let mut members: Vec<Value> = sender_set
-        .iter()
-        .map(|u| {
-            let contact_display = names.map.get(u).cloned().unwrap_or_else(|| u.clone());
-            let group_nickname = group_nicknames.get(u).cloned().unwrap_or_default();
-            let display = if group_nickname.is_empty() {
-                contact_display.clone()
-            } else {
-                group_nickname.clone()
-            };
-            json!({
-                "username": u,
-                "display": display,
-                "contact_display": contact_display,
-                "group_nickname": group_nickname,
-                "is_owner": false,
-            })
-        })
-        .collect();
-    members.sort_by(|a, b| {
-        a["display"]
-            .as_str()
-            .unwrap_or("")
-            .cmp(b["display"].as_str().unwrap_or(""))
-    });
-
     Ok(json!({
         "chat": display,
         "username": username,
-        "members": members,
+        "members": member_list(&sender_set, "", names, &group_nicknames),
         "warning": warning("本地没有这个群的成员表，只列出了在本地消息里说过话的人"),
     }))
 }

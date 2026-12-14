@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) fn extract_favorite_url(content: &str) -> Option<String> {
+fn extract_favorite_url(content: &str) -> Option<String> {
     let url = extract_xml_text(content, "link").map(display_text)?;
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
