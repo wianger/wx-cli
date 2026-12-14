@@ -551,7 +551,7 @@ fn biz_articles_listed_and_truncated() {
     assert_eq!((col(&two, "articles", "title"), &two["truncated"]), (vec![json!("B1"), json!("B2")], &json!(true)));
 }
 
-/// 朋友圈通知：空内容是点赞，带上原帖作者和摘要，-n 截断时说明。
+/// 朋友圈通知：空内容是点赞，带上原帖作者和摘要，名字备注优先，-n 截断时说明。
 #[test]
 fn sns_notifications_listed_and_truncated() {
     let mut f = Fixture::new("sns");
@@ -559,14 +559,16 @@ fn sns_notifications_listed_and_truncated() {
         "sns/sns.db",
         "CREATE TABLE SnsMessage_tmp3(create_time, feed_id, from_username, from_nickname, content);
          INSERT INTO SnsMessage_tmp3 VALUES (100, 7, 'a', '', ''), (200, 7, 'wxid_2', 'Bob', 'nice'),
-            (300, 8, 'a', '', 'hi');
+            (300, 8, 'wxid_3', 'Carol', 'hi');
          CREATE TABLE SnsTimeLine(tid, user_name, content);
          INSERT INTO SnsTimeLine VALUES (7, 'a', '<TimelineObject><contentDesc>my post</contentDesc></TimelineObject>');",
     );
+    // 联系人用备注，不是联系人才用通知里带的昵称
+    f.names.map.insert("wxid_2".into(), "鲍勃备注".into());
     let run = |limit, since| q_sns_notifications(&f.db, &f.names, limit, since, None).unwrap();
     let all = run(10, None);
     assert_eq!((col(&all, "notifications", "type"), &all["truncated"]), (vec![json!("comment"), json!("comment"), json!("like")], &json!(false)));
-    assert_eq!(col(&all, "notifications", "from_nickname"), [json!("a"), json!("Bob"), json!("a")]);
+    assert_eq!(col(&all, "notifications", "from_nickname"), [json!("Carol"), json!("鲍勃备注"), json!("a")]);
     let like = &all["notifications"][2];
     assert_eq!((&like["feed_author"], &like["feed_preview"]), (&json!("a"), &json!("my post")));
     assert_eq!(all["notifications"][0]["feed_preview"], json!(""));

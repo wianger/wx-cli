@@ -84,10 +84,11 @@ pub fn q_sns_notifications(
         } else {
             "comment"
         };
-        let display = if !from_nick.is_empty() {
-            from_nick.clone()
-        } else {
-            names.display(&from_u)
+        // 和别处一样备注优先；不是联系人时才用通知里带的昵称
+        let display = match names.map.get(&from_u) {
+            Some(name) => name.clone(),
+            None if !from_nick.is_empty() => from_nick,
+            None => from_u.clone(),
         };
         let (feed_author_u, feed_preview) = feeds.get(&fid).cloned().unwrap_or_default();
         let feed_author_display = if feed_author_u.is_empty() {
