@@ -77,7 +77,7 @@ impl ChatContext<'_> {
                 msg["url"] = json!(url);
             }
         }
-        if appmsg_type_code(content) == Some(6) {
+        if type_code(raw.local_type) == 49 && appmsg_type_code(content) == Some(6) {
             // 之后由 files::locate 换成本地路径
             msg["file"] = json!({
                 "name": extract_xml_text(content, "title").map(display_text),
@@ -399,6 +399,12 @@ mod tests {
         assert_eq!(message(&chat, 1, 1)["is_self"], true);
         assert_eq!(message(&chat, 2, 1)["is_self"], false);
         assert!(message(&chat, 9, 1)["is_self"].is_null());
+
+        // 只有文件消息才有 file；文字消息里粘贴的同样 XML 不算
+        let xml = "<msg><appmsg><title>a.pdf</title><type>6</type></appmsg></msg>";
+        let raw = |local_type| RawMessage { local_id: 1, local_type, create_time: 0, sender_id: 2, content: xml.into() };
+        assert_eq!(chat.message(&raw((6 << 32) | 49))["file"]["name"], "a.pdf");
+        assert!(chat.message(&raw(1)).get("file").is_none());
     }
 
     #[test]
