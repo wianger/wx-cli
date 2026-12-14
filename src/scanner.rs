@@ -291,7 +291,11 @@ pub(crate) fn scan_readable_memory<T>(
                         return Some(found);
                     }
                 }
-                offset += if chunk_size > overlap { chunk_size - overlap } else { chunk_size };
+                // 读到区域末尾就停，不再把最后的重叠部分单独读一遍
+                if offset + chunk_size >= size {
+                    break;
+                }
+                offset += chunk_size - overlap;
             }
         }
         addr = base.saturating_add(size);
