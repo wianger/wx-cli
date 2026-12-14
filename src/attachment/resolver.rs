@@ -56,38 +56,15 @@ pub fn lookup_md5(
 ///
 /// 搜 4 字节 marker `12 22 0a 20`（field=2 LEN, length=34, sub field=1 LEN, length=32），
 /// 紧跟 32 字节 ASCII hex。
-pub fn extract_md5_from_packed_info(blob: &[u8]) -> Option<String> {
+fn extract_md5_from_packed_info(blob: &[u8]) -> Option<String> {
     const MARKER: &[u8; 4] = &[0x12, 0x22, 0x0A, 0x20];
     let start = blob.windows(MARKER.len()).position(|w| w == MARKER)? + MARKER.len();
     let hex = blob.get(start..start + 32)?;
     hex.iter().all(u8::is_ascii_hexdigit).then(|| String::from_utf8_lossy(hex).to_ascii_lowercase())
 }
 
-/// 在 `<attach_root>/<md5(chat)>/<YYYY-MM>/Img/<md5>[_t|_h].dat` 下找文件。
-///
-/// 优先级：full > `_h`（HD thumbnail）> `_t`（thumbnail）。返回最优的一个；
-/// 找不到返回 None。
-///
-/// `attach_root` = `<wxchat_base>/msg/attach`。
-/// 按 `create_time` 找当月和前后各一个月的 `<YYYY-MM>` 子目录：
-/// 微信按收到时间归档，有时和消息时间差 1 个月。
-pub fn find_dat_file(
-    attach_root: &Path,
-    chat: &str,
-    file_md5: &str,
-    create_time: i64,
-) -> Option<PathBuf> {
-    let chat_dir = attach_root.join(format!("{:x}", md5::compute(chat.as_bytes())));
-    three_month_candidates(create_time)
-        .iter()
-        .find_map(|ym| pick_best_in_img_dir(&chat_dir.join(ym).join("Img"), file_md5))
-}
-
+/// `Img` 目录里这个 md5 的文件，优先级 full > `_h`（HD thumbnail）> `_t`（thumbnail）
 fn pick_best_in_img_dir(img_dir: &Path, file_md5: &str) -> Option<PathBuf> {
-    if !img_dir.is_dir() {
-        return None;
-    }
-    // full > _h > _t
     ["", "_h", "_t"]
         .into_iter()
         .map(|suffix| img_dir.join(format!("{file_md5}{suffix}.dat")))
@@ -109,11 +86,16 @@ fn three_month_candidates(unix_ts: i64) -> Vec<String> {
 }
 
 /// 找到图片消息对应的本地 .dat 文件。`base` 是账号目录 `xwechat_files/<wxid>`。
+///
+/// 在 `<base>/msg/attach/<md5(chat)>/<YYYY-MM>/Img/` 下找，按 `create_time` 试当月和前后
+/// 各一个月：微信按收到时间归档，有时和消息时间差 1 个月。
 pub fn find_image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<PathBuf> {
-    let md5 = lookup_md5(conn, &id.chat, id.local_id, id.create_time, 3)
+    let file_md5 = lookup_md5(conn, &id.chat, id.local_id, id.create_time, 3)
         .context("微信的资源库里没有这张图")?;
-    let attach_root = base.join("msg").join("attach");
-    find_dat_file(&attach_root, &id.chat, &md5, id.create_time)
+    let chat_dir = base.join("msg").join("attach").join(format!("{:x}", md5::compute(id.chat.as_bytes())));
+    three_month_candidates(id.create_time)
+        .iter()
+        .find_map(|ym| pick_best_in_img_dir(&chat_dir.join(ym).join("Img"), &file_md5))
         .context("本地没有这张图，可能还没在微信里点开过，或已被清理")
 }
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Memory::PAGE_GUARD;
 
-use crate::attachment::decoder::{detect_image_format, v2::V2_MAGIC};
+use crate::attachment::decoder::{detect_image_format, V2_MAGIC};
 use crate::config;
 use crate::scanner::{scan_readable_memory, scan_wechat_processes};
 
@@ -27,18 +27,16 @@ pub struct ImageKeyMaterial {
 /// 用图片文件头的 AES 块验证，找到后存起来。
 pub fn get_key(account_dir: &Path) -> Result<ImageKeyMaterial> {
     let wxid = account_dir.file_name().unwrap_or_default().to_string_lossy();
-    let wxid = wxid.as_ref();
     let attach_dir = account_dir.join("msg").join("attach");
-    let attach_dir = attach_dir.as_path();
-    let templates = find_v2_template_ciphertexts(attach_dir, 3, 64);
+    let templates = find_v2_template_ciphertexts(&attach_dir, 3, 64);
     if templates.is_empty() {
         bail!("在 {} 下找不到 V2 模板文件", attach_dir.display());
     }
     // 内存里只有微信最近显示过图片时才找得到，所以找到一次就存起来
-    if let Some(saved) = saved_key(wxid).filter(|key| verify_aes_key(&key.aes_key, &templates)) {
+    if let Some(saved) = saved_key(&wxid).filter(|key| verify_aes_key(&key.aes_key, &templates)) {
         return Ok(saved);
     }
-    let xor_key = derive_xor_key_from_v2_dat(attach_dir, 10, 3).unwrap_or(0x88);
+    let xor_key = derive_xor_key_from_v2_dat(&attach_dir, 10, 3).unwrap_or(0x88);
 
     let aes_key = scan_wechat_processes(|process| scan_memory_for_key(process, &templates))?
         .context(
@@ -47,7 +45,7 @@ pub fn get_key(account_dir: &Path) -> Result<ImageKeyMaterial> {
         )?;
 
     let key = ImageKeyMaterial { aes_key, xor_key };
-    if let Err(error) = save_key(wxid, key) {
+    if let Err(error) = save_key(&wxid, key) {
         eprintln!("[wx] 图片密钥没能保存，下次还要先打开一张图片：{error:#}");
     }
     Ok(key)

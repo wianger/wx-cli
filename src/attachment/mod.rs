@@ -9,9 +9,10 @@ mod image_key;
 mod resolver;
 mod silk;
 
-pub use attachment_id::{AttachmentId, AttachmentKind};
+pub use attachment_id::AttachmentId;
 pub(crate) use resolver::lookup_md5;
 
+use attachment_id::AttachmentKind;
 use crate::data::db::Db;
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OptionalExtension};
@@ -82,18 +83,18 @@ fn image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<Exported> 
     let path = resolver::find_image(conn, base, id)?;
     let dat = std::fs::read(&path).with_context(|| format!("读取失败：{}", path.display()))?;
     let key = image_key::get_key(base).context("提取图片密钥失败")?;
-    let image = decoder::v2::decode(&dat, &key)?;
+    let (data, format) = decoder::decode_v2(&dat, &key)?;
     let thumbnail = path.file_name().is_some_and(|name| name.to_string_lossy().ends_with("_t.dat"));
     let note = thumbnail.then(|| {
         "原图不在本机，导出的是缩略图。在微信里点开这张图看一次原图，再导出就是原图。".to_string()
     });
-    if image.format != "hevc" {
-        return Ok(Exported { data: image.data, format: image.format, note });
+    if format != "hevc" {
+        return Ok(Exported { data, format, note });
     }
-    Ok(match decoder::wxgf::to_jpg(&image.data) {
-        Ok(data) => Exported { data, format: "jpg", note },
+    Ok(match decoder::wxgf_to_jpg(&data) {
+        Ok(jpg) => Exported { data: jpg, format: "jpg", note },
         Err(e) => Exported {
-            data: image.data,
+            data,
             format: "hevc",
             note: Some(format!(
                 "这张图是微信的 wxgf 格式，没能转成 jpg，导出的是原文件，看图软件打不开。{:#}",
