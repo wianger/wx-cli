@@ -12,6 +12,9 @@ pub fn print(data: &Value, json: bool) -> Result<()> {
 
 /// 存成文件（PowerShell 的 `>` 会弄乱中文）。警告和翻页提示照样显示在屏幕上。
 pub fn save(data: &Value, json: bool, path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).with_context(|| format!("创建目录失败：{}", parent.display()))?;
+    }
     std::fs::write(path, render(data, json)?)
         .with_context(|| format!("写入失败：{}", path.display()))?;
     warn(data);

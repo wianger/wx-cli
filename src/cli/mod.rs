@@ -197,7 +197,7 @@ fn at_least_one(value: &str) -> Result<usize, String> {
     match value.parse() {
         Ok(0) => Err("至少是 1".into()),
         Ok(n) => Ok(n),
-        Err(e) => Err(format!("{e}")),
+        Err(_) => Err("要写正整数".into()),
     }
 }
 

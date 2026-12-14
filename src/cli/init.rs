@@ -23,12 +23,16 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
         .map(String::as_str)
         .filter(|name| is_shard_key(name, MESSAGE_SHARD) || is_shard_key(name, BIZ_SHARD))
         .collect();
-    if !shards.is_empty() {
-        shards.sort();
+    shards.sort();
+    let (biz, messages): (Vec<&str>, Vec<&str>) = shards.into_iter().partition(|name| is_shard_key(name, BIZ_SHARD));
+    if !messages.is_empty() {
         eprintln!(
             "[wx] 其中消息分片 {} 缺了会少聊天记录：先在微信里打开相关聊天、往上翻一翻，再运行 wx init",
-            shards.join("、")
+            messages.join("、")
         );
+    }
+    if !biz.is_empty() {
+        eprintln!("[wx] 其中公众号分片 {} 缺了会少公众号文章：先在微信里打开公众号文章，再运行 wx init", biz.join("、"));
     }
 }
 
@@ -83,7 +87,7 @@ pub fn cmd_init() -> Result<()> {
     std::fs::write(&keys_file_path, serde_json::to_string_pretty(&keys_json)?)
         .context("写入 all_keys.json 失败")?;
     println!(
-        "成功保存 {} 个数据库密钥（本次新匹配 {}）",
+        "成功保存 {} 个数据库密钥（本次扫描匹配 {}）",
         entries.len(),
         scanned.len()
     );
@@ -113,9 +117,10 @@ fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
                     eprintln!(
                         "[wx] 提示：检测到更新的微信数据目录 {}，\n\
                          当前仍使用已配置的 {}。\n\
-                         若要切换账号，请编辑 config.json 的 db_dir 后重新 init。",
+                         若要切换账号，请把 {} 里的 db_dir 改成新目录后重新 init。",
                         detected.display(),
-                        p.display()
+                        p.display(),
+                        config::config_path().display()
                     );
                 }
             }
@@ -123,8 +128,13 @@ fn resolve_db_dir(configured: Option<PathBuf>) -> Result<PathBuf> {
         }
     }
     eprintln!("检测微信数据目录...");
-    config::auto_detect_db_dir()
-        .context("未能自动检测到微信数据目录\n请手动编辑 config.json 中的 db_dir 字段")
+    config::auto_detect_db_dir().with_context(|| {
+        format!(
+            "未能自动检测到微信数据目录。请新建或编辑 {}，写上微信的 db_storage 目录，例如\n\
+             {{\"db_dir\": \"D:\\\\xwechat_files\\\\wxid_xxx\\\\db_storage\"}}\n再运行 wx init",
+            config::config_path().display()
+        )
+    })
 }
 
 /// 加载已有 all_keys.json，并丢弃无法再解密对应 DB 的条目。

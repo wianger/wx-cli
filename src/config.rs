@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
 
 /// 缺密钥或密钥失效时让用户做的事
-pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init（先登录微信，并打开相关聊天）";
+pub const RECOMMENDED_KEY_EXTRACT_HINT: &str = "wx init（要先登录微信、打开相关聊天，并在管理员身份的 PowerShell 里运行）";
 
 const NOT_INITIALIZED: &str = "还没有初始化：请先登录微信，用管理员身份打开 PowerShell 运行 wx init";
 
