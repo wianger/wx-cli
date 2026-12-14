@@ -40,7 +40,7 @@ fn warn(data: &Value) {
     }
 }
 
-pub fn render(data: &Value, json: bool) -> Result<String> {
+fn render(data: &Value, json: bool) -> Result<String> {
     if json {
         return Ok(serde_json::to_string_pretty(data)? + "\n");
     }

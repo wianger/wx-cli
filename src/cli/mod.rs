@@ -1,9 +1,8 @@
-pub mod history;
-pub(crate) mod init;
-pub mod new_messages;
-pub mod output;
+mod history;
+mod init;
+mod output;
 
-use crate::data::{self, meta::{BIZ_SHARD, MESSAGE_SHARD}, query as q};
+use crate::data::{self, meta::{BIZ_SHARD, MESSAGE_SHARD}, new_messages::{self as nm, Progress}, query as q};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -11,7 +10,7 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 // 同一个参数写两次时以后一个为准：翻页时直接在原命令后面加提示里的 --until
 #[command(name = "wx", version = env!("CARGO_PKG_VERSION"), about = "wx — 微信本地数据 CLI", args_override_self = true)]
-pub struct Cli {
+struct Cli {
     #[command(subcommand)]
     command: Commands,
 }
@@ -213,7 +212,19 @@ fn parse_fav_type(value: &str) -> Result<i64, String> {
 fn dispatch(cli: Cli) -> Result<()> {
     let data = match cli.command {
         Commands::Init => return init::cmd_init(),
-        Commands::NewMessages { limit, json } => return new_messages::cmd_new_messages(limit, json),
+        Commands::NewMessages { limit, json } => {
+            let file = crate::config::cli_dir().join("last_check.json");
+            let progress: Option<Progress> =
+                std::fs::read(&file).ok().and_then(|data| serde_json::from_slice(&data).ok());
+            let mut data = data::run(Some(MESSAGE_SHARD), |db, names| nm::new_messages(db, names, progress, limit))?;
+            let progress = data.as_object_mut().and_then(|data| data.remove("progress"));
+            // 先显示再记进度：中途出错的话，下次还会显示
+            output::print(&data, json)?;
+            if let Some(progress) = progress {
+                std::fs::write(&file, progress.to_string())?;
+            }
+            return Ok(());
+        }
         Commands::History { chat, limit, since, until, msg_type, output, json } => {
             let data = data::run(Some(MESSAGE_SHARD), |db, names| {
                 q::q_history(db, names, chat.as_deref(), limit, since, until, msg_type)

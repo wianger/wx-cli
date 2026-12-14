@@ -65,18 +65,6 @@ fn match_raw_keys(
         .collect()
 }
 
-/// 合并两批 KeyEntry：同名 DB 以 `primary` 优先，缺失的用 `fallback` 补齐。
-pub fn merge_key_entries(primary: &[KeyEntry], fallback: &[KeyEntry]) -> Vec<KeyEntry> {
-    let mut map = std::collections::BTreeMap::new();
-    for e in fallback {
-        map.insert(e.db_name.clone(), e.clone());
-    }
-    for e in primary {
-        map.insert(e.db_name.clone(), e.clone());
-    }
-    map.into_values().collect()
-}
-
 /// 页面可读可写（去掉 GUARD/NOCACHE/WRITECOMBINE 修饰后看基本属性）。
 /// 只看 PAGE_READWRITE 会漏掉 WRITECOPY、EXECUTE_READWRITE 这些同样放着密钥的堆页。
 fn is_writable_readable_page(protect: u32) -> bool {

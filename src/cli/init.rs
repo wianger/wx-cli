@@ -36,6 +36,15 @@ fn report_missing(db_dir: &Path, entries: &[KeyEntry]) {
     }
 }
 
+/// 合并两批 KeyEntry：同名 DB 以 `primary` 优先，缺失的用 `fallback` 补齐，按库名排序。
+fn merge_key_entries(primary: &[KeyEntry], fallback: &[KeyEntry]) -> Vec<KeyEntry> {
+    let mut map = std::collections::BTreeMap::new();
+    for e in fallback.iter().chain(primary) {
+        map.insert(e.db_name.clone(), e.clone());
+    }
+    map.into_values().collect()
+}
+
 pub fn cmd_init() -> Result<()> {
     let config_path = config::config_path();
     // Step 1: 解析 db_dir —— 已有有效配置时优先沿用，避免多账号下 auto-detect 切错库。
@@ -56,7 +65,7 @@ pub fn cmd_init() -> Result<()> {
     eprintln!("扫描加密密钥…");
     let scanned = scanner::scan_keys(&db_dir)?;
     // 这次没扫到、但原来仍有效的密钥保留
-    let entries = scanner::merge_key_entries(&scanned, &existing_entries);
+    let entries = merge_key_entries(&scanned, &existing_entries);
 
     if entries.is_empty() {
         bail!(
@@ -178,7 +187,7 @@ mod tests {
         assert_eq!(names, ["message/message_0.db"]);
 
         let scanned = [KeyEntry { db_name: "session/session.db".into(), enc_key: other.clone() }];
-        let merged = scanner::merge_key_entries(&scanned, &existing);
+        let merged = merge_key_entries(&scanned, &existing);
         let merged: Vec<_> = merged.iter().map(|e| (e.db_name.as_str(), e.enc_key.as_str())).collect();
         assert_eq!(merged, [("message/message_0.db", good.as_str()), ("session/session.db", other.as_str())]);
     }

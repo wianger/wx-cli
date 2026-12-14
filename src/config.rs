@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Profile};
 
 /// 缺密钥或密钥失效时让用户做的事
@@ -46,85 +47,49 @@ pub fn load_keys(path: &Path) -> Result<HashMap<String, String>> {
     Ok(entries.into_iter().map(|(db, e)| (db, e.enc_key)).collect())
 }
 
-/// 递归查找 db_storage 目录下所有 .db 文件的最新 mtime
-fn latest_db_mtime(dir: &Path) -> Option<std::time::SystemTime> {
-    let mut latest = None;
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
+/// 递归查找目录下所有 .db 文件的最新 mtime
+fn latest_db_mtime(dir: &Path) -> Option<SystemTime> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
             let path = entry.path();
-            let mtime = if path.is_dir() {
-                latest_db_mtime(&path).unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+            if path.is_dir() {
+                Some(latest_db_mtime(&path).unwrap_or(UNIX_EPOCH))
             } else if path.extension().and_then(|s| s.to_str()) == Some("db") {
-                entry
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                Some(entry.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH))
             } else {
-                continue;
-            };
-            latest = Some(latest.map_or(mtime, |cur| if mtime > cur { mtime } else { cur }));
-        }
-    }
-    latest
+                None
+            }
+        })
+        .max()
 }
 
 /// 自动检测微信 db_storage 目录：数据根目录记在 `%APPDATA%\Tencent\xwechat\config\*.ini`，
 /// 多个账号时选数据库最近有改动的那个
 pub fn auto_detect_db_dir() -> Option<PathBuf> {
-    let appdata = std::env::var("APPDATA").ok()?;
-    let config_dir = PathBuf::from(&appdata).join("Tencent/xwechat/config");
-    if !config_dir.exists() {
-        return None;
-    }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&config_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().map(|e| e == "ini").unwrap_or(false) {
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    let Some(data_root) = resolve_windows_data_root(content.trim()) else {
-                        continue;
-                    };
-                    if data_root.is_dir() {
-                        let pattern = data_root.join("xwechat_files");
-                        if let Ok(entries2) = std::fs::read_dir(&pattern) {
-                            for entry2 in entries2.flatten() {
-                                let storage = entry2.path().join("db_storage");
-                                if storage.is_dir() {
-                                    candidates.push(storage);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    candidates.sort_by_key(|p| latest_db_mtime(p).unwrap_or(std::time::SystemTime::UNIX_EPOCH));
-    candidates.into_iter().next_back()
+    let config_dir = PathBuf::from(std::env::var("APPDATA").ok()?).join("Tencent/xwechat/config");
+    let mut candidates: Vec<PathBuf> = std::fs::read_dir(&config_dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "ini"))
+        .filter_map(|path| resolve_windows_data_root(std::fs::read_to_string(&path).ok()?.trim()))
+        .filter(|root| root.is_dir())
+        .filter_map(|root| std::fs::read_dir(root.join("xwechat_files")).ok())
+        .flat_map(|entries| entries.flatten().map(|entry| entry.path().join("db_storage")))
+        .filter(|storage| storage.is_dir())
+        .collect();
+    // 稳定排序，mtime 相同时取遍历顺序里靠后的
+    candidates.sort_by_key(|p| latest_db_mtime(p).unwrap_or(UNIX_EPOCH));
+    candidates.pop()
 }
 
-/// Resolve the data-root path that Weixin writes to its `*.ini` file under
-/// `%APPDATA%\Tencent\xwechat\config\`.
-///
-/// Observed forms in the wild:
-///   - A plain absolute path, e.g. `D:\WeChatFiles`.
-///   - The literal token `MyDocument:` (sometimes with a trailing slash),
-///     which is not a real filesystem path. Empirically this denotes
-///     "the current user's Documents folder"; users who relocated
-///     Documents to e.g. `D:\Documents` saw auto-detect fail silently
-///     because `PathBuf::from("MyDocument:").is_dir()` is false.
-///
-/// We accept either form. For the `MyDocument:` token we resolve via
-/// `SHGetKnownFolderPath(FOLDERID_Documents)`, which respects the standard
-/// shell-folder redirect at
-/// `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders\Personal`.
+/// ini 里的数据根目录：一般是绝对路径；`MyDocument:`（可带结尾斜杠）表示“文档”目录，
+/// 按系统里的实际位置取（用户可能把文档挪到了别的盘）
 fn resolve_windows_data_root(content: &str) -> Option<PathBuf> {
     let trimmed = content.trim();
-    // Strip an optional trailing slash so `MyDocument:\` and `MyDocument:/` also match.
-    let stripped = trimmed
-        .strip_suffix(['\\', '/'])
-        .unwrap_or(trimmed);
+    let stripped = trimmed.strip_suffix(['\\', '/']).unwrap_or(trimmed);
     if stripped.eq_ignore_ascii_case("MyDocument:") {
         return known_folder(&FOLDERID_Documents);
     }
