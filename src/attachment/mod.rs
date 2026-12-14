@@ -39,7 +39,7 @@ pub fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value
             image(&conn, &base, &id)?
         }
         AttachmentKind::Voice => {
-            // 某个语音库打不开（密钥失效）时先查其他库，都没有再报它的错
+            // 某个语音库打不开（密钥失效）时先查其他库，哪个库都没有这条语音才报它的错
             let (mut conns, mut failed) = (Vec::new(), None);
             for rel_key in db.rel_keys().filter(|key| key.starts_with("message/media_")) {
                 match db.open(rel_key) {
@@ -47,9 +47,9 @@ pub fn extract(db: &Db, id: &str, output: &str, overwrite: bool) -> Result<Value
                     Err(e) => failed = failed.or(Some(e)),
                 }
             }
-            match (voice(&conns, &id), failed) {
-                (Err(_), Some(e)) => return Err(e),
-                (result, _) => result?,
+            match voice(&conns, &id)? {
+                Some(exported) => exported,
+                None => return Err(failed.unwrap_or_else(|| anyhow::anyhow!("本地没有这条语音"))),
             }
         }
     };
@@ -103,7 +103,8 @@ fn image(conn: &Connection, base: &Path, id: &AttachmentId) -> Result<Exported> 
     })
 }
 
-fn voice(conns: &[Connection], id: &AttachmentId) -> Result<Exported> {
+/// 在各个语音库里找这条语音并转成 wav；哪个库都没有时为 None
+fn voice(conns: &[Connection], id: &AttachmentId) -> Result<Option<Exported>> {
     for conn in conns {
         let silk: Option<Vec<u8>> = conn
             .query_row(
@@ -115,8 +116,36 @@ fn voice(conns: &[Connection], id: &AttachmentId) -> Result<Exported> {
             )
             .optional()?;
         if let Some(silk) = silk {
-            return Ok(Exported { data: silk::to_wav(&silk)?, format: "wav", note: None });
+            return Ok(Some(Exported { data: silk::to_wav(&silk)?, format: "wav", note: None }));
         }
     }
-    bail!("本地没有这条语音")
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn media_db(voice: Option<&[u8]>) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Name2Id (user_name TEXT);
+             CREATE TABLE VoiceInfo (chat_name_id INTEGER, local_id INTEGER, create_time INTEGER, voice_data BLOB);
+             INSERT INTO Name2Id VALUES ('wxid_a');",
+        )
+        .unwrap();
+        if let Some(voice) = voice {
+            conn.execute("INSERT INTO VoiceInfo VALUES (1, 7, 100, ?1)", [voice]).unwrap();
+        }
+        conn
+    }
+
+    #[test]
+    fn voice_searches_every_db_and_reports_decode_errors() {
+        let id = AttachmentId { kind: AttachmentKind::Voice, local_id: 7, create_time: 100, chat: "wxid_a".into() };
+        assert!(voice(&[media_db(None)], &id).unwrap().is_none());
+        // 第二个库里有，但不是 SILK：报解码错误，而不是“没有”
+        let err = voice(&[media_db(None), media_db(Some(b"junk"))], &id).err().unwrap();
+        assert!(format!("{err:#}").contains("SILK"), "{err:#}");
+    }
 }
