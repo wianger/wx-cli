@@ -49,11 +49,7 @@ pub(crate) fn parse_appmsg_text(text: &str) -> Option<String> {
             "[文件]".into()
         }),
         "57" => {
-            let ref_content = quote_refermsg_content(text)
-                .or_else(|| {
-                    extract_xml_text(text, "content").and_then(|s| quote_content_text(&s, 40))
-                })
-                .unwrap_or_default();
+            let ref_content = quote_refermsg_content(text).unwrap_or_default();
             let quote = if !title.is_empty() {
                 format!("[引用] {}", title)
             } else {
@@ -133,27 +129,14 @@ pub(crate) fn format_record_appmsg<'a, 'input>(appmsg: Node<'a, 'input>, title: 
     lines.join("\n")
 }
 
+/// 聊天记录的每一条。recorditem 里是转义过的 XML，xml_text 已经反转义一次
 pub(crate) fn record_item_lines<'a, 'input>(appmsg: Node<'a, 'input>) -> Vec<String> {
-    let mut lines = record_item_lines_from_node(appmsg);
-    if !lines.is_empty() {
-        return lines;
-    }
-
-    let Some(record_xml) =
-        xml_text(xml_child(appmsg, "recorditem")).filter(|value| !value.is_empty())
-    else {
-        return Vec::new();
-    };
-    let unescaped = unescape_html(&record_xml);
-    for candidate in [&record_xml, &unescaped] {
-        if let Ok(doc) = Document::parse(candidate) {
-            lines = record_item_lines_from_node(doc.root_element());
-            if !lines.is_empty() {
-                break;
-            }
-        }
-    }
-    lines
+    xml_text(xml_child(appmsg, "recorditem"))
+        .and_then(|xml| {
+            let doc = Document::parse(&xml).ok()?;
+            Some(record_item_lines_from_node(doc.root_element()))
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn record_item_lines_from_node<'a, 'input>(node: Node<'a, 'input>) -> Vec<String> {
